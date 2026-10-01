@@ -314,32 +314,12 @@ def box_appointment(rows: Iterable[Mapping[str, Any]], events: Mapping[str, Mapp
     return None
 
 
-_WAYPOINTS: dict[str, tuple[tuple[Any, ...], dict[str, tuple[Any, Any]]]] = {}
-
-
 def waypoints(reference_dir: str | Path) -> dict[str, tuple[Any, Any]]:
-    """Every waypoint of ArenaNet's map data by its chat link: (the place, its map).  Kept until the maps
-    file changes."""
-    from .maps import maps_on_disk
-    from .maps.places import WAYPOINT
+    """Every waypoint of ArenaNet's map data by its chat link: (the place, its map) - the maps' own table
+    (``compass.maps.places.waypoints``, shared with the Command Center's box since block 38, section 5)."""
+    from .maps.places import waypoints as the_table
 
-    root = str(reference_dir)
-    continents = Path(root) / "api-continents"
-    try:
-        stamp = tuple(sorted((p.name, p.stat().st_mtime_ns) for p in continents.glob("*.jsonl")))
-    except OSError:
-        stamp = ()
-    kept = _WAYPOINTS.get(root)
-    if kept is not None and kept[0] == stamp:
-        return kept[1]
-    found: dict[str, tuple[Any, Any]] = {}
-    for one_map in maps_on_disk(root).values():
-        for place in one_map.of(WAYPOINT):
-            if place.chat_link and place.chat_link not in found:
-                found[place.chat_link] = (place, one_map)
-    _WAYPOINTS.clear()
-    _WAYPOINTS[root] = (stamp, found)
-    return found
+    return the_table(reference_dir)
 
 
 def target_in_metres(place_x: float, place_y: float, one_map: Any) -> tuple[float, float]:
@@ -884,11 +864,14 @@ class Feed:
         place, one_map = table.get(link, (None, None))
         here = int(reading["map_id"]) if reading and reading.get("map_id") else None
         same = bool(one_map is not None and here is not None and int(one_map.id) == here)
+        from .maps.places import the_games_map_name
+
         said: dict[str, Any] = {
             # The game's own map name - the waypoint's map, the one the needle names (overlay 1b, section 4:
             # the schedule spells Mount Maelstrom "Mount Malestrom") - and the schedule's words only when no
-            # waypoint of the game's map data is known for the event.
-            "name": name, "map": one_map.name if one_map is not None else location,
+            # waypoint of the game's map data is known for the event: the Command Center's box names it by the
+            # same function (block 38, section 5).
+            "name": name, "map": the_games_map_name(link, state.settings.reference.directory, location),
             "when": when_words(event, start), "starts_at": start.isoformat(),
             "seconds_to_start": max(0.0, round((start - now).total_seconds(), 1)),
             "waypoint": place.name if place is not None else None, "link": link or None,
@@ -923,13 +906,14 @@ class Feed:
             built = state.plans_ready()
         except Exception:  # noqa: BLE001 - the plans' words, never the feed
             built = None
+        reference = state.settings.reference.directory
         if built is None:
             box = command_screen.appointments(_NoPlansYet(), {}, state.mine(), events=state.events(), now=now,
-                                              reading=True, lists=self._pairing())
+                                              reading=True, lists=self._pairing(), reference_dir=reference)
             read = False
         else:
             box = command_screen.appointments(built["store"], built["plans"], state.mine(), events=state.events(),
-                                              now=now, lists=self._pairing())
+                                              now=now, lists=self._pairing(), reference_dir=reference)
             read = True
         rows, words = command_screen.rows_in_order(box), str(box["none_needed"])
         self._projects = (time.monotonic(), (rows, words, read))

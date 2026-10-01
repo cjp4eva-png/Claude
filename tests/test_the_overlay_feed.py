@@ -30,6 +30,7 @@ from compass import overlay
 from compass.account import AccountState
 from compass.graph.loaders import Price
 from compass.graph.model import Item
+from compass.maps import places
 from compass.maps.places import maps_on_disk
 from compass.sources.estreya import load_events
 
@@ -139,7 +140,7 @@ def the_maps(root: Path) -> None:
                          "5": {"name": "Janthir", "maps": {"1550": LOWLAND_SHORE}}}}]
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     maps_on_disk.cache_clear()
-    overlay._WAYPOINTS.clear()
+    places._WAYPOINTS.clear()
 
 
 #: The two drops of the picture: the Mini Blue Guardian he had not unlocked, and a Glob of Ectoplasm
@@ -531,6 +532,33 @@ class TheFeed(unittest.TestCase):
                                                               "[&BDQOAAA=]")))
         self.assertEqual("The Defense of Amnytas", self.a_feed(window).keep()["appointment"]["name"],
                          "a plan's need before his pin, as the box orders them")
+
+    def test_the_command_centers_box_names_each_place_as_the_overlay_does(self) -> None:
+        """Block 38, section 5 (his 106): the box said "Mount Balrior" for his pinned Convergence and would say
+        "Mount Malestrom" for the Megadestroyer, while the overlay said "Lowland Shore" and "Mount Maelstrom".  One
+        function names both now (compass.maps.places.the_games_map_name); the schedule's words only where no
+        waypoint of the map data is known."""
+        from compass.screens import command as command_screen
+
+        window = AWindow(self.root)
+        window.pins = (self.CONVERGENCE,)
+        window.plans_need(("Mega", a_named_row("Gift of the Mega", "from the Megadestroyer chest, every day")),
+                          ("Nowhere", a_named_row("Gift of Nowhere", "from the Nowhere Boss chest, every day")))
+        built = window.plans_ready()
+        reference = window.settings.reference.directory
+        box = command_screen.appointments(built["store"], built["plans"], window.mine(), events=window.events(),
+                                          now=MOMENT, reference_dir=reference)
+        self.assertEqual([("Megadestroyer", "Mount Maelstrom"), ("Nowhere Boss", "Somewhere In The Schedule's Words")],
+                         [(row["what"], row["where"]) for row in box["needed"]])
+        pin = box["pinned"][0]
+        self.assertEqual(("Convergence", "Lowland Shore", "[&BK4OAAA=]"), (pin["what"], pin["where"], pin["waypoint"]))
+        self.assertEqual("Mount Maelstrom", self.a_feed(window).keep()["appointment"]["map"], "the overlay: the same")
+        window.plans_need(("Nothing Timed", a_named_row("Gift of Nothing", "buy it from the vendor")))
+        feed = self.a_feed(window).keep()["appointment"]
+        self.assertEqual(("Convergence", "Lowland Shore"), (feed["name"], feed["map"]), "and for his pin")
+        self.assertEqual("Mount Balrior", command_screen.appointments(
+            built["store"], built["plans"], window.mine(), events=window.events(), now=MOMENT)["pinned"][0]["where"],
+            "a box given no map data keeps the schedule's words")
 
     def test_a_need_the_schedule_has_no_clock_for_is_passed_over(self) -> None:
         window = AWindow(self.root)

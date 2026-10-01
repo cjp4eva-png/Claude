@@ -4508,6 +4508,8 @@ class AppState:
                                     pricing=self.pricing_now(),
                                     reading=reading, reading_seconds=self.plan_seconds(),
                                     reading_project=on_project,
+                                    # Places named the game's own way, as the overlay names them (block 38, 5).
+                                    reference_dir=reference,
                                     lists={"wings": gamelists.wings(reference),
                                            "dungeons": gamelists.dungeons(reference),
                                            "rifts": gamelists.rifts(reference),

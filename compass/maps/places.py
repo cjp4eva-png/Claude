@@ -290,6 +290,46 @@ def map_named(reference_dir: str | Path, name: str) -> MapPlaces | None:
     return None
 
 
-__all__ = ["MapPlaces", "Place", "maps_on_disk", "map_named", "map_names", "to_continent", "to_map_coords",
+_WAYPOINTS: dict[str, tuple[tuple[Any, ...], dict[str, tuple[Place, MapPlaces]]]] = {}
+
+
+def waypoints(reference_dir: str | Path) -> dict[str, tuple[Place, MapPlaces]]:
+    """Every waypoint of ArenaNet's map data by its chat link: (the place, its map).  Kept until the maps file
+    changes (overlay 1; here since block 38, section 5, for the Command Center as well)."""
+    root = str(reference_dir)
+    continents = Path(root) / DATASET
+    try:
+        stamp = tuple(sorted((p.name, p.stat().st_mtime_ns) for p in continents.glob("*.jsonl")))
+    except OSError:
+        stamp = ()
+    kept = _WAYPOINTS.get(root)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    found: dict[str, tuple[Place, MapPlaces]] = {}
+    for one_map in maps_on_disk(root).values():
+        for place in one_map.of(WAYPOINT):
+            if place.chat_link and place.chat_link not in found:
+                found[place.chat_link] = (place, one_map)
+    _WAYPOINTS.clear()
+    _WAYPOINTS[root] = (stamp, found)
+    return found
+
+
+def the_games_map_name(link: str, reference_dir: str | Path | None, schedule_words: str = "") -> str:
+    """Where an appointment is, as the game names it: the map of its waypoint in ArenaNet's map data - "Lowland
+    Shore" for Harvest Den Waypoint [&BK4OAAA=], where the schedule says "Mount Balrior"; "Mount Maelstrom" where
+    it spells "Mount Malestrom" - and the schedule's own words only when no waypoint of the map data is known.
+
+    One function for the Command Center's Appointments box and the in-game overlay's "Next" (block 38, section 5;
+    his 106), so the two never name one place two ways."""
+    if link and reference_dir:
+        found = waypoints(reference_dir).get(str(link))
+        if found is not None:
+            return found[1].name
+    return schedule_words
+
+
+__all__ = ["MapPlaces", "Place", "maps_on_disk", "map_named", "map_names", "waypoints", "the_games_map_name",
+           "to_continent", "to_map_coords",
            "LEGEND", "SHAPES", "NONE_HERE", "DATASET", "FILENAME",
            "WAYPOINT", "VISTA", "LANDMARK", "HERO", "MASTERY", "HEART", "ADVENTURE", "SECTOR"]

@@ -28,6 +28,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from ..projects import READY
@@ -751,13 +752,21 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  now: _dt.datetime | None = None, reading: bool = False,
                  account: Any = None, lists: Any = None,
                  watched: Sequence[Mapping[str, Any]] | None = None,
-                 judged: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                 judged: Mapping[str, Any] | None = None,
+                 reference_dir: str | Path | None = None) -> dict[str, Any]:
     """What today asks of him at a set time: his plans' needs, and his pins.
 
     A pinned world boss or map chest carries both halves: the time from the
     schedule's entry for the same thing, and the game's own tick for today -
     ``judged`` (compass.resets) says when that tick is still yesterday's.
+
+    A place is named the game's own way - the map of the row's waypoint in the
+    map data under ``reference_dir`` ("Lowland Shore", not the schedule's "Mount
+    Balrior"), the schedule's words only when no waypoint is known - by the very
+    function the in-game overlay's "Next" uses (block 38, section 5; his 106).
     """
+    from ..maps.places import the_games_map_name
+
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     events = events or {}
     needed: list[dict[str, Any]] = []
@@ -775,6 +784,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                 continue
             name, event = found
             where, code = where_words(event)
+            where = the_games_map_name(code, reference_dir, where)
             # "schedule": the schedule's entry the row's time is worked out from (the overlay's "Next" counts from
             # the same one, block 38, section 4); "" where the time is the plan's own.
             needed.append({"what": name, "project": project.name,
@@ -819,6 +829,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             event = dict(pair[1]) if pair else {}
             timed_by = pair[0] if pair else ""
         where, code = where_words(event)
+        where = the_games_map_name(code, reference_dir, where)
         row = {"id": pin.id, "what": pin.what, "kind": pin.kind,
                "when": when_words(event, now) if event else _no_time_for(pin, lists),
                "where": where, "waypoint": code, "schedule": timed_by}
@@ -1508,7 +1519,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
           reading_project: str = "", reading_done: int = 0,
           quiet: dict[str, Any] | None = None,
           watched: Sequence[Mapping[str, Any]] | None = None,
-          now: _dt.datetime | None = None) -> dict[str, Any]:
+          now: _dt.datetime | None = None, reference_dir: str | Path | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it.
 
     With ``reading`` set the plans are not built yet.  The three panels that do
@@ -1569,7 +1580,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # section 9).
         "shut": what_is_shut(store, plans),
         "appointments": appointments(store, plans, mine, events, now, reading,
-                                     account=account, lists=lists, watched=watched, judged=judged),
+                                     account=account, lists=lists, watched=watched, judged=judged,
+                                     reference_dir=reference_dir),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
                                archive, reading, judged=judged),
     }
