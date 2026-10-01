@@ -298,6 +298,7 @@ class ThePortNote(unittest.TestCase):
     def test_the_same_note_is_written_in_the_add_ons_own_folder_and_goes_with_the_window(self) -> None:
         """His 95 (overlay 1b, section 3): the add-on reads only its own folder, never Compass's settings."""
         folder = self.root / "Documents" / "Guild Wars 2" / "addons" / "compass-overlay"
+        (self.root / "Documents" / "Guild Wars 2").mkdir(parents=True)     # the game's own folder (block 38)
         with the_environment(COMPASS_OVERLAY_DIR=str(folder), COMPASS_PATHS_ONLY_UNDER=str(self.root)):
             self.assertEqual((folder / "compass-window.json", ""), overlay.addon_note_path())
             said = overlay.write_note(self.settings, 53394, pid=4242, machine="chino-desktop")
@@ -310,6 +311,28 @@ class ThePortNote(unittest.TestCase):
             self.assertTrue(overlay.remove_note(self.settings, pid=4242))
             self.assertFalse((folder / "compass-window.json").exists(), "removed at the exit with the other")
             self.assertFalse(overlay.note_path(self.settings).exists())
+
+    def test_where_the_game_is_not_installed_no_note_is_written_and_the_log_says_so_once(self) -> None:
+        """Block 38, section 6 (his 108): DEDICATED-PC has no Documents\\Guild Wars 2 folder, and Compass never
+        makes one; where the game made it, the compass-overlay folder inside it is still made."""
+        documents = self.root / "Documents"
+        folder = documents / "Guild Wars 2" / "addons" / "compass-overlay"
+        none = "no Guild Wars 2 folder under Documents here: the overlay's note is not written"
+        with the_environment(COMPASS_OVERLAY_DIR=str(folder), COMPASS_PATHS_ONLY_UNDER=str(self.root)):
+            self.assertEqual((None, none), overlay.addon_note_path())
+            with self.assertLogs("gw2api.window", level="INFO") as said:
+                written = overlay.write_note(self.settings, 53394, pid=4242)
+            self.assertEqual([none], [r.getMessage() for r in said.records], "one line, the block's own")
+            self.assertFalse((documents / "Guild Wars 2").exists(), "no folder of the game's is ever made")
+            self.assertEqual(written, json.loads(overlay.note_path(self.settings).read_text(encoding="utf-8")),
+                             "the state note is still written")
+            self.assertTrue(overlay.remove_note(self.settings, pid=4242))
+            (documents / "Guild Wars 2").mkdir(parents=True)                 # the game installed: its folder is there
+            self.assertEqual((folder / "compass-window.json", ""), overlay.addon_note_path())
+            overlay.write_note(self.settings, 53394, pid=4242)
+            self.assertTrue((folder / "compass-window.json").is_file(), "addons\\compass-overlay made inside it")
+            self.assertTrue(overlay.remove_note(self.settings, pid=4242))
+            self.assertFalse((folder / "compass-window.json").exists())
 
     def test_while_the_tests_run_his_documents_are_never_written_and_the_log_says_so_once(self) -> None:
         with the_environment(COMPASS_OVERLAY_DIR=None, COMPASS_PATHS_ONLY_UNDER=str(self.root)):

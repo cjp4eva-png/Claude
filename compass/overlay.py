@@ -13,7 +13,9 @@ Two things here make that possible:
   start; a note another window wrote is never removed by this one (``remove_note`` checks the pid).
   Since overlay 1b the same note is also written in the add-on's own folder,
   ``Documents\\Guild Wars 2\\addons\\compass-overlay\\compass-window.json``, and that is the one the
-  add-on reads: it never opens Compass's settings file to find the state folder.
+  add-on reads: it never opens Compass's settings file to find the state folder.  Since block 38 only
+  where the game's own ``Documents\\Guild Wars 2`` folder is already there: a PC without the game
+  (DEDICATED-PC) gets one line in the window's log and no folder.
 
 * THE FEED.  ``GET /api/overlay`` answers from what this window already holds, kept once a second
   by a thread of its own (:class:`Feed`) and never worked out on the request: the request only
@@ -76,8 +78,12 @@ WINDOW_DIRNAME = "window"
 ADDON_UNDER_DOCUMENTS = ("Guild Wars 2", "addons", "compass-overlay")
 ADDON_NOTE_FILENAME = "compass-window.json"
 #: Names the add-on's folder instead (the add-on reads the same variable): the tests' and the truths' hook,
-#: never set on his PCs.
+#: never set on his PCs.  The game's folder is then the one two above it (<game>\addons\compass-overlay).
 ADDON_DIR_ENV = "COMPASS_OVERLAY_DIR"
+#: ONLY WHERE THE GAME IS INSTALLED (block 38, section 6; his 108): the note goes into the add-ons folder only
+#: when the game's own ``Documents\Guild Wars 2`` folder - which the game makes - is already there; the
+#: compass-overlay folder inside it is made when missing.  Elsewhere the window's log says this, once, at its start.
+NO_GAME_FOLDER = "no Guild Wars 2 folder under Documents here: the overlay's note is not written"
 
 
 def note_path(settings: Any) -> Path:
@@ -91,7 +97,10 @@ def addon_note_path() -> tuple[Path | None, str]:
     ``Guild Wars 2\\addons\\compass-overlay`` under his Documents, found as the add-on finds it (Windows' own
     known folder, ``compass.karma.record.documents_folder``).  While the tests run (the one path guard,
     gw2api.settings.PATHS_ONLY_UNDER_ENV) only a folder the variable names inside the guard's folder is
-    used: his own Documents is never written by a test."""
+    used: his own Documents is never written by a test.
+
+    Only where the game is installed (block 38, section 6): the game's own ``Documents\\Guild Wars 2`` - for
+    the variable's folder, the one two above it - must already be there; else ``NO_GAME_FOLDER``."""
     from gw2api.settings import PATHS_ONLY_UNDER_ENV
 
     named = os.environ.get(ADDON_DIR_ENV, "").strip()
@@ -102,15 +111,20 @@ def addon_note_path() -> tuple[Path | None, str]:
             inside = Path(guard).resolve()
             if folder.resolve() != inside and inside not in folder.resolve().parents:
                 return None, f"{folder} is outside {inside}, the only folder written while the tests run"
-        return folder / ADDON_NOTE_FILENAME, ""
-    if guard:
-        return None, "no folder of his is written while the tests run"
-    from .karma.record import documents_folder
+        game = folder.parent.parent
+    else:
+        if guard:
+            return None, "no folder of his is written while the tests run"
+        from .karma.record import documents_folder
 
-    documents = documents_folder()
-    if documents is None:
-        return None, "his Documents folder could not be found"
-    return documents.joinpath(*ADDON_UNDER_DOCUMENTS) / ADDON_NOTE_FILENAME, ""
+        documents = documents_folder()
+        if documents is None:
+            return None, "his Documents folder could not be found"
+        game = documents / ADDON_UNDER_DOCUMENTS[0]
+        folder = game.joinpath(*ADDON_UNDER_DOCUMENTS[1:])
+    if not game.is_dir():
+        return None, NO_GAME_FOLDER
+    return folder / ADDON_NOTE_FILENAME, ""
 
 
 def _say(line: str) -> None:
@@ -124,9 +138,10 @@ def write_note(settings: Any, port: int, *, pid: int | None = None, started_at: 
                machine: str | None = None) -> dict[str, Any]:
     """The note, written whole (a reader never sees half of it): the pid, the port, when this window
     started and the PC's name - beside the window's other files, and the same note in the add-on's own
-    folder (made when it is missing).  When that folder cannot be found or written the window's log says
-    so in one line and the window goes on: the state note is written first and stays.  Returns what was
-    written."""
+    folder (made when it is missing) where the game's ``Documents\\Guild Wars 2`` folder is already there.
+    Where it is not, the window's log says ``NO_GAME_FOLDER`` once; when the add-on's folder cannot be found
+    or written, it says so in one line; either way the window goes on: the state note is written first and
+    stays.  Returns what was written."""
     from gw2api.storage import write_json_atomically
 
     if machine is None:
@@ -141,7 +156,7 @@ def write_note(settings: Any, port: int, *, pid: int | None = None, started_at: 
     write_json_atomically(path, said)
     there, why = addon_note_path()
     if there is None:
-        _say(f"the overlay's port note is not written in the add-on's folder: {why}")
+        _say(why if why == NO_GAME_FOLDER else f"the overlay's port note is not written in the add-on's folder: {why}")
         return said
     try:
         there.parent.mkdir(parents=True, exist_ok=True)
@@ -1016,7 +1031,7 @@ KR_ITEM_ID = 86374
 
 
 __all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "addon_note_path", "ADDON_NOTE_FILENAME",
-           "ADDON_UNDER_DOCUMENTS", "ADDON_DIR_ENV", "next_start", "current_run", "next_appointment",
+           "ADDON_UNDER_DOCUMENTS", "ADDON_DIR_ENV", "NO_GAME_FOLDER", "next_start", "current_run", "next_appointment",
            "an_appointment", "box_appointment", "when_words",
            "waypoints", "target_in_metres", "run_of", "cell_words", "newest_kill", "local_midnight", "judge_drop",
            "unlock_answer", "coins", "UnlockRows", "Icons", "Feed", "KEEP_SECONDS", "ICON_PX", "NOT_AN_APPOINTMENT",
