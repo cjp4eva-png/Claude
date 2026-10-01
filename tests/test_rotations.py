@@ -366,7 +366,7 @@ class ThePass(unittest.TestCase):
         store.refresh("snowcrows-rotations")
         ok, got, _ = ask({"settings": self.settings})
         self.assertTrue(ok, got)
-        self.assertIn("1 builds read, each loop timed by its own log (a pass limited to 1 of them", got)
+        self.assertIn("1 build read, each loop timed by its own log (a pass limited to 1 of them", got)
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         said["limited_to"] = None
         said["builds"] = {}                       # a matched build missing from an unlimited pass

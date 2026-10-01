@@ -1554,8 +1554,11 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         if not (made.get("loop_in_the_log") or {}).get("matched") or not (made.get("log") or {}).get("dps"):
             return False, f"{build.get('name')}'s loop is not timed by its log", ""
         timed += 1
-    return True, (f"yes: {len(characters)} characters answered, {sum(1 for c in characters if c.get('matched'))} "
-                  f"matched; {timed} builds read, each loop timed by its own log"
+    from ..words import counted
+
+    return True, (f"yes: {counted(len(characters), 'character')} answered, "
+                  f"{sum(1 for c in characters if c.get('matched'))} matched; {counted(timed, 'build')} read, each loop "
+                  f"timed by its own log"
                   + (f" (a pass limited to {len(limited)} of them: a test's or a truth's)" if limited is not None else "")), ""
 
 
