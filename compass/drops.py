@@ -197,16 +197,23 @@ SALVAGED_FROM = ("Weapon", "Armor", "Trinket", "Back", "Bag")
 #: Mists." and "... a carton of rotten eggs." open no box.
 OPENS_WORDS = "Double-click to open."
 SALVAGE_WORDS = "Salvage Item"
+#: ...and three more beginnings, his choice (block 37, section 3; the check of f5bae75, Finding 2; his 76): a thing
+#: whose description begins "Contains" (Package of Old Equipment, Bag and Handful of Fractal Relics, the Birthday
+#: Card), "Double-click to pick your choice of rewards" (the Commander's Choice Chests of Bava Nisos and of
+#: Convergence: Nexus of Eternity) or "Sift through" (Pile of Silky Sand) is opened.  "Double-click to exchange for
+#: items." (the Black Lion Statuette and Claim Ticket) opens nothing he chose: those stay "used:".
+OPENS_BEGINNINGS = ("Contains", "Double-click to pick your choice of rewards", "Sift through")
 OPENED, SALVAGED, USED = "opened", "salvaged", "used"
 
 
 def way_of(description: Any) -> str:
-    """What an item's own description says is done with it: OPENED, SALVAGED, or "" (block 36, section 1).
-    Read once for every item, with the reference (``graph.loaders.ReferenceData.ways``)."""
+    """What an item's own description says is done with it: OPENED, SALVAGED, or "" (block 36, section 1; the
+    beginnings he chose, block 37, section 3).  Read once for every item, with the reference
+    (``graph.loaders.ReferenceData.ways``)."""
     first = str(description or "").split("\n", 1)[0].strip()
     if first == SALVAGE_WORDS:
         return SALVAGED
-    if first == OPENS_WORDS or first.startswith(OPENS_WORDS + " "):
+    if first == OPENS_WORDS or first.startswith(OPENS_WORDS + " ") or first.startswith(OPENS_BEGINNINGS):
         return OPENED
     return ""
 
@@ -2493,4 +2500,4 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "trading_post_verdict",
            "NO_WORTH_NOT_A_DROP", "taken_out_of", "put_into", "piece_words",
            "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM",
-           "OPENS_WORDS", "SALVAGE_WORDS", "OPENED", "SALVAGED", "USED", "way_of", "verb_of"]
+           "OPENS_WORDS", "SALVAGE_WORDS", "OPENS_BEGINNINGS", "OPENED", "SALVAGED", "USED", "way_of", "verb_of"]

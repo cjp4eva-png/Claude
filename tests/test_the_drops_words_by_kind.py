@@ -70,6 +70,41 @@ class TheRecordsOwnWords(unittest.TestCase):
         self.assertEqual("", verb_of(""), "no type on record: no verb")
 
 
+class TheThreeBeginningsHeChose(unittest.TestCase):
+    """Block 37, section 3 (the check of f5bae75, Finding 2; his 76): of the 55 things that still read "used:", the
+    seven he named are opened - their descriptions begin "Contains", "Double-click to pick your choice of rewards" or
+    "Sift through", as the API writes them (reference api-items, read 30 September)."""
+
+    SEVEN = {
+        "Bava Nisos: Commander's Choice Chest": "Double-click to pick your choice of rewards.",
+        "Convergence: Nexus of Eternity Commander's Choice Chest": "Double-click to pick your choice of rewards.",
+        "Package of Old Equipment": "Contains previously equipped items. Can be opened after ending level boost.",
+        "Bag of Fractal Relics": "Contains 15 Fractal Relics.",
+        "Handful of Fractal Relics": "Contains 3 Fractal Relics. Right-click to consume them all.",
+        "Pile of Silky Sand": "Sift through 10 piles of sand for a chance to find something valuable.",
+        "Birthday Card": "Contains 5000 Karma.",
+    }
+
+    def test_the_seven_are_opened(self) -> None:
+        for name, words in self.SEVEN.items():
+            self.assertEqual(OPENED, way_of(words), name)
+
+    def test_what_he_did_not_choose_stays_used(self) -> None:
+        for words in ("Double-click to exchange for items. Available in Black Lion Chests.",
+                      "Double-click to exchange for items, or take this ticket to a Black Lion Weapons Specialist.",
+                      "Consume to deposit into wallet.", "Double-click to gain 50 luck.",
+                      "Collect enough scraps to turn in at a Black Lion Weapon Specialist to receive a Claim Ticket.",
+                      "This item only has value as part of a collection.", "A sugary, delicious, chewy treat."):
+            self.assertEqual("", way_of(words), words)
+
+    def test_a_row_out_of_a_consumable_bag_reads_opened(self) -> None:
+        bag = 75919
+        relic = row(14, "currency", 7, 15, "Fractal Relic", source_id=bag, source="Bag of Fractal Relics")
+        said = classify(relic, siblings=[relic], item_types={bag: "Consumable"},
+                        item_ways={bag: way_of("Contains 15 Fractal Relics.")})
+        self.assertEqual("opened: Bag of Fractal Relics", said.says)
+
+
 class OneRowOfEachRule(unittest.TestCase):
     def test_a_container_is_opened(self) -> None:
         self.assertEqual("opened: Zephyrite Supply Box", says(row(1, "item", MOTE, 1, "Lucent Mote", source_id=BOX)))
