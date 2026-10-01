@@ -45,21 +45,22 @@ WHAT = ("What you pinned to the Command Center, and the activities you listed. Y
 #: The game's resets, which his own list follows (his decision, 16 September):
 #: the daily at 00:00 UTC and the weekly on Monday at 07:30 UTC.  They were this
 #: PC's midnight and its ISO week, which is not when the game's day turns over.
-DAILY_RESET = _dt.time(0, 0)
-WEEKLY_RESET = _dt.timedelta(hours=7, minutes=30)
+#: The rule itself lives in compass.resets alone since block 40 (section 2): this
+#: file kept a second copy of it.
 
 
 def today(now: _dt.datetime | None = None) -> str:
-    """The game's day: the UTC date, which turns over at the daily reset."""
-    at = (now or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone(_dt.timezone.utc)
-    return at.strftime("%Y-%m-%d")
+    """The game's day: the UTC date, which turns over at the daily reset (``resets.day_key``)."""
+    from .resets import day_key
+
+    return day_key(now)
 
 
 def _week(now: _dt.datetime | None = None) -> str:
-    """The game's week: it turns over on Monday at 07:30 UTC."""
-    at = (now or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone(_dt.timezone.utc) - WEEKLY_RESET
-    year, week, _ = at.isocalendar()
-    return f"{year}-W{week:02d}"
+    """The game's week: it turns over on Monday at 07:30 UTC (``resets.week_key``)."""
+    from .resets import week_key
+
+    return week_key(now)
 
 
 @dataclass

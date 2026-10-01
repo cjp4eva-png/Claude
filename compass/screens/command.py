@@ -1147,9 +1147,24 @@ def _seen(account: Any, area: str) -> set[str] | None:
     return set(getattr(account, area, ()) or ())
 
 
-#: Which reset starts each API-ticked kind's list again (compass.resets): the raids weekly, the rest daily.
+#: Which reset starts each API-ticked kind's list again (compass.resets): the raids and the rifts weekly, the rest
+#: daily - and the account's area each is read from (its own read time is the reset check's second guard).
 _TRACK_OF_KIND = {"wing": "weekly", "encounter": "weekly", "dungeon": "daily", "path": "daily",
-                  "worldboss": "daily", "mapchest": "daily"}
+                  "worldboss": "daily", "mapchest": "daily", "rift": "weekly"}
+_AREA_OF_KIND = {"wing": "raids", "encounter": "raids", "dungeon": "dungeons", "path": "dungeons",
+                 "worldboss": "worldbosses", "mapchest": "mapchests", "rift": "achievements"}
+
+
+def the_list_judged(judged: Mapping[str, Any] | None, account: Any, area: str, track: str) -> Any:
+    """THE RESET CHECK for one of the account's lists (compass.resets, block 40, section 2): the track's judgement -
+    last_modified after the reset, and not every list the same as before it - and the list's own read after the
+    reset (``resets.area_judged``)."""
+    from ..resets import area_judged
+
+    one = (judged or {}).get(track)
+    status = (getattr(account, "areas", None) or {}).get(area) if account is not None and area else None
+    read_at = getattr(status, "at", None) if status is not None and getattr(status, "observed", False) else None
+    return area_judged(one, read_at)
 
 
 def api_progress(account: Any, activity: Any, lists: Any = None,
@@ -1164,7 +1179,7 @@ def api_progress(account: Any, activity: Any, lists: Any = None,
     """
     key = str(getattr(activity, "key", "") or "")
     what, _, which = key.partition(":")
-    track = (judged or {}).get(_TRACK_OF_KIND.get(what, ""))
+    track = the_list_judged(judged, account, _AREA_OF_KIND.get(what, ""), _TRACK_OF_KIND.get(what, ""))
     if track is not None and getattr(track, "stale", False) and account is not None:
         return track.sentence(), False
     if what == "wing":
@@ -1369,8 +1384,10 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
     # and Linux spell differently, so it is trimmed rather than formatted.
     local = now.astimezone()
     day = f"{local:%A} {local.day} {local:%B}"
-    rows = [daily_crafts(account, names or {}, store, plans, judged.get("daily")),
-            vault_row(account, "daily", judged.get("daily")), vault_row(account, "weekly", judged.get("weekly"))]
+    rows = [daily_crafts(account, names or {}, store, plans,
+                         the_list_judged(judged, account, "dailycrafting", "daily")),
+            vault_row(account, "daily", the_list_judged(judged, account, "wizardsvault_daily", "daily")),
+            vault_row(account, "weekly", the_list_judged(judged, account, "wizardsvault_weekly", "weekly"))]
     yours = []
     for activity in getattr(mine, "activities", ()):
         ticked = activity.ticked(now)

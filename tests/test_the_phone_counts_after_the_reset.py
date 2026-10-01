@@ -27,7 +27,7 @@ def at(text: str) -> _dt.datetime:
     return _dt.datetime.fromisoformat(text).replace(tzinfo=UTC)
 
 
-def a_look(values: dict[str, object]) -> lookups.LookUps:
+def a_look(values: dict[str, object], read_at: str = "2026-09-27T21:00:00+00:00") -> lookups.LookUps:
     look = lookups.LookUps.__new__(lookups.LookUps)
     look.names = SimpleNamespace(name=lambda kind, v, default: default)
 
@@ -35,7 +35,7 @@ def a_look(values: dict[str, object]) -> lookups.LookUps:
         if address not in values:
             return Reading(address=address, template=address, source="none", problem="not recorded")
         return Reading(address=address, template=address, value=values[address], source="record",
-                       at="2026-09-27T21:00:00+00:00", age_minutes=5)
+                       at=read_at, age_minutes=5)
 
     look.read = read
     return look
@@ -97,8 +97,10 @@ class TheMapChestsOf27September(unittest.TestCase):
     def test_the_wizards_vault_says_each_track(self) -> None:
         daily = {"meta_progress_current": 3, "meta_progress_complete": 4, "objectives": []}
         weekly = {"meta_progress_current": 2, "meta_progress_complete": 8, "objectives": []}
+        # Read at 08:55, after his login at 05:06 (block 40, section 2: a list read before the reset - this fixture's
+        # 27 Sep 21:00 - is the previous day's by the reset check's second guard).
         look = a_look({"account/wizardsvault/daily": daily, "account/wizardsvault/weekly": weekly,
-                       "account": {"last_modified": "2026-09-28T05:06:00Z"}})
+                       "account": {"last_modified": "2026-09-28T05:06:00Z"}}, read_at="2026-09-28T08:55:00+00:00")
         with mock.patch("compass.mcp.unlocks._now", return_value=at("2026-09-28T09:00:00")):
             spoken = look._plain("wizard's vault", "")["spoken"]
         self.assertIn("Not logged in since the weekly reset", spoken)

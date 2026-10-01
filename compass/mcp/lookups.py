@@ -672,17 +672,27 @@ class LookUps:
         last_modified = (account.value or {}).get("last_modified") if isinstance(account.value, Mapping) else None
         now = now or _now()
         out = []
+        own = self.AREA_KINDS.get(area, ())
         for name, track in tracks:
-            lists = {}
+            lists, read_at = {}, None
             for kind in resets.TRACK_LISTS[track]:
                 reading = self.read(self.TRACK_ADDRESSES[kind])
                 if reading.found and reading.value is not None:
                     lists[kind] = reading.value
+                    when = resets._parse(reading.at) if kind in own else None
+                    if when is not None and (read_at is None or when < read_at):
+                        read_at = when                # the asked list's own read: THE RESET CHECK's second guard
             judged = resets.judge(track, now, last_modified=last_modified, lists_now=lists,
                                   lists_before=resets.lists_before(self._archive(), track, now) if lists else None)
+            judged = resets.area_judged(judged, read_at)
             if judged.stale:
                 out.append((judged.sentence(), judged.older, name))
         return out, account
+
+    #: The record's row kinds each area of the phone says (the lists whose own read the reset check asks of).
+    AREA_KINDS = {"daily crafting": ("dailycrafting_done",), "world bosses": ("worldbosses",),
+                  "map chests": ("mapchests",), "dungeons": ("dungeons",), "raids": ("raids",),
+                  "wizard's vault": ("wizardsvault_daily", "wizardsvault_weekly")}
 
     def _archive(self) -> Any:
         """The archive the records are read from (the account reads the rule compares), or None."""

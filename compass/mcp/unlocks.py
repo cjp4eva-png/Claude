@@ -33,17 +33,14 @@ MOUNTS_FILE = Path(__file__).resolve().parent.parent / "curated" / "mount_unlock
 
 #: Daily reset is 00:00 UTC; the weekly reset is Monday 07:30 UTC (the wiki's "Server reset") - kept in one
 #: place with the reset rule itself (compass.resets, block 35, section 4).
-from ..resets import DAILY_RESET, WEEKLY_RESET, last_daily_reset, last_weekly_reset, next_weekly_reset  # noqa: E402,F401
+from ..resets import (DAILY_RESET, WEEKLY_RESET, last_daily_reset, last_weekly_reset,  # noqa: E402,F401
+                      next_daily_reset, next_weekly_reset)
 
 
 def _now() -> _dt.datetime:
     from gw2api.clock import utc_now
 
     return utc_now()
-
-
-def next_daily_reset(now: _dt.datetime) -> _dt.datetime:
-    return last_daily_reset(now) + _dt.timedelta(days=1)
 
 
 def when_words(moment: _dt.datetime, now: _dt.datetime) -> str:

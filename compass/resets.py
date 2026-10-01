@@ -17,6 +17,17 @@ week's when either test says so:
 (``account_judged``, used by ``compass.screens.command``) both ask it, each with the lists it shows, against the
 last read before the reset (``lists_before``): the phone said "Not logged in since the daily reset" while Do next
 said "Daily crafts 5 of 5 done" (Finding 4).
+
+THE RESET CHECK (block 40, section 2): a read counts for today or this week when (1) the account's last_modified
+is after the reset, (2) the list's own read is after the reset (``area_judged``: an area whose newest read failed
+is carried from an older read, which may be from before it), and (3) not every list of the track is the same as
+in the last read before the reset.  The three recorded reads prove the first and the third: 27 Sep 00:02:09 UTC,
+last_modified 26 Sep 23:56 - not counted by (1); 28 Sep 00:07:02 UTC, last_modified 00:02, after the reset, its
+lists and the Vault's daily set still 27 Sep's - not counted by (3), which a test of last_modified alone, or of the
+area's own read time (00:07:02), lets through; 28 Sep 05:38:09 UTC, before that Monday's 07:30 - this week's still,
+counted.  Every tick of the Command Center - daily crafting, the Vault's daily and weekly, map chests, world bosses,
+dungeons, raids, rifts, the pinned bosses and chests, the box's task rows - and the phone's answers read it; the
+day and the week his own ticks are kept by are this module's too (``day_key``, ``week_key``).
 """
 
 from __future__ import annotations
@@ -73,6 +84,25 @@ def last_reset(track: str, now: _dt.datetime) -> _dt.datetime:
     return last_weekly_reset(now) if track == WEEKLY else last_daily_reset(now)
 
 
+def next_daily_reset(now: _dt.datetime) -> _dt.datetime:
+    return last_daily_reset(now) + _dt.timedelta(days=1)
+
+
+def next_reset(track: str, now: _dt.datetime) -> _dt.datetime:
+    return next_weekly_reset(now) if track == WEEKLY else next_daily_reset(now)
+
+
+def day_key(now: _dt.datetime | None = None) -> str:
+    """The game's day a tick belongs to: the UTC date the daily reset began it with ("2026-09-16")."""
+    return last_daily_reset(now or _dt.datetime.now(tz=_dt.timezone.utc)).strftime("%Y-%m-%d")
+
+
+def week_key(now: _dt.datetime | None = None) -> str:
+    """The game's week a tick belongs to: the ISO week of the Monday 07:30 UTC that began it ("2026-W38")."""
+    year, week, _ = last_weekly_reset(now or _dt.datetime.now(tz=_dt.timezone.utc)).isocalendar()
+    return f"{year}-W{week:02d}"
+
+
 def _parse(stamp: Any) -> _dt.datetime | None:
     if not stamp:
         return None
@@ -98,8 +128,14 @@ class Judged:
     track: str
     stale: bool
     reset: _dt.datetime
-    #: "last_modified" (test 1), "unchanged" (test 2), or "" when the lists count.
+    #: "last_modified" (test 1), "unchanged" (test 2), "read before" (the list's own read, ``area_judged``), or ""
+    #: when the lists count.
     because: str = ""
+
+    @property
+    def counts(self) -> bool:
+        """Whether the read counts for today (this week)."""
+        return not self.stale
 
     @property
     def older(self) -> str:
@@ -107,15 +143,35 @@ class Judged:
         return OLDER[self.track]
 
     def sentence(self) -> str:
-        """The block-34 sentence, through the one lookup; "" when the lists count."""
-        from .everywhere import NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET
+        """The block-34 sentence, through the one lookup; "" when the lists count.  A list whose own last read is from
+        before the reset says so (block 40, section 2), never "not logged in"."""
+        from .everywhere import (NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET, READ_BEFORE_DAILY_RESET,
+                                 READ_BEFORE_WEEKLY_RESET)
 
         if not self.stale:
             return ""
         local = self.reset.astimezone()
+        read_before = self.because == READ_BEFORE
         if self.track == WEEKLY:
-            return NOT_SINCE_WEEKLY_RESET.format(day=local.strftime("%A"), clock=local.strftime("%H:%M"))
-        return NOT_SINCE_DAILY_RESET.format(clock=local.strftime("%H:%M"))
+            return (READ_BEFORE_WEEKLY_RESET if read_before else NOT_SINCE_WEEKLY_RESET).format(
+                day=local.strftime("%A"), clock=local.strftime("%H:%M"))
+        return (READ_BEFORE_DAILY_RESET if read_before else NOT_SINCE_DAILY_RESET).format(clock=local.strftime("%H:%M"))
+
+
+#: Why a list is the previous period's when its own read is from before the reset (``area_judged``).
+READ_BEFORE = "read before"
+
+
+def area_judged(judged: Judged | None, read_at: Any) -> Judged | None:
+    """The track's judgement for one list, and the list's own read (THE RESET CHECK's guard 2): a list last read
+    before the reset is the previous period's whatever the track says - the newest read of it failed and an older one
+    carried it.  ``read_at``: the list's own read (``AccountState.areas[<area>].at``), None when not known."""
+    if judged is None or judged.stale:
+        return judged
+    when = read_at if isinstance(read_at, _dt.datetime) else _parse(read_at)
+    if when is not None and _utc(when) < judged.reset:
+        return Judged(judged.track, True, judged.reset, READ_BEFORE)
+    return judged
 
 
 def judge(track: str, now: _dt.datetime, *, last_modified: Any, lists_now: Mapping[str, Any] | None,
@@ -293,4 +349,5 @@ def account_judged(account: Any, archive_dir: str | Path | None, now: _dt.dateti
 
 __all__ = ["DAILY", "WEEKLY", "TRACK_LISTS", "AREA_TRACK", "Judged", "judge", "judged", "account_judged",
            "lists_before", "AccountReads", "reads_of", "last_daily_reset", "last_weekly_reset", "next_weekly_reset",
-           "last_reset", "members", "OLDER"]
+           "next_daily_reset", "next_reset", "last_reset", "members", "OLDER", "day_key", "week_key", "area_judged",
+           "READ_BEFORE"]
