@@ -2225,9 +2225,14 @@ class AppState:
         with self.judging_lock():
             return self._as_said(kept)
 
-    def kept_today(self) -> Any:
+    def kept_today(self, *, waits: bool = True) -> Any:
         """Today's kept day (``keptday.KeptDay``), built at this ask when none is kept yet;
-        None before the reference is in."""
+        None before the reference is in.
+
+        ``waits`` false: a build of today running in another thread is not waited for -
+        None at once.  The judging asks so, holding the judging lock: that build lands the
+        lines heard since it began under the same lock, so a wait for it there was a wait
+        for ever (block 37, section 2; the overlay-1 check's Finding 2)."""
         from .blackbox import today as _today
 
         day = _today()
@@ -2241,6 +2246,8 @@ class AppState:
                 if not self._today_building:
                     self._today_building, self._today_again = True, False
                     break
+                if not waits:
+                    return None
                 self._today_done.wait(0.5)
         self._run_today_build(once=True)
         with self._today_done:
@@ -6224,7 +6231,17 @@ class AppState:
         take it - a thing he held none of is a drop at once, one he already held
         waits for the recorder's next read - and the alerts decided, one sound per
         burst, a louder one interrupting.  The band and the Drops tab's live feed
-        on this PC are told at once; nothing here waits on a file."""
+        on this PC are told at once; nothing here waits on a file.
+
+        Heard while today's first build runs in another thread - the window's first
+        reads, or a new day's first judging - it waits for that build first, holding no
+        lock, in its place on the queue (the lines heard after it stay behind it), and is
+        judged the moment the build is over; the log says it waits and that it was judged
+        (block 37, section 2).  A drop that landed in a window's first seconds used to be
+        judged under the judging lock while it waited for that build, which needs the same
+        lock to finish: the first reads, and every ask of the Drops tab after them, froze
+        until the window was closed (the overlay-1 check's Finding 2)."""
+        waited = self._wait_for_today_s_first_judging(line)
         with self.judging_lock():
             with self.lock:
                 if not self.reference_in():
@@ -6236,7 +6253,63 @@ class AppState:
                 waiting, self._heard_waiting = self._heard_waiting, []
             # The ones heard before the load first, in the order heard (block 29, 1).
             self._judge_these(waiting)
-            return self._judge_one(line)
+            fired = self._judge_one(line)
+        if waited is not None:
+            during, name, seconds = waited
+            self.log.info("a drop heard %s was judged: %s (it waited %.1f s)", during, name, seconds)
+        return fired
+
+    #: How the log names the moment a drop heard during today's first judging waited through
+    #: (block 37, section 2): the window's warm-up on its first reads, or any other first
+    #: judging of the day (a new day's, after midnight).
+    DURING_THE_FIRST_READS = "during the first reads"
+    DURING_TODAY_S_FIRST_JUDGING = "while today's drops are first judged"
+
+    def _building_today_elsewhere(self, day: str) -> bool:
+        """Today's kept day being built, and none kept for today yet - asked under ``_today_done``."""
+        kept = self._today
+        return bool(self._today_building) and (kept is None or kept.day != day)
+
+    def _wait_for_today_s_first_judging(self, line: Mapping[str, Any]) -> tuple[str, str, float] | None:
+        """A drop heard while today's first build runs in another thread: the log told it waits,
+        and the build waited for - on the build's own condition, released while waiting, and no
+        other lock held - until it is over (or the window stops).  What the log said and how long
+        it waited, or None where nothing was building."""
+        from .blackbox import today as _today
+
+        if not self.reference_in():
+            return None
+        day = _today()
+        with self._today_done:
+            if not self._building_today_elsewhere(day):
+                return None
+        during = (self.DURING_THE_FIRST_READS if self.warming() == "the first reads"
+                  else self.DURING_TODAY_S_FIRST_JUDGING)
+        name = self._what_a_line_carries(line)
+        self.log.info("a drop heard %s waits: %s", during, name)
+        started = time.monotonic()
+        with self._today_done:
+            while self._building_today_elsewhere(day) and not self._stop.is_set():
+                self._today_done.wait(0.5)
+        return during, name, time.monotonic() - started
+
+    def _what_a_line_carries(self, line: Mapping[str, Any]) -> str:
+        """The things a drop line brought, by the game's names, for the log: what it gained, or
+        what it lost where it gained nothing ("Glob of Ectoplasm", "Fine Rift Essence, Karma")."""
+        reference = getattr(getattr(self, "graph", None), "reference", None)
+        items = getattr(reference, "items", None) or {}
+        currencies = getattr(reference, "currencies", None) or {}
+        rows = [("item", entity, delta) for entity, delta in line.get("items") or ()]
+        rows += [("currency", entity, delta) for entity, delta in line.get("currencies") or ()]
+        shown = [one for one in rows if int(one[2]) > 0] or rows
+
+        def named(kind: str, entity: Any) -> str:
+            if kind == "item":
+                item = items.get(int(entity))
+                return item.name if item is not None and item.name else f"item {entity}"
+            return str(currencies.get(int(entity)) or f"currency {entity}")
+
+        return ", ".join(dict.fromkeys(named(kind, entity) for kind, entity, _ in shown)) or "nothing named"
 
     def _judge_one(self, line: Mapping[str, Any]) -> list[Any]:
         """``heard_at_once``'s judging of one line, the reference in and the judging lock
@@ -6277,8 +6350,17 @@ class AppState:
         if on != day:
             self._say_put_with_its_day(line)
             return []
-        kept = self.kept_today()
+        # Never a wait for a build of today in another thread, under the judging lock that
+        # build lands its lines under (block 37, section 2): the line is registered above, so
+        # that build takes it - as one heard since its start, or read with the day's heard
+        # lines - and it is judged there, once.
+        kept = self.kept_today(waits=False)
         if kept is None:
+            with self._today_done:
+                elsewhere = self._building_today_elsewhere(day)
+            if elsewhere:
+                self.log.info("a drop heard while today's drops are judged whole is judged with them: %s",
+                              self._what_a_line_carries(line))
             return []
         if on != kept.day:
             # Midnight passed between the day taken above and the build: today's kept day
