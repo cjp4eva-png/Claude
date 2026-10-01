@@ -22,10 +22,12 @@ Two things here make that possible:
   - ``run``: that character's row of the Diminishing returns tab, in the tab's own words
     (``compass.screens.returns.table``): "Last 25 kills: 19 {KR}, 76% of full" and
     "175 kills · 159 {KR}", or ``none`` with the tab's own words when the character has no run;
-  - ``appointment``: the next timed event or boss of the schedule after the clock - the
-    Appointments picture's first row - with the Command Center's words for it ("next at 14:45,
-    every 2 hours"), its waypoint and link, whether it is on his map, and where on his map in the
-    game's metres when it is (the needle's target: the build report's formula turned round);
+  - ``appointment``: what the Command Center's Appointments box shows first - the appointment a
+    plan of his needs, by the box's own join (overlay 1b), and only when no plan needs a timed
+    event, the next timed event or boss of the schedule after the clock - with the Command Center's
+    words for it ("next at 14:45, every 2 hours"), its waypoint and link, whether it is on his map,
+    and where on his map in the game's metres when it is (the needle's target: the build report's
+    formula turned round);
   - ``kill``: the newest kill of today in the karma record, as the tab counts a kill (the add-on's
     "tagged" line with his killing blow), with its count today and whether no record held a kill of
     that creature before today;
@@ -169,14 +171,20 @@ def when_words(event: Mapping[str, Any], start: _dt.datetime) -> str:
     return f"{said}, {often}" if often else said
 
 
+def an_appointment(event: Mapping[str, Any]) -> bool:
+    """Whether a schedule entry is a thing he is sent to: never a day-night clock, the reset, the weekly key,
+    PvP, or a festival Compass has no dates for."""
+    category = str(event.get("category") or "")
+    return category not in NOT_AN_APPOINTMENT and category not in FESTIVALS
+
+
 def next_appointment(events: Mapping[str, Mapping[str, Any]], now: _dt.datetime
                      ) -> tuple[str, Mapping[str, Any], _dt.datetime] | None:
     """The first timed event or boss to start after ``now``: events starting the same minute in the order
     the schedule lists them (the picture's tie rule)."""
     best: tuple[str, Mapping[str, Any], _dt.datetime] | None = None
     for name, event in events.items():
-        category = str(event.get("category") or "")
-        if category in NOT_AN_APPOINTMENT or category in FESTIVALS:
+        if not an_appointment(event):
             continue
         start = next_start(event, now)
         if start is None:
@@ -184,6 +192,32 @@ def next_appointment(events: Mapping[str, Mapping[str, Any]], now: _dt.datetime
         if best is None or start < best[2]:
             best = (name, event, start)
     return best
+
+
+def needed_appointment(rows: Iterable[Mapping[str, Any]], events: Mapping[str, Mapping[str, Any]],
+                       now: _dt.datetime) -> tuple[Mapping[str, Any], Mapping[str, Any], _dt.datetime] | None:
+    """The first appointment his plans need that the schedule puts a clock on: ``rows`` are the Command
+    Center's own "needed" rows (``compass.screens.command.appointments``), in the order it shows them.
+
+    A row names its schedule entry by the schedule's own name (a plan's words matched by
+    ``compass.schedule.named_in``) or by the meta a daily chest pays - the wiki's name, "The Defense of
+    Amnytas" for the schedule's "Defense of Amnytas" - which the product's own matcher pairs
+    (``compass.schedule.for_meta``: "The " and the punctuation set aside).  A row the schedule has no clock
+    for (a meta players start) is passed over; so is a festival, as everywhere in the overlay."""
+    from .schedule import for_meta
+
+    for row in rows:
+        what = str(row.get("what") or "")
+        event = events.get(what)
+        if event is None:
+            paired = for_meta(events, what)
+            event = paired[1] if paired is not None else None
+        if event is None or not an_appointment(event):
+            continue
+        start = next_start(event, now)
+        if start is not None:
+            return row, event, start
+    return None
 
 
 _WAYPOINTS: dict[str, tuple[tuple[Any, ...], dict[str, tuple[Any, Any]]]] = {}
@@ -695,15 +729,31 @@ class Feed:
         return state._returns(build, at)
 
     def _appointment(self, reading: Mapping[str, Any] | None, now: _dt.datetime) -> dict[str, Any] | None:
-        state = self.state
-        events = state.events()
-        found = next_appointment(events, now)
-        if found is None:
-            return None
-        name, event, start = found
+        """What the Command Center would show first (overlay 1b, section 1): the appointment a plan of his
+        needs, with the Command Center's name, waypoint and sentence for it; only when no plan needs a
+        timed event, the schedule's first event to start.  The clock is the schedule's either way: when it
+        next STARTS after the moment."""
         from .sources.estreya import where_words
 
-        location, link = where_words(event)
+        state = self.state
+        events = state.events()
+        rows, none_words = self._needs(now)
+        needed = needed_appointment(rows, events, now)
+        if needed is not None:
+            row, event, start = needed
+            name = str(row.get("what") or "")
+            location, link = where_words(event)
+            link = str(row.get("waypoint") or "") or link
+            words = row.get("why")
+        else:
+            found = next_appointment(events, now)
+            if found is None:
+                return None
+            name, event, start = found
+            location, link = where_words(event)
+            # "None of your plans needs a timed meta today." only when none needs any; nothing when his
+            # plans need appointments the schedule cannot put a clock on.
+            words = none_words if not rows else None
         table = waypoints(state.settings.reference.directory)
         place, one_map = table.get(link, (None, None))
         here = int(reading["map_id"]) if reading and reading.get("map_id") else None
@@ -715,35 +765,42 @@ class Feed:
             "waypoint": place.name if place is not None else None, "link": link or None,
             "waypoint_map": one_map.name if one_map is not None else None,
             "map_id": int(one_map.id) if one_map is not None else None,
-            "same_map": same, "target": None, "project_words": self._project_words(name)}
+            "same_map": same, "target": None, "project_words": words}
         if same:
             x_m, z_m = target_in_metres(place.x, place.y, one_map)
             said["target"] = {"x_m": round(x_m, 3), "z_m": round(z_m, 3), "map_id": int(one_map.id)}
         return said
 
-    def _project_words(self, name: str) -> str | None:
-        """Whether a plan of his needs this appointment: the Command Center's own join and words, from the
-        plans already worked out - never a plan build started here.  Its "why" when a plan needs this one;
-        "None of your plans needs a timed meta today." when none needs any; null when his plans need other
-        appointments and not this one.  Looked at once a minute."""
+    #: How long the Command Center's box is kept before it is looked at again: a minute once the plans are
+    #: worked out, a few seconds while they are still being read (so the overlay follows them soon after).
+    NEEDS_KEPT_SECONDS = 60.0
+    NEEDS_KEPT_WHILE_READING = 5.0
+
+    def _needs(self, now: _dt.datetime) -> tuple[list[Mapping[str, Any]], str]:
+        """The Command Center's appointments box as far as his plans go: its "needed" rows in the order it
+        shows them - its own join and its own name matching (``compass.screens.command.appointments``) -
+        and its sentence for none.  From the plans already worked out, never a plan build started here:
+        while they are being read there are no rows and the box's own "Plans being read" words."""
         from .screens import command as command_screen
 
-        when, said = self._projects
-        if said is not None and time.monotonic() - when < 60.0 and said[0] == name:
-            return said[1]
+        when, kept = self._projects
+        if kept is not None:
+            wait = self.NEEDS_KEPT_SECONDS if kept[2] else self.NEEDS_KEPT_WHILE_READING
+            if time.monotonic() - when < wait:
+                return kept[0], kept[1]
         state = self.state
         try:
             built = state.plans_ready()
-        except Exception:  # noqa: BLE001 - words, never the feed
+        except Exception:  # noqa: BLE001 - the plans' words, never the feed
             built = None
         if built is None:
-            words = command_screen.NO_TIMED_META_UNREAD
+            rows, words, read = [], command_screen.NO_TIMED_META_UNREAD, False
         else:
-            box = command_screen.appointments(built["store"], built["plans"], state.mine(), events=state.events())
-            mine = [row for row in box["needed"] if row.get("what") == name]
-            words = mine[0]["why"] if mine else (box["none_needed"] if not box["needed"] else None)
-        self._projects = (time.monotonic(), (name, words))
-        return words
+            box = command_screen.appointments(built["store"], built["plans"], state.mine(), events=state.events(),
+                                              now=now)
+            rows, words, read = list(box["needed"]), str(box["none_needed"]), True
+        self._projects = (time.monotonic(), (rows, words, read))
+        return rows, words
 
     def _newest_drop(self) -> dict[str, Any] | None:
         """The newest line this window judged since it started, as the overlay judges it."""
@@ -830,7 +887,8 @@ class Feed:
 KR_ITEM_ID = 86374
 
 
-__all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "next_start", "next_appointment", "when_words",
+__all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "next_start", "next_appointment",
+           "an_appointment", "needed_appointment", "when_words",
            "waypoints", "target_in_metres", "run_of", "cell_words", "newest_kill", "local_midnight", "judge_drop",
            "unlock_answer", "coins", "UnlockRows", "Icons", "Feed", "KEEP_SECONDS", "ICON_PX", "NOT_AN_APPOINTMENT",
            "FESTIVALS", "NO_RUN_TO_SHOW", "KIND_WITH_ARTICLE", "fetch_from_the_render_service", "KR_ITEM_ID",

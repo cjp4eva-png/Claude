@@ -48,6 +48,13 @@ HEARTHS_GLOW = {"id": 1558, "name": "Hearth's Glow", "default_floor": 1,
                 "points_of_interest": {"3781": {"name": "Homestead Waypoint", "type": "waypoint", "floor": 1,
                                                 "coord": [34392.8, 20856.2], "id": 3781, "chat_link": "[&BMUOAAA=]"}},
                 "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
+#: Amnytas, where the Defense of Amnytas is (made numbers; the waypoint link is the one his Command Center names).
+AMNYTAS = {"id": 1517, "name": "Amnytas", "default_floor": 1,
+           "continent_rect": [[40000.0, 30000.0], [41000.0, 31000.0]],
+           "map_rect": [[-12288.0, -12288.0], [12288.0, 12288.0]],
+           "points_of_interest": {"3860": {"name": "Amnytas Waypoint", "type": "waypoint", "floor": 1,
+                                           "coord": [40500.0, 30500.0], "id": 3860, "chat_link": "[&BDQOAAA=]"}},
+           "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
 
 #: The needle's numbers (the overlay picture's build/numbers.json and report section 4): Octavio Mesa on
 #: Hearth's Glow at 11:24:50 on 30 September, facing the pair below; Homestead Waypoint 134.8 m away,
@@ -60,9 +67,10 @@ MOMENT = _dt.datetime(2026, 9, 30, 18, 42, 13, tzinfo=UTC)
 
 
 def a_schedule(root: Path) -> Path:
-    """Four entries in the schedule's shape: the Fire Elemental of the picture; a day-night clock that turns
-    before it (never an appointment); a festival that would start before it (left out: no dates); and a boss
-    at Homestead Waypoint an hour later (a target on Hearth's Glow)."""
+    """Five entries in the schedule's shape: the Fire Elemental of the picture; a day-night clock that turns
+    before it (never an appointment); a festival that would start before it (left out: no dates); a boss
+    at Homestead Waypoint an hour later (a target on Hearth's Glow); and the Defense of Amnytas at 16:00 his
+    clock, the meta a plan of his needs (overlay 1b)."""
     document = {"version": "3.3.0", "eventCategories": [
         {"key": "dayNightCycle", "name": "Day-Night Cycle", "events": [
             {"key": "dusk", "name": "Dusk", "offset": "00:40", "repeat": "02:00", "duration": 5,
@@ -74,7 +82,11 @@ def a_schedule(root: Path) -> Path:
             {"key": "fire", "name": "Fire Elemental", "offset": "00:45", "repeat": "02:00", "duration": 15,
              "waypoint": "[&BEcAAAA=]", "location": "Metrica Province"},
             {"key": "home", "name": "Homestead Boss", "offset": "01:45", "repeat": "02:00", "duration": 15,
-             "waypoint": "[&BMUOAAA=]", "location": "Hearth's Glow"}]}]}
+             "waypoint": "[&BMUOAAA=]", "location": "Hearth's Glow"}]},
+        # The meta his Obsidian Light Pants plan needs (overlay 1b): the schedule's name has no "The".
+        {"key": "soto", "name": "Secrets of the Obscure", "events": [
+            {"key": "amnytas", "name": "Defense of Amnytas", "offset": "00:00", "repeat": "02:00", "duration": 25,
+             "waypoint": "[&BDQOAAA=]", "location": "Amnytas"}]}]}
     path = root / "reference" / "estreya" / "events.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -89,7 +101,8 @@ def the_maps(root: Path) -> None:
              "min_zoom": 0, "max_zoom": 8},
             {"id": 1, "compass_kind": "floor", "continent_id": 1,
              "regions": {"1": {"name": "Kryta", "maps": {"35": METRICA}},
-                         "2": {"name": "Janthir", "maps": {"1558": HEARTHS_GLOW}}}}]
+                         "2": {"name": "Janthir", "maps": {"1558": HEARTHS_GLOW}},
+                         "3": {"name": "Skywatch Archipelago", "maps": {"1517": AMNYTAS}}}}]
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     maps_on_disk.cache_clear()
     overlay._WAYPOINTS.clear()
@@ -149,6 +162,7 @@ class AWindow:
         self._heard: dict[str, str | None] = {}
         self._heard_whole: collections.deque[str] = collections.deque()
         self._last_own = None
+        self._built = None
 
     def events(self):
         return load_events(self.settings.reference.directory)
@@ -164,7 +178,13 @@ class AWindow:
             return build(self._study, now)
 
     def plans_ready(self):
-        return None
+        return self._built
+
+    def plans_need(self, *needs: tuple[str, SimpleNamespace]) -> None:
+        """His plans, worked out: one project per need, each with its one plan line (overlay 1b)."""
+        store = SimpleNamespace(active=[SimpleNamespace(name=project) for project, _ in needs])
+        self._built = {"store": store, "plans": {project: SimpleNamespace(lines=[line]) for project, line in needs},
+                       "reservations": None, "overlaps": []}
 
     def mine(self):
         return SimpleNamespace(pins=())
@@ -178,6 +198,20 @@ class AWindow:
         with self._heard_cond:
             self._heard[key] = json.dumps(line)
             self._heard_whole.append(key)
+
+
+def a_meta_row(step: str, meta: str, waypoint: str) -> SimpleNamespace:
+    """A plan line that waits for a meta's daily chest, as the plan writes it (projects/plan.py
+    _the_chest_and_its_meta): the wiki's meta name, its next start and waypoint, the chest not taken yet."""
+    return SimpleNamespace(state="WAITING", heading=False, kind="earn", step=step, how="", meta=meta,
+                           meta_at="2026-09-30T20:00:00+00:00", meta_waypoint=waypoint, meta_no_timer=False,
+                           chest_taken=False)
+
+
+def a_named_row(step: str, how: str) -> SimpleNamespace:
+    """A ready plan line whose words name a schedule entry (the Command Center's named_in join)."""
+    return SimpleNamespace(state="READY", heading=False, kind="earn", step=step, how=how, meta="", meta_at="",
+                           meta_waypoint="", meta_no_timer=False, chest_taken=False)
 
 
 def a_run_of_175_kills() -> AWorld:
@@ -283,6 +317,62 @@ class TheFeed(unittest.TestCase):
         self.assertEqual((134.8, 324.6, 321.1, 3.5),
                          (round(math.hypot(dx, dz), 1), round(bearing, 1), round(facing, 1),
                           round((bearing - facing + 540) % 360 - 180, 1)))
+
+    def test_next_is_what_a_plan_of_his_needs_named_and_worded_as_the_command_center_does(self) -> None:
+        """His 95 (overlay 1b, section 1): ten appointments start at 16:00 and the one his Obsidian Light Pants
+        plan needs is the tenth; the schedule says "Defense of Amnytas", his plan "The Defense of Amnytas"."""
+        from compass.screens import command as command_screen
+
+        window = AWindow(self.root)
+        window.plans_need(("Obsidian Light Pants", a_meta_row("Pouch of Stardust", "The Defense of Amnytas",
+                                                              "[&BDQOAAA=]")))
+        window.playing(HERE, MOMENT)
+        appointment = self.a_feed(window).keep()["appointment"]
+        self.assertEqual({"name": "The Defense of Amnytas", "map": "Amnytas", "when": "next at 16:00, every 2 hours",
+                          "starts_at": "2026-09-30T20:00:00+00:00", "seconds_to_start": 4667.0,
+                          "waypoint": "Amnytas Waypoint", "link": "[&BDQOAAA=]", "waypoint_map": "Amnytas",
+                          "map_id": 1517, "same_map": False, "target": None,
+                          "project_words": "Obsidian Light Pants needs Pouch of Stardust"},
+                         appointment, "before the Fire Elemental at 14:45: what his plan needs comes first")
+        built = window.plans_ready()
+        box = command_screen.appointments(built["store"], built["plans"], window.mine(), events=window.events(),
+                                          now=MOMENT)
+        first = box["needed"][0]
+        self.assertEqual((first["what"], first["waypoint"], first["why"]),
+                         (appointment["name"], appointment["link"], appointment["project_words"]),
+                         "the Command Center's own row: its name, its link, its sentence")
+
+    def test_the_needle_follows_the_appointment_his_plan_needs(self) -> None:
+        window = AWindow(self.root)
+        window.plans_need(("Obsidian Light Pants", a_meta_row("Pouch of Stardust", "The Defense of Amnytas",
+                                                              "[&BDQOAAA=]")))
+        window.playing({**HERE, "map_id": 1517}, MOMENT)
+        appointment = self.a_feed(window).keep()["appointment"]
+        self.assertEqual(("The Defense of Amnytas", True, 1517),
+                         (appointment["name"], appointment["same_map"], appointment["target"]["map_id"]))
+
+    def test_a_plan_line_that_names_a_schedule_entry_is_an_appointment_too(self) -> None:
+        window = AWindow(self.root)
+        window.plans_need(("Homestead", a_named_row("Gift of Homes", "the chest of the Homestead Boss, every day")))
+        appointment = self.a_feed(window).keep()["appointment"]
+        self.assertEqual(("Homestead Boss", "next at 15:45, every 2 hours", "[&BMUOAAA=]",
+                          "Homestead needs Gift of Homes"),
+                         (appointment["name"], appointment["when"], appointment["link"], appointment["project_words"]))
+
+    def test_when_no_plan_needs_a_timed_event_next_is_the_schedules_first_to_start(self) -> None:
+        window = AWindow(self.root)
+        window.plans_need(("Nothing Timed", a_named_row("Gift of Nothing", "buy it from the vendor")))
+        appointment = self.a_feed(window).keep()["appointment"]
+        self.assertEqual(("Fire Elemental", "next at 14:45, every 2 hours",
+                          "None of your plans needs a timed meta today."),
+                         (appointment["name"], appointment["when"], appointment["project_words"]))
+
+    def test_a_need_the_schedule_has_no_clock_for_is_passed_over(self) -> None:
+        window = AWindow(self.root)
+        window.plans_need(("Players Start It", a_meta_row("Gift of Waiting", "A Meta Nobody Times", "")))
+        appointment = self.a_feed(window).keep()["appointment"]
+        self.assertEqual(("Fire Elemental", None), (appointment["name"], appointment["project_words"]),
+                         "the schedule's first; no sentence of none - his plans do need an appointment")
 
     def test_the_seconds_are_counted_from_the_start_when_the_answer_is_handed_over(self) -> None:
         window = AWindow(self.root)
