@@ -1535,11 +1535,13 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         return True, "", "the rotations are not read on this PC yet (the refresh job reads them)"
     builds = said.get("builds") or {}
     characters = said.get("characters") or []
+    # A pass a test or a truth limited to some builds (the source's ``only``) never asked for the others.
+    limited = said.get("limited_to")
     for character in characters:
         matched = character.get("matched")
         if matched is None and not str(character.get("sentence") or "").startswith("no benchmark build matches"):
             return False, f"{character.get('character')} has neither a build nor the sentence", ""
-        if matched is not None and matched.get("slug") not in builds:
+        if matched is not None and matched.get("slug") not in builds and (limited is None or matched.get("slug") in limited):
             return False, f"{character.get('character')}'s build {matched.get('name')} is not in the builds read", ""
     timed = 0
     for slug, build in builds.items():
@@ -1553,7 +1555,8 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
             return False, f"{build.get('name')}'s loop is not timed by its log", ""
         timed += 1
     return True, (f"yes: {len(characters)} characters answered, {sum(1 for c in characters if c.get('matched'))} "
-                  f"matched; {timed} builds read, each loop timed by its own log"), ""
+                  f"matched; {timed} builds read, each loop timed by its own log"
+                  + (f" (a pass limited to {len(limited)} of them: a test's or a truth's)" if limited is not None else "")), ""
 
 
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {

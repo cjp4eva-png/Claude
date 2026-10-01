@@ -358,6 +358,23 @@ class ThePass(unittest.TestCase):
             self.assertEqual(build_module.MADE_BY, made["made_by"])
         self.assertEqual(asked, len(self.sites.asked))
 
+    def test_the_golden_question_asks_the_builds_read(self) -> None:
+        from compass.contracts.golden import _every_character_has_its_build_or_its_sentence as ask
+
+        self.assertTrue(ask({"settings": self.settings})[0], "it waits while nothing is read")
+        store, _ = self.store(207970, only={SLUG})
+        store.refresh("snowcrows-rotations")
+        ok, got, _ = ask({"settings": self.settings})
+        self.assertTrue(ok, got)
+        self.assertIn("1 builds read, each loop timed by its own log (a pass limited to 1 of them", got)
+        said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
+        said["limited_to"] = None
+        said["builds"] = {}                       # a matched build missing from an unlimited pass
+        builds_path(self.reference).write_text(json.dumps(said), encoding="utf-8")
+        ok, got, _ = ask({"settings": self.settings})
+        self.assertFalse(ok)
+        self.assertIn("is not in the builds read", got)
+
     def test_every_request_is_written_down_with_its_host_path_and_bytes(self) -> None:
         store, _ = self.store(207970, only={SLUG})
         store.refresh("snowcrows-rotations")

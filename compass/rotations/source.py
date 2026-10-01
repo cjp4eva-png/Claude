@@ -366,6 +366,8 @@ class SnowCrowsRotationsSource(ReferenceSource):
                     "list": {"url": BENCHMARKS_URL, "read_at": list_doc.get("read_at"), "rows": len(rows),
                              "game_build": list_doc.get("game_build")},
                     "characters": answered, "builds": builds, "simulator_flags": flags,
+                    # A pass a test or a truth limited to some builds says so: the others were never asked for.
+                    "limited_to": sorted(self.only) if self.only is not None else None,
                     "this_pass": {"requests": puller.made - asked_before, "made": said["made"], "kept": said["kept"],
                                   "refused": said["refused"]}}
         self.last_pass = dict(document["this_pass"])
