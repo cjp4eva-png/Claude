@@ -31,7 +31,7 @@ class TheStartClearsEarlierRuns(unittest.TestCase):
             (folder / "logs").mkdir(parents=True)
             (folder / "logs" / "window.log").write_text("a line\n", encoding="utf-8")
         (temp / "compass-run-a-file").write_text("not a folder", encoding="utf-8")
-        long_ago = time.time() - 2 * 3600
+        long_ago = time.time() - 2 * 24 * 3600
         for folder in (old, other):
             os.utime(folder, (long_ago, long_ago))
         removed = tests.clear_earlier_runs(str(temp))
@@ -41,7 +41,8 @@ class TheStartClearsEarlierRuns(unittest.TestCase):
         self.assertTrue(other.exists(), "nothing but this package's own folders")
         self.assertTrue((temp / "compass-run-a-file").is_file())
 
-    def test_a_live_run_is_one_written_to_in_the_last_half_hour(self) -> None:
+    def test_a_live_run_is_one_written_to_in_the_last_day(self) -> None:
+        self.assertEqual(24 * 3600, tests.LIVE_RUN_SECONDS, "older than a day (block 40, section 1g)")
         temp = temp_root()
         folder = temp / "compass-run-recent1"
         folder.mkdir()
@@ -97,6 +98,54 @@ class TheEndClosesFirstThenRemoves(unittest.TestCase):
         with self.assertRaises(sqlite3.ProgrammingError):
             database.execute("SELECT 1")
         self.assertTrue(tests.remove_run_folder(str(folder), shutdown=lambda: None, wait=0.1))
+
+    def a_database_with_a_cursor_left_part_read(self, folder: Path):  # noqa: ANN201
+        import sqlite3
+
+        (folder / "reference").mkdir(parents=True)
+        database = sqlite3.connect(folder / "reference" / "mysticcrafting-data.db")
+        database.execute("CREATE TABLE t (x)")
+        database.executemany("INSERT INTO t VALUES (?)", [(n,) for n in range(50)])
+        database.commit()
+        cursor = database.execute("SELECT x FROM t")
+        cursor.fetchone()                                   # a statement left part-way, as a test's loop may leave it
+        return database, cursor
+
+    def test_a_cursor_left_part_read_is_closed_before_its_connection(self) -> None:
+        folder = temp_root() / "compass-run-cursor01"
+        database, cursor = self.a_database_with_a_cursor_left_part_read(folder)
+        self.addCleanup(lambda: cursor)                     # still referenced when the run ends
+        self.assertEqual(1, tests.close_what_it_holds(str(folder)))
+        self.assertTrue(tests.remove_run_folder(str(folder), shutdown=lambda: None, wait=0.1),
+                        "a closed connection with a live statement keeps its file; closing the cursor first frees it")
+
+    @unittest.skipUnless(os.name == "nt", "a file held open cannot be removed on Windows only")
+    def test_a_connection_a_test_closed_with_a_cursor_still_alive_is_freed_once_collected(self) -> None:
+        import gc
+
+        folder = temp_root() / "compass-run-cursor02"
+        database, cursor = self.a_database_with_a_cursor_left_part_read(folder)
+        database.close()                                    # the test closed it; its cursor lives on, in a cycle
+        holder = {"cursor": cursor}
+        holder["self"] = holder
+        del cursor, holder
+        gc.disable()
+        self.addCleanup(gc.enable)
+        self.assertTrue(tests.remove_run_folder(str(folder), shutdown=lambda: tests.close_what_it_holds(str(folder)),
+                                                wait=0.1),
+                        "the cursor is garbage in a cycle: collected at the end, the file goes with it")
+
+    def test_a_folder_of_yesterday_goes_and_one_of_another_name_stays(self) -> None:
+        temp = temp_root()
+        yesterday, other = temp / "compass-run-yesterd1", temp / "not-a-compass-run"
+        for folder in (yesterday, other):
+            (folder / "state").mkdir(parents=True)
+            (folder / "state" / "kept.json").write_text("{}", encoding="utf-8")
+            a_day_and_an_hour_ago = time.time() - 25 * 3600
+            os.utime(folder, (a_day_and_an_hour_ago, a_day_and_an_hour_ago))
+        self.assertEqual(["compass-run-yesterd1"], tests.clear_earlier_runs(str(temp)))
+        self.assertFalse(yesterday.exists())
+        self.assertTrue((other / "state" / "kept.json").is_file())
 
     def test_it_is_what_the_package_asks_at_exit(self) -> None:
         source = (Path(tests.__file__)).read_text(encoding="utf-8")

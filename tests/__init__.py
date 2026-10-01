@@ -25,14 +25,15 @@ logging.lastResort = logging.NullHandler()
 RUN_PREFIX = "compass-run-"
 #: A folder of an earlier run written to more recently than this may be a run still going - another chat's suite -
 #: and stays: a running suite makes a folder in its own every few seconds, and the whole suite takes about ten minutes.
-LIVE_RUN_SECONDS = 30 * 60
+#: A day since block 40 (section 1g; THE list item 189: "older than a day"), where block 36 kept half an hour.
+LIVE_RUN_SECONDS = 24 * 3600
 
 
 def clear_earlier_runs(temp: str, *, now: float | None = None) -> list[str]:
     """Every compass-run-* folder an earlier run left in the Temp folder, removed at the start of a run (block 36,
     section 6; THE list item 189): each run left about 2 MB behind - its windows' log files were still open when its
-    folder went - and 506 of them had gathered by 30 September.  A folder written to in the last half hour may be a
-    run still going and stays; nothing in Temp but this package's own folders is ever looked at.  The names removed."""
+    folder went - and 506 of them had gathered by 30 September.  A folder written to in the last day may be a run
+    still going and stays; nothing in Temp but this package's own folders is ever looked at.  The names removed."""
     removed: list[str] = []
     try:
         entries = list(os.scandir(temp))
@@ -57,7 +58,12 @@ def close_what_it_holds(folder: str) -> int:
     """Every database connection, and every file under the run's folder, still open when the run ends, closed: the
     tests' windows keep their alert logs (state\\alerts\\log.jsonl) and the made Mystic Crafting databases open in
     caches that outlive every test - 56 files of the whole suite's run on 30 September stayed for that, not for a log
-    handler (block 36, section 6).  The run is over, so nothing reads them again.  How many were closed."""
+    handler (block 36, section 6).  The run is over, so nothing reads them again.  How many were closed.
+
+    A cursor goes first (block 40, section 1g; the block-36 build's Finding 13: 49 files still held at a whole run's
+    end): SQLite keeps a closed connection's file while a statement of it is alive, and a cursor whose connection is
+    closed can no longer be closed - so each cursor of an open connection under the folder is closed before its
+    connection, and what is left of the rest is collected (``gc.collect``) before the folder goes."""
     import gc
     import io
     import sqlite3
@@ -67,7 +73,16 @@ def close_what_it_holds(folder: str) -> int:
     def under(name: object) -> bool:
         return isinstance(name, str) and bool(name) and os.path.normcase(os.path.abspath(name)).startswith(root)
 
+    def its_file_is_under(connection: object) -> bool:
+        return any(under(row[2]) for row in connection.execute("PRAGMA database_list"))
+
     closed = 0
+    for thing in gc.get_objects():
+        try:
+            if isinstance(thing, sqlite3.Cursor) and its_file_is_under(thing.connection):
+                thing.close()
+        except Exception:  # noqa: BLE001 - a cursor of a closed connection will not answer; collected below
+            continue
     for thing in gc.get_objects():
         try:
             if isinstance(thing, sqlite3.Connection):
@@ -82,14 +97,15 @@ def close_what_it_holds(folder: str) -> int:
                     closed += 1
         except Exception:  # noqa: BLE001 - one that will not close stays; the second try below still runs
             continue
+    gc.collect()
     return closed
 
 
-def remove_run_folder(folder: str, *, shutdown=None, wait: float = 1.0) -> bool:  # noqa: ANN001
+def remove_run_folder(folder: str, *, shutdown=None, wait: float = 1.0, tries: int = 5) -> bool:  # noqa: ANN001
     """The run's own folder at its end (block 36, section 6): what the run holds open is closed first - logging's
     handlers, which atexit would close only after this, logging having registered its own shutdown first, at import;
     and the databases and files the tests' windows keep open (``close_what_it_holds``) - then the folder goes, and
-    once more after a short wait for what a test's thread let go of late.  True when gone."""
+    again after a short wait, up to ``tries`` times, for what a test's thread let go of late.  True when gone."""
     if shutdown is None:
         logging.raiseExceptions = False          # a late line of a daemon thread says nothing now
 
@@ -101,7 +117,9 @@ def remove_run_folder(folder: str, *, shutdown=None, wait: float = 1.0) -> bool:
     except Exception:  # noqa: BLE001 - the folder goes whatever a handler said
         pass
     shutil.rmtree(folder, ignore_errors=True)
-    if os.path.exists(folder):
+    for _ in range(max(0, tries - 1)):
+        if not os.path.exists(folder):
+            break
         time.sleep(wait)
         shutil.rmtree(folder, ignore_errors=True)
     return not os.path.exists(folder)
