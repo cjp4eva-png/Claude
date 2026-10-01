@@ -852,7 +852,10 @@ class Feed:
         here = int(reading["map_id"]) if reading and reading.get("map_id") else None
         same = bool(one_map is not None and here is not None and int(one_map.id) == here)
         said: dict[str, Any] = {
-            "name": name, "map": location or (one_map.name if one_map is not None else ""),
+            # The game's own map name - the waypoint's map, the one the needle names (overlay 1b, section 4:
+            # the schedule spells Mount Maelstrom "Mount Malestrom") - and the schedule's words only when no
+            # waypoint of the game's map data is known for the event.
+            "name": name, "map": one_map.name if one_map is not None else location,
             "when": when_words(event, start), "starts_at": start.isoformat(),
             "seconds_to_start": round((start - now).total_seconds(), 1),
             "waypoint": place.name if place is not None else None, "link": link or None,

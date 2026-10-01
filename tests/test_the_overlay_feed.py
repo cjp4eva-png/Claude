@@ -58,6 +58,15 @@ AMNYTAS = {"id": 1517, "name": "Amnytas", "default_floor": 1,
                                            "coord": [40500.0, 30500.0], "id": 3860, "chat_link": "[&BDQOAAA=]"}},
            "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
 
+#: Mount Maelstrom, as the game's map data spells it (the schedule: "Mount Malestrom"); made numbers.
+MAELSTROM = {"id": 39, "name": "Mount Maelstrom", "default_floor": 1,
+             "continent_rect": [[17000.0, 25000.0], [20000.0, 28000.0]],
+             "map_rect": [[-30720.0, -30720.0], [30720.0, 30720.0]],
+             "points_of_interest": {"717": {"name": "Ruined Cathedral of Blood Waypoint", "type": "waypoint",
+                                            "floor": 1, "coord": [18500.0, 26500.0], "id": 717,
+                                            "chat_link": "[&BM0CAAA=]"}},
+             "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
+
 #: The needle's numbers (the overlay picture's build/numbers.json and report section 4): Octavio Mesa on
 #: Hearth's Glow at 11:24:50 on 30 September, facing the pair below; Homestead Waypoint 134.8 m away,
 #: 324.6 degrees on the map from 321.1 degrees of facing: 3.5 degrees to his right.
@@ -69,10 +78,11 @@ MOMENT = _dt.datetime(2026, 9, 30, 18, 42, 13, tzinfo=UTC)
 
 
 def a_schedule(root: Path) -> Path:
-    """Five entries in the schedule's shape: the Fire Elemental of the picture; a day-night clock that turns
+    """Seven entries in the schedule's shape: the Fire Elemental of the picture; a day-night clock that turns
     before it (never an appointment); a festival that would start before it (left out: no dates); a boss
-    at Homestead Waypoint an hour later (a target on Hearth's Glow); and the Defense of Amnytas at 16:00 his
-    clock, the meta a plan of his needs (overlay 1b)."""
+    at Homestead Waypoint an hour later (a target on Hearth's Glow); the Defense of Amnytas at 16:00 his
+    clock, the meta a plan of his needs; the Megadestroyer on the schedule's "Mount Malestrom"; and a boss
+    with no waypoint (overlay 1b)."""
     document = {"version": "3.3.0", "eventCategories": [
         {"key": "dayNightCycle", "name": "Day-Night Cycle", "events": [
             {"key": "dusk", "name": "Dusk", "offset": "00:40", "repeat": "02:00", "duration": 5,
@@ -88,7 +98,13 @@ def a_schedule(root: Path) -> Path:
         # The meta his Obsidian Light Pants plan needs (overlay 1b): the schedule's name has no "The".
         {"key": "soto", "name": "Secrets of the Obscure", "events": [
             {"key": "amnytas", "name": "Defense of Amnytas", "offset": "00:00", "repeat": "02:00", "duration": 25,
-             "waypoint": "[&BDQOAAA=]", "location": "Amnytas"}]}]}
+             "waypoint": "[&BDQOAAA=]", "location": "Amnytas"}]},
+        # The schedule's own spelling of a map, and a boss with no waypoint (overlay 1b, section 4).
+        {"key": "more", "name": "Hard World Bosses", "events": [
+            {"key": "mega", "name": "Megadestroyer", "offset": "00:30", "repeat": "03:00", "duration": 15,
+             "waypoint": "[&BM0CAAA=]", "location": "Mount Malestrom"},
+            {"key": "nowhere", "name": "Nowhere Boss", "offset": "02:50", "repeat": "03:00", "duration": 15,
+             "waypoint": "", "location": "Somewhere In The Schedule's Words"}]}]}
     path = root / "reference" / "estreya" / "events.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -104,7 +120,8 @@ def the_maps(root: Path) -> None:
             {"id": 1, "compass_kind": "floor", "continent_id": 1,
              "regions": {"1": {"name": "Kryta", "maps": {"35": METRICA}},
                          "2": {"name": "Janthir", "maps": {"1558": HEARTHS_GLOW}},
-                         "3": {"name": "Skywatch Archipelago", "maps": {"1517": AMNYTAS}}}}]
+                         "3": {"name": "Skywatch Archipelago", "maps": {"1517": AMNYTAS}},
+                         "4": {"name": "Maguuma Wastes", "maps": {"39": MAELSTROM}}}}]
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     maps_on_disk.cache_clear()
     overlay._WAYPOINTS.clear()
@@ -437,6 +454,21 @@ class TheFeed(unittest.TestCase):
         appointment = self.a_feed(window).keep()["appointment"]
         self.assertEqual(("Fire Elemental", None), (appointment["name"], appointment["project_words"]),
                          "the schedule's first; no sentence of none - his plans do need an appointment")
+
+    def test_the_next_line_names_the_games_own_map_and_the_schedules_words_only_without_a_waypoint(self) -> None:
+        """His 95 (overlay 1b, section 4): the same name the needle's "another map" line uses."""
+        window = AWindow(self.root)
+        before_it = _dt.datetime(2026, 9, 30, 21, 25, tzinfo=UTC)
+        mega = overlay.Feed(window, clock=lambda: before_it, fetch=None).keep()["appointment"]
+        self.assertEqual(("Megadestroyer", "Mount Maelstrom", "Mount Maelstrom", "Ruined Cathedral of Blood Waypoint"),
+                         (mega["name"], mega["map"], mega["waypoint_map"], mega["waypoint"]),
+                         "never the schedule's \"Mount Malestrom\"")
+        before_that = _dt.datetime(2026, 9, 30, 20, 45, tzinfo=UTC)
+        nowhere = overlay.Feed(window, clock=lambda: before_that, fetch=None).keep()["appointment"]
+        self.assertEqual(("Nowhere Boss", "Somewhere In The Schedule's Words", None),
+                         (nowhere["name"], nowhere["map"], nowhere["waypoint"]))
+        fire = self.a_feed(window).keep()["appointment"]
+        self.assertEqual("Metrica Province", fire["map"], "the picture's line as before")
 
     def test_the_seconds_are_counted_from_the_start_when_the_answer_is_handed_over(self) -> None:
         window = AWindow(self.root)
