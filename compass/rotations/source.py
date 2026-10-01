@@ -43,6 +43,7 @@ from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
 
 from ..http import HttpClient
+from ..words import counted
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from . import BUILDS_FILENAME, DIRNAME, REQUESTS_LOG, SOURCE_NAME, SOURCES_DIRNAME, build_path, sources_folder
 from . import build as build_module
@@ -240,7 +241,7 @@ class SnowCrowsRotationsSource(ReferenceSource):
         missing = [slug for slug, row in wanted.items()
                    if slug not in refused and not build_path(reference, row["profession"], slug).is_file()]
         if missing:
-            return True, f"{len(missing)} build(s) matched, picked or offered with no file: {', '.join(sorted(missing))}"
+            return True, f"{counted(len(missing), 'build')} matched, picked or offered with no file: {', '.join(sorted(missing))}"
         older = []
         for slug, row in wanted.items():
             if slug in refused:
@@ -252,8 +253,8 @@ class SnowCrowsRotationsSource(ReferenceSource):
                     and made.get("game_build") == self.game_build and said.get("simulator_flags", {}).get(slug) is True:
                 older.append(slug)
         if older:
-            return True, f"{len(older)} build file(s) to make again: {', '.join(sorted(older))}"
-        return False, f"nothing new: {len(wanted)} build(s) read at game build {said.get('game_build')}"
+            return True, f"{counted(len(older), 'build file')} to make again: {', '.join(sorted(older))}"
+        return False, f"nothing new: {counted(len(wanted), 'build')} read at game build {said.get('game_build')}"
 
     def _wanted(self, settings: Settings, live: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
         """The builds that matter now: from the newest characters record and the kept list (no request)."""

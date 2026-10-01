@@ -252,7 +252,7 @@ class RegistryTests(unittest.TestCase):
         settings = make_settings(temp_root(), arenanet_sources=["api-items", "api-currencies"])
         names = [s.name for s in all_sources(settings, lambda: None)]
         self.assertEqual(["mysticcrafting", "estreya", "wardrobe", "legendaries", "peu-research",
-                          "map-icons", "maps-without-tiles", "api-items", "api-currencies"],
+                          "map-icons", "maps-without-tiles", "snowcrows-rotations", "api-items", "api-currencies"],
                          [n for n in names if not n.startswith(("wiki", "blacklion", "gemstore", "gw2eff", "gw2app"))])
 
     def test_without_a_client_no_api_sources_are_registered(self) -> None:

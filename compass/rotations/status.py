@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..words import counted
 from . import REQUESTS_LOG, build_path, builds_path, folder
 
 
@@ -30,8 +31,8 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
     builds = said.get("builds") or {}
     characters = said.get("characters") or []
     yield (f"rotations at game build {said.get('game_build')}, made {_clock(said.get('made_at'))}: "
-           f"{sum(1 for b in builds.values() if b.get('file'))} build(s) read, "
-           f"{sum(1 for c in characters if c.get('matched'))} of {len(characters)} character(s) matched; "
+           f"{counted(sum(1 for b in builds.values() if b.get('file')), 'build')} read, "
+           f"{sum(1 for c in characters if c.get('matched'))} of {counted(len(characters), 'character')} matched; "
            f"Snow Crows' list of {(said.get('list') or {}).get('rows')} builds read {_clock((said.get('list') or {}).get('read_at'))}")
     for slug, build in sorted(builds.items(), key=lambda kv: (kv[1].get("profession") or "", kv[0])):
         if not build.get("file"):
@@ -44,8 +45,8 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
             pass
         loop = made.get("loop_in_the_log") or {}
         yield (f"  {build.get('name')} ({build.get('profession')}): read {_clock(build.get('read_at'))} at game build "
-               f"{build.get('game_build')}; the log's {int(build.get('dps') or 0):,} DPS; loop of {loop.get('steps')} "
-               f"step(s), {loop.get('matched')} timed by the log - {build.get('said')}")
+               f"{build.get('game_build')}; the log's {int(build.get('dps') or 0):,} DPS; loop of "
+               f"{counted(int(loop.get('steps') or 0), 'step')}, {loop.get('matched')} timed by the log - {build.get('said')}")
     for character in characters:
         if character.get("matched"):
             yield f"  {character['character']}: {character['matched']['name']}"
@@ -55,7 +56,7 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
     log = folder(reference_dir) / REQUESTS_LOG
     if log.is_file():
         rows = log.read_text(encoding="utf-8").splitlines()[1:]
-        yield f"requests.log: {len(rows)} request(s) in all" + (f", the last {rows[-1].split(chr(9))[0]}" if rows else "")
+        yield f"requests.log: {counted(len(rows), 'request')} in all" + (f", the last {rows[-1].split(chr(9))[0]}" if rows else "")
 
 
 __all__ = ["lines"]
