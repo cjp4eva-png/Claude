@@ -1159,6 +1159,12 @@ def before_the_reset(row: dict[str, Any], judged: Any) -> dict[str, Any]:
     return {**row, "state": judged.sentence(), "ok": False, "detail": older, "reset": True}
 
 
+def all_done(done: int, of: int) -> bool:
+    """Whether a list of the game's is done whole: the row's count is drawn in the checklist's ok colour only then,
+    in its not-yet colour otherwise - none done, or some (block 41, section 1e; the block-40 check's Finding 17)."""
+    return of > 0 and done >= of
+
+
 def daily_crafts(account: Any, names: Mapping[int, Any], store: ProjectStore,
                  plans: Mapping[str, Plan], judged: Any = None) -> dict[str, Any]:
     """The five the game limits to one a day, and which of them a plan wants.  The row knows which list
@@ -1184,8 +1190,10 @@ def daily_crafts(account: Any, names: Mapping[int, Any], store: ProjectStore,
                     else NONE_NEEDS_THAT_ONE if yesterdays and len(not_yet) == 1
                     else (NONE_NEEDS_THOSE if yesterdays else NONE_NEEDS_TODAYS).format(
                         count=_count_words(len(not_yet))))
+    # The count in the ok colour only when all are done; else the not-yet colour (block 41, section 1e: "0 of 5
+    # done" was drawn green - the colour said the list was read, not that it was done).
     return before_the_reset({"name": "Daily crafts", "state": f"{len(done)} of {len(DAILY_CRAFT_ITEMS)} done",
-                             "ok": True, "detail": " · ".join(said)}, judged)
+                             "ok": all_done(len(done), len(DAILY_CRAFT_ITEMS)), "detail": " · ".join(said)}, judged)
 
 
 def vault_row(account: Any, which: str, judged: Any = None) -> dict[str, Any]:
@@ -1207,8 +1215,8 @@ def vault_row(account: Any, which: str, judged: Any = None) -> dict[str, Any]:
     if complete:
         words = VAULT_META_DONE if current >= complete else VAULT_META
         said.append(words.format(which=which, current=current, complete=complete))
-    return before_the_reset({"name": name, "state": f"{len(done)} of {len(objectives)} done", "ok": True,
-                             "detail": " · ".join(said)}, judged)
+    return before_the_reset({"name": name, "state": f"{len(done)} of {len(objectives)} done",
+                             "ok": all_done(len(done), len(objectives)), "detail": " · ".join(said)}, judged)
 
 
 #: What an activity the API ticks says instead of a tick box.  A wing is many
