@@ -506,6 +506,7 @@
     control.appendChild(clicky("linkish", state.parkingOpen ? p.hide : p.show, function () {
       state.parkingOpen = !state.parkingOpen;
       renderParking(d);
+      shareTheColumns();
     }, "the spots on record, and what each one gives"));
     head.appendChild(control);
     head.appendChild(el("span", "detail", p.subline));
@@ -600,9 +601,27 @@
     renderParking(d);
   }
 
+  // The Appointments box and the checklist share their columns (block 42, section 1(d); question 231): ONE variable,
+  // --cc-state, as wide as the widest state either box draws and never narrower than --cc-state-least, so every state
+  // stands on one line and both boxes' columns start at the same x (app.css: one rule for both grids).  Measured again
+  // whenever a box is drawn and whenever the Command Center is shown - a hidden screen measures nothing.
+  function shareTheColumns() {
+    var screen = $("command");
+    if (!screen || screen.hidden || !screen.offsetWidth) return;
+    var least = parseFloat(getComputedStyle(screen).getPropertyValue("--cc-state-least")) || 0;
+    var widest = least;
+    screen.querySelectorAll("#cc-appts > .check > .state, #cc-check-lists .check > .state").forEach(function (one) {
+      widest = Math.max(widest, Math.ceil(one.scrollWidth));
+    });
+    screen.style.setProperty("--cc-state", widest + "px");
+  }
+
   // ---------------------------------------------------------- the screen --
   // Told by the one function that decides which screen is shown.
-  function shown(name) { state.showing = name === "command"; }
+  function shown(name) {
+    state.showing = name === "command";
+    if (state.showing) shareTheColumns();
+  }
 
   // "Since you last looked, 23:00: 2 watch conditions met · nothing new on what
   // you watch in the gem store".  Each part opens its own screen.  Nothing pops
@@ -674,6 +693,7 @@
       renderAppointments(d);
       renderChecklist(d);
       window.compassMoney.coinsIn($("command"));
+      shareTheColumns();
       if (state.restoreScroll) {
         var back = state.restoreScroll;
         state.restoreScroll = 0;

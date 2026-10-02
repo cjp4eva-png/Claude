@@ -62,9 +62,12 @@ class TheShortForm(unittest.TestCase):
 
         web = Path(compass.__file__).resolve().parent / "web"
         css = (web / "app.css").read_text(encoding="utf-8")
-        self.assertIn("#cc-check-lists{display:grid;grid-template-columns:228px minmax(150px,max-content) "
-                      "minmax(0,1fr);column-gap:12px}", css)
-        self.assertIn("#cc-game-rows .state,#cc-your-rows .state,#cc-parking>.check .state{white-space:nowrap}", css)
+        # Since block 42, section 1(d), the one rule the Appointments box shares (tests/test_the_two_boxes_share_their
+        # _columns.py): the state column ONE variable, as wide as the widest state of either box.
+        self.assertIn("#cc-appts,#cc-check-lists{display:grid;grid-template-columns:var(--cc-name) var(--cc-state) "
+                      "minmax(0,1fr);", css)
+        self.assertIn("#cc-appts>.check>.state,#cc-game-rows .state,#cc-your-rows .state,#cc-parking>.check .state"
+                      "{white-space:nowrap}", css)
         html = (web / "index.html").read_text(encoding="utf-8")
         lists = html.split('<div id="cc-check-lists">', 1)[1].split("</div>\n      </div>", 1)[0]
         for part in ('id="cc-game-rows"', 'id="cc-your-rows"', 'id="cc-parking"'):

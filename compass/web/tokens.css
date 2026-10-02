@@ -81,3 +81,14 @@
 :root {
   --t6: var(--surface-2); --t6-line: var(--muted); --t6-label: var(--text);
 }
+
+/* Not colours: the columns the Command Center's Appointments box and its checklist share (block 42, section 1(d)),
+   defined once like the colours so the two boxes cannot drift apart - the name column (the name's 220px and a row's
+   own 8px padding), the gap, and the least the state column may be; command.js widens --cc-state to the widest state
+   either box draws. */
+:root {
+  --cc-name: 228px;
+  --cc-gap: 12px;
+  --cc-state-least: 150px;
+  --cc-state: var(--cc-state-least);
+}
