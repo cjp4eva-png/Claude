@@ -1532,13 +1532,14 @@ trades, the quantity, the coins in all and the average each), largest coins
 first, with a grand total over every item that is never paged and is always
 the same sum the `trades` sentence says for the same question: it is the
 one for "how much did I spend on X" and anything else that adds up. Both
-take a range (days back, or from and to dates), a side (bought, sold or
-both) and the same filters, combined: `item` (a name or an id), `items` (a
-list of ids), `type` (the game's item type: Weapon, Armor, Trinket,
-Consumable, CraftingMaterial and the rest) and `rarity` (Junk to
-Legendary); type Weapon with rarity Exotic is every exotic weapon. An
-unknown type or rarity is refused with the known ones; a name that matches
-several items asks which.
+say aloud the days the trades found really cover ("the last 730 days" can
+hold fewer days of trades than it names). Both take a range (days back, or
+from and to dates), a side (bought, sold or both) and the same filters,
+combined: `item` (a name or an id), `items` (a list of ids), `type` (the
+game's item type: Weapon, Armor, Trinket, Consumable, CraftingMaterial and
+the rest) and `rarity` (Junk to Legendary); type Weapon with rarity Exotic
+is every exotic weapon. An unknown type or rarity is refused with the known
+ones; a name that matches several items asks which.
 
 ```
 python -m compass door setup

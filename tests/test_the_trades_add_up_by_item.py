@@ -92,6 +92,20 @@ class TheTotals(unittest.TestCase):
         self.assertEqual({"trades": 0, "items": 0, "quantity": 0, "coins": 0, "coins_words": "no coin at all"},
                          said["totals"]["sold"])
 
+    def test_both_answers_say_aloud_the_days_the_trades_really_cover(self) -> None:
+        oldest = min(_dt.datetime.fromisoformat(t["purchased"]) for t in self.buys).astimezone()
+        newest = max(_dt.datetime.fromisoformat(t["purchased"]) for t in self.buys).astimezone()
+        said = f"The trades found run from {oldest.day} {oldest:%B %Y} to {newest.day} {newest:%B %Y}"
+        self.assertNotEqual(oldest.date(), (NOW - _dt.timedelta(days=730)).astimezone().date(),
+                            "730 days asked, fewer days of trades on record")
+        for tool in (self.totals, self.trades):
+            self.assertIn(said, tool.handler({"side": "bought", "days": 730})["spoken"], tool.name)
+        self.assertIn(said, self.trades.handler({"side": "bought", "days": 730, "rows": 10})["spoken"],
+                      "said on a page that leaves rows out too")
+        both = self.totals.handler({"side": "both", "days": 730, "rows": 1})["spoken"]
+        self.assertIn("The trades found run from", both, "with both sides, the most coins and the page sentence")
+        self.assertIn("Rows 1 to 1 of", both)
+
     def test_both_sides_each_their_own_total(self) -> None:
         said = self.totals.handler({"side": "both", "days": 730})
         self.assertEqual({"bought", "sold"}, set(said["totals"]))

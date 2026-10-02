@@ -130,6 +130,19 @@ def _type_words(kind: str) -> str:
     return spaced if spaced.endswith("s") else spaced + "s"
 
 
+def _covers_words(rows: Sequence[Mapping[str, Any]]) -> str:
+    """"The trades found run from 13 June 2026 to 2 October 2026": the days an answer's trades really cover, in his own
+    days, said aloud beside the range asked (block 42, section 4) - "the last 730 days" can hold fewer days of trades
+    than it names.  "" when there are none."""
+    moments = [m for m in (_parse(r.get("when")) for r in rows) if m is not None]
+    if not moments:
+        return ""
+    first, last = min(moments), max(moments)
+    if first.astimezone().date() == last.astimezone().date():
+        return f"The trades found are all on {_day_words(first, year=True)}"
+    return f"The trades found run from {_day_words(first, year=True)} to {_day_words(last, year=True)}"
+
+
 def _local_day(text: str, name: str) -> _dt.datetime:
     """A day as he says one, YYYY-MM-DD, at its midnight in his own time."""
     try:
@@ -1288,6 +1301,7 @@ class LookUps:
             spoken.append(f"{said_span} you {side_} {what} for {words.gold(spent)} in all")
         if not spoken:
             spoken = [f"No trades{' of ' + filtered if filtered else ''} {span['words']}"]
+        spoken.append(_covers_words(rows))
         return self._trade_rows_answer(spoken, rows, readings, kinds, range=span["said"],
                                        **({"filter": filtered} if filtered else {}))
 
@@ -1356,6 +1370,7 @@ class LookUps:
         if not spoken:
             side_words = f" {kinds[0]}" if len(kinds) == 1 else ""
             spoken = [f"No trades{side_words}{' of ' + filtered if filtered else ''} {span['words']}"]
+        spoken.append(_covers_words(rows))
         more: dict[str, Any] = {"side": kinds[0]} if len(kinds) == 1 else {}
         if filtered:
             more["filter"] = filtered
