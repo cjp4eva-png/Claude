@@ -265,12 +265,11 @@
    "answer": "six agents, each with a location for every day of a seven-day rotation, and 140 recipe sheets in the pool",
    "source": "the wiki and the game's map data",
    "needs": [
-    "wiki-pact-supply",
     "api-continents",
     "api-items"
    ],
    "after_adoption": false,
-   "note": "From the wiki's own table and recipe unlocks page on disk with the game's map data since block 40 (section 5), never gw2.app's weekly feed. Measured 2026-10-01: fine 15, masterwork 15, rare 9, exotic 100, ascended 1 (gw2.app's pool of 2026-09-12 had 142: the Toxic Tuning Crystal sheet, which the wiki names Toxic Focusing Crystal, and two goods that are not recipes)."
+   "note": "From the wiki's own table and recipe unlocks page on disk with the game's map data since block 40 (section 5), never gw2.app's weekly feed. The wiki's two pages are wiki-pact-supply's one read kept on disk: that source is retired (pipeline.RETIRED), so it has no contract to name among the needs. Measured 2026-10-01: fine 15, masterwork 15, rare 9, exotic 100, ascended 1 (gw2.app's pool of 2026-09-12 had 142: the Toxic Tuning Crystal sheet, which the wiki names Toxic Focusing Crystal, and two goods that are not recipes)."
   },
   {
    "id": "wizards-vault-mystic-clover-cost",
