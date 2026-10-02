@@ -124,20 +124,32 @@ class TheRuleTests(unittest.TestCase):
         self.assertLess(body.index("state.map_drawing("), body.index("state.where_you_are(now)"))
 
 
+#: The page asks until its OWN signal comes - a frame drawn, which takes the count back - and only then writes what it
+#: asked (block 43, section 1(h); his 249: the check of block 42 saw this fail 3 of 8 times alone, because a headless
+#: page on a virtual clock draws rarely and the page used to stop after 12 asks and write after 2 s whatever came).
+#: At least 12 asks; at most 400 (40 s of its virtual clock), so a page that never draws still ends - and fails.
 PAGE = """<!doctype html><meta charset="utf-8">
 <div id="out">running</div>
 <script>
-  var asked = [];
+  var asked = [], done = false;
+  function drewOf(url) { return parseInt(String(url).split("drew=")[1], 10); }
+  function fellBack() {
+    for (var i = 1; i < asked.length; i++) { if (drewOf(asked[i]) < drewOf(asked[i - 1])) return true; }
+    return false;
+  }
   window.fetch = function (url) {
     asked.push(String(url));
+    if (!done && ((asked.length >= 12 && fellBack()) || asked.length >= 400)) {
+      done = true;
+      document.getElementById("out").textContent = JSON.stringify(asked);
+    }
     return Promise.resolve({ json: function () { return Promise.resolve({ pace_ms: 100, map_id: null }); } });
   };
 </script>
 <script src="chip.js"></script>
 <script src="map.js"></script>
 <script>
-  window.compassMap.followHim(function () { return null; }, function () { return asked.length < 12; }, null, null);
-  setTimeout(function () { document.getElementById("out").textContent = JSON.stringify(asked); }, 2000);
+  window.compassMap.followHim(function () { return null; }, function () { return !done; }, null, null);
 </script>
 """
 
@@ -159,7 +171,7 @@ class ThePageAsksWithItsFramesTests(unittest.TestCase):
         (folder / "page.html").write_text(PAGE, encoding="utf-8")
         out = subprocess.run(
             [str(found), "--headless=new", "--no-first-run", "--no-sandbox", "--disable-extensions",
-             "--virtual-time-budget=4000", f"--user-data-dir={folder / 'profile'}", "--dump-dom",
+             "--virtual-time-budget=60000", f"--user-data-dir={folder / 'profile'}", "--dump-dom",
              (folder / "page.html").as_uri()],
             capture_output=True, text=True, timeout=180)
         shutil.rmtree(folder, ignore_errors=True)
@@ -177,8 +189,10 @@ class ThePageAsksWithItsFramesTests(unittest.TestCase):
         # truths' (0.25 s reads, a frame each).  Here: the count grows while no frame comes
         # and falls back when one does.  (Removed by block 33 and restored by block 34,
         # section 11c: the check of 3ac3cd2, Finding 3 - it passes 3 of 3 on both codes.)
+        # The page asks until that fall comes (block 43, section 1(h)), so it is waited for.
         drew = [int(url.split("drew=")[1].split("&")[0]) for url in self.asked]
         self.assertTrue(any(b < a for a, b in zip(drew, drew[1:])), drew)
+        self.assertLess(len(self.asked), 400, "the page's own signal came before its ceiling")
 
 
 if __name__ == "__main__":
