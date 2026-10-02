@@ -1520,8 +1520,10 @@ row its words say so: "Rows 1 to 500 of 28,645; ask again with start=501 for
 the next." The page is the setting `door.rows_per_answer` (500: the most
 trade rows that fit one answer, measured on your own trades - see "Every
 setting explained"). An answer still too long for the phone's assistant is
-cut to fit, and its words say how many rows it left out. A sum or a count
-in the words is always worked out over every row, never over a page.
+cut to fit, and its words then say the rows it holds - "Rows 1 to 250 of
+94,952; ask again with start=251 for the next." - while the number of rows
+the cut left out rides in `rows_left_out`. A sum or a count in the words is
+always worked out over every row, never over a page.
 
 **Your trades have two tools.** `trades` gives the trades themselves, one
 row each, newest first - the game's servers for their newest 200 a side
