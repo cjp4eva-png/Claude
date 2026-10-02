@@ -290,6 +290,27 @@ def map_named(reference_dir: str | Path, name: str) -> MapPlaces | None:
     return None
 
 
+def first_waypoint(reference_dir: str | Path, map_name: str) -> Place | None:
+    """A map's first waypoint, by the map's name: the waypoint with the lowest point-of-interest id in ArenaNet's map
+    data (block 43, section 1(b); his 206) - the rule holds for 13 of the 14 waypoints gw2.app's rift table kept, and
+    it gives every map the game names a waypoint, never a blank.  None when no map of that name has one."""
+    wanted = str(map_name or "").strip().casefold()
+    if not wanted:
+        return None
+    found: tuple[int, Place] | None = None
+    for one_map in maps_on_disk(str(reference_dir)).values():
+        if one_map.name.casefold() != wanted:
+            continue
+        for place in one_map.of(WAYPOINT):
+            try:
+                ident = int(place.id)
+            except (TypeError, ValueError):
+                continue
+            if place.chat_link and (found is None or ident < found[0]):
+                found = (ident, place)
+    return found[1] if found else None
+
+
 _WAYPOINTS: dict[str, tuple[tuple[Any, ...], dict[str, tuple[Place, MapPlaces]]]] = {}
 
 
@@ -330,6 +351,6 @@ def the_games_map_name(link: str, reference_dir: str | Path | None, schedule_wor
 
 
 __all__ = ["MapPlaces", "Place", "maps_on_disk", "map_named", "map_names", "waypoints", "the_games_map_name",
-           "to_continent", "to_map_coords",
+           "first_waypoint", "to_continent", "to_map_coords",
            "LEGEND", "SHAPES", "NONE_HERE", "DATASET", "FILENAME",
            "WAYPOINT", "VISTA", "LANDMARK", "HERO", "MASTERY", "HEART", "ADVENTURE", "SECTOR"]

@@ -1,5 +1,5 @@
 {
-  "what": "The waypoint each rift map's hunt starts from (block 40, section 5): kept once from the table gw2.app's weekly rift-hunting feed carried on 2 October 2026 - each code checked against the game's own map data (api-continents: the same waypoint, on the same map) - so the rift maps' names and places come from the game's achievement categories and this kept table, never a daily pull. A map the game's lists name that the table lacks is said without a waypoint.",
+  "what": "The waypoint each rift map's hunt starts from (block 40, section 5): kept once from the table gw2.app's weekly rift-hunting feed carried on 2 October 2026 - each code checked against the game's own map data (api-continents: the same waypoint, on the same map) - so the rift maps' names and places come from the game's achievement categories and this kept table, never a daily pull. A map the game's lists name that the table lacks starts from the map's first waypoint in the game's own map data (the lowest point-of-interest id; block 43, section 1(b)).",
   "copied_from": "reference\\gw2app\\feeds\\weekly-rift-hunting.json (fetched 2026-10-02T00:00:12.991009+00:00), its expansions/zones table",
   "rifts": [
     {

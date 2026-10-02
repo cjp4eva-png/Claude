@@ -207,8 +207,37 @@ class TheRiftMapsTests(unittest.TestCase):
                          "the kept table's waypoint, its code checked against the game's map data when it was kept")
         maelstrom = rifts[7061]
         self.assertEqual(("Mount Maelstrom", "", ""), (maelstrom.map, maelstrom.waypoint, maelstrom.waypoint_name),
-                         "a map the kept table lacks: its name, no waypoint guessed")
+                         "a map the kept table lacks, with no map data on disk: its name, no waypoint guessed")
         self.assertEqual(3, rifts[7663].tiers, "its tiers counted from the achievement")
+
+    def test_a_map_the_table_lacks_gets_its_first_waypoint_from_the_games_map_data(self) -> None:
+        """Block 43, section 1(b) (his 206): Auric Basin, Dry Top and Fireheart Rise had no waypoint in the pin search.
+        A map with no table entry starts from its first waypoint - the lowest point-of-interest id of type waypoint
+        in the game's own map data - whatever order the file gives them in, and never a landmark."""
+        root = temp_root()
+        reference = a_reference(root)
+        a_map = {"id": 39, "name": "Mount Maelstrom", "default_floor": 1,
+                 "map_rect": [[-10000, -10000], [10000, 10000]], "continent_rect": [[0, 0], [1000, 1000]],
+                 "points_of_interest": {
+                     "1100": {"id": 1100, "name": "Later Waypoint", "type": "waypoint", "coord": [10, 10],
+                              "chat_link": "[&BEwEAAA=]"},
+                     "900": {"id": 900, "name": "A Landmark", "type": "landmark", "coord": [20, 20],
+                             "chat_link": "[&BIQDAAA=]"},
+                     "1001": {"id": 1001, "name": "First Waypoint", "type": "waypoint", "coord": [30, 30],
+                              "chat_link": "[&BOkDAAA=]"}}}
+        floor = {"compass_kind": "floor", "id": 1, "continent_id": 1,
+                 "regions": {"4": {"name": "Maguuma Jungle", "maps": {"39": a_map}}}}
+        (reference / "api-continents").mkdir(parents=True)
+        (reference / "api-continents" / "continents.jsonl").write_text(
+            json.dumps({"_compass": {"dataset": "api-continents"}}) + "\n" + json.dumps(floor) + "\n", encoding="utf-8")
+        rifts = {r.achievement_id: r for r in gamelists.rifts(reference)}
+        maelstrom = rifts[7061]
+        self.assertEqual(("Mount Maelstrom", "[&BOkDAAA=]", "First Waypoint"),
+                         (maelstrom.map, maelstrom.waypoint, maelstrom.waypoint_name))
+        self.assertEqual(("[&BNAGAAA=]", "Lion Point Waypoint"), (rifts[7040].waypoint, rifts[7040].waypoint_name),
+                         "the kept table still wins where it has the map")
+        self.assertEqual(("", ""), (rifts[7663].waypoint, rifts[7663].waypoint_name),
+                         "Auric Basin is not in this made map data: no waypoint guessed")
 
     def test_the_kept_table_is_the_programs_own(self) -> None:
         self.assertEqual(14, len(gamelists._kept_waypoints()))

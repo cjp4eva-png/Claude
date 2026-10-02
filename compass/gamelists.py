@@ -284,7 +284,8 @@ def dungeons(reference_dir: str | Path) -> list[Dungeon]:
 #: The game's own lists of the rift-hunting maps (the achievement categories): 365 Weekly Rift Hunting, whose list
 #: moves; 423 and 464, the same four maps each day (block 40, section 5).
 RIFT_CATEGORIES: tuple[int, ...] = (365, 423, 464)
-#: The waypoint each rift map's hunt starts from, kept once with each code checked against the game's map data.
+#: The waypoint each rift map's hunt starts from, kept once with each code checked against the game's map data; a map
+#: the table lacks starts from the map's first waypoint in the game's own map data (block 43, section 1(b)).
 RIFT_WAYPOINTS = Path(__file__).resolve().parent / "curated" / "rift-waypoints.json"
 _INCURSIONS = " Incursions"
 
@@ -301,11 +302,13 @@ def _kept_waypoints() -> dict[int, tuple[str, str, str]]:
 def rifts(reference_dir: str | Path) -> list[Rift]:
     """The rift-hunting maps, from the game's own lists on disk (block 40, section 5): every map the achievement
     categories name (365, 423, 464 - today's list and tomorrow's), each one a weekly achievement of its tiers, named
-    by the achievement ("Mount Maelstrom Incursions" is on Mount Maelstrom), with the waypoint its hunt starts from
-    where the kept table has it.  gw2.app's weekly feed named this week's three moving maps itself; the game's
-    category 365 names others, and changes from one day to the next, so which three move this week is not proven
-    either way (the facts' Finding 6): every map the game's lists name is offered, and none is said to be this
-    week's."""
+    by the achievement ("Mount Maelstrom Incursions" is on Mount Maelstrom), with the waypoint its hunt starts from:
+    the kept table's where it has one, else the map's first waypoint in the game's own map data (block 43, section
+    1(b); his 206: "those maps have waypoints") - so no rift map the game names is ever without one.  gw2.app's weekly
+    feed named this week's three moving maps itself; the game's category 365 names others, and changes from one day to
+    the next, so which three move this week is not proven either way (the facts' Finding 6): every map the game's
+    lists name is offered, and none is said to be this week's."""
+    from .maps.places import first_waypoint
     from .tasks import achievements, categories
 
     lists = categories(reference_dir)
@@ -322,7 +325,12 @@ def rifts(reference_dir: str | Path) -> list[Rift]:
         if record is None:
             continue
         name = record[0]
-        chart, chat, spot = kept.get(found, (name[:-len(_INCURSIONS)] if name.endswith(_INCURSIONS) else "", "", ""))
+        if found in kept:
+            chart, chat, spot = kept[found]
+        else:
+            chart = name[:-len(_INCURSIONS)] if name.endswith(_INCURSIONS) else ""
+            first = first_waypoint(reference_dir, chart) if chart else None
+            chat, spot = (first.chat_link, first.name) if first is not None else ("", "")
         out.append(Rift(achievement_id=found, name=name, map=chart, waypoint=chat, waypoint_name=spot,
                         tiers=(record[2] if len(record) > 2 else 0) or 5))
     out.sort(key=lambda r: r.name)
