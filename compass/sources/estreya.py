@@ -11,6 +11,7 @@ file is the upstream version recorded in the manifest.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
@@ -28,6 +29,23 @@ def walk_events(data: Mapping[str, Any]) -> Iterator[tuple[Mapping[str, Any], Ma
                 yield category, event
 
 
+#: Compass's own additions to the schedule (block 40, section 4): the eleven timers of the facts' PART 2 the schedule
+#: file lacks, in its own entry shape, shipped with the program beside the other curated files and read by this same
+#: loader - the game's fixed clocks, written once; nothing refreshes them.
+ADDITIONS = Path(__file__).resolve().parent.parent / "curated" / "schedule-additions.json"
+#: The first, second and third of one name in one place (Preparations on Dragon's End: three windows every 2 hours).
+_ORDINALS = ("First", "Second", "Third", "Fourth", "Fifth", "Sixth")
+
+
+def additions(path: str | Path | None = None) -> list[tuple[Mapping[str, Any], Mapping[str, Any]]]:
+    """The additions file's (category, entry) pairs; none when it does not read."""
+    try:
+        data = jsonc.load_path(Path(path) if path is not None else ADDITIONS)
+    except Exception:  # noqa: BLE001 - no additions is the schedule alone
+        return []
+    return list(walk_events(data))
+
+
 def load_events(reference_dir: str | Path) -> dict[str, dict[str, Any]]:
     """Every event in the schedule, by name, with the category it belongs to.
 
@@ -35,6 +53,13 @@ def load_events(reference_dir: str | Path) -> dict[str, dict[str, Any]]:
     appointments, and the search he pins one from.  Empty when the schedule is
     not loaded, which reads as "nothing is on at a set time" rather than as an
     error - the schedule is a convenience, not the account.
+
+    Compass's own additions are read after the schedule's entries (``ADDITIONS``).  Two entries of one name that
+    are not one thing at its set times are kept apart, each under its own name - the file's two Preparations windows
+    on Dragon's End are "First Preparations on Dragon's End" and "Second Preparations on Dragon's End", Dragon
+    Bash's Snowden Drifts and the Fractal Incursion there "Dragon Bash in Snowden Drifts" and "Fractal Incursions in
+    Snowden Drifts" - where the second used to be dropped (block 40, section 4; the facts' F2.7: four entries were
+    lost).  Each such entry keeps the name it had as ``was``, so a pin made by the old name still finds it.
     """
     path = Path(reference_dir) / "estreya" / "events.json"
     if not path.is_file():
@@ -44,13 +69,17 @@ def load_events(reference_dir: str | Path) -> dict[str, dict[str, Any]]:
     except Exception:  # noqa: BLE001 - a schedule that will not parse is no schedule
         return {}
     found: dict[str, dict[str, Any]] = {}
-    for category, event in walk_events(data):
+    order: list[str] = []
+    apart: dict[str, list[dict[str, Any]]] = {}
+    for category, event in list(walk_events(data)) + additions():
         name = str(event.get("name") or "").strip()
         if not name:
             continue
+        said = str(category.get("name") or "")
         kept = found.get(name)
-        if kept is None:
-            found[name] = {**event, "category": str(category.get("name") or "")}
+        if kept is None and name not in apart:
+            found[name] = {**event, "category": said}
+            order.append(name)
             if _once_a_day(event):
                 found[name]["offsets"] = [str(event.get("offset") or "")]
             continue
@@ -59,10 +88,37 @@ def load_events(reference_dir: str | Path) -> dict[str, dict[str, Any]]:
         # repeat.  Only the first used to be kept, and no time was worked out
         # from it, so a pin of Tequatl said "no time on record" (block 12,
         # section 5b).  Every time is kept, on the one entry.
-        if (_once_a_day(event) and "offsets" in kept
-                and kept.get("category") == str(category.get("name") or "")):
+        if kept is not None and _once_a_day(event) and "offsets" in kept and kept.get("category") == said:
             kept["offsets"].append(str(event.get("offset") or ""))
-    return found
+            continue
+        group = apart.setdefault(name, [found.pop(name)] if kept is not None else [])
+        group.append({**event, "category": said})
+    named: dict[str, dict[str, Any]] = {}
+    for name in order:
+        if name not in apart:
+            named[name] = found[name]
+            continue
+        for new_name, entry in _kept_apart(name, apart[name]):
+            named[new_name] = {**entry, "was": name}
+    return named
+
+
+def _kept_apart(name: str, group: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """Each entry of one name its own name: by category across places ("Dragon Bash in Snowden Drifts"), by order
+    in one place ("First Preparations on Dragon's End")."""
+    if len({str(e.get("category") or "") for e in group}) == len(group):
+        return [(f"{e.get('category')} in {name}", e) for e in group]
+    return [(f"{_ORDINALS[n] if n < len(_ORDINALS) else n + 1} {name} on {e.get('location') or e.get('category')}", e)
+            for n, e in enumerate(group)]
+
+
+def renamed(events: Mapping[str, Mapping[str, Any]], old: str) -> tuple[str, Mapping[str, Any]] | None:
+    """The entry a name used to stand for before it was kept apart (block 40, section 4) - the first of them - so a
+    pin made by the old name still finds its time."""
+    for name, event in events.items():
+        if event.get("was") == old:
+            return name, event
+    return None
 
 
 def _once_a_day(event: Mapping[str, Any]) -> bool:
@@ -113,10 +169,58 @@ def next_window(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.dateti
         return None if start is None else (start, start + length)
     if repeat <= 0 or duration <= 0:
         return None
+    length, step = _dt.timedelta(minutes=duration), _dt.timedelta(minutes=repeat)
+    anchor = _anchor(event)
+    if anchor is not None:
+        # Counted from its own first day (block 40, section 4; the facts' F2.8): a 7-hour invasion cycle and the
+        # 7-day key are right on any day, not only on Mondays.
+        start = anchor + step * (math.floor((now - anchor - length) / step) + 1)
+        return start, start + length
     start = midnight + _dt.timedelta(minutes=minutes_of(event.get("offset")))
-    while start + _dt.timedelta(minutes=duration) <= now:
+    while start - step + length > now:
+        start -= step                     # a run that began before the reset and is still on (block 40, section 4)
+    while start + length <= now:
+        start += step
+    return start, start + length
+
+
+def _anchor(event: Mapping[str, Any]) -> _dt.datetime | None:
+    """The first start of an entry the schedule counts from a day of its own (``startingDate``: the Awakened
+    invasions every 7 hours from 20 February 2023, the weekly key from 9 May 2022) - that day's 00:00 UTC plus the
+    offset - or None.  ``startingDate`` was read nowhere before block 40 (section 4)."""
+    said = str(event.get("startingDate") or "").strip()
+    if not said:
+        return None
+    try:
+        day = _dt.date.fromisoformat(said[:10])
+    except ValueError:
+        return None
+    return (_dt.datetime(day.year, day.month, day.day, tzinfo=_dt.timezone.utc)
+            + _dt.timedelta(minutes=minutes_of(event.get("offset"))))
+
+
+#: The pin search's note for a timed thing (block 40, section 4; the picture's P2: "Dusk in Castora | Next at
+#: 01:35."): the start of its run that is on, or of its next one; a day or more away, the day too.
+NEXT_AT = "Next at {clock}."
+NEXT_ON = "Next on {day} at {clock}."
+
+
+def next_said(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.datetime | None, str]:
+    """(the start the note names, the note): "Next at 01:35.", "Next on Monday at 03:30." - a thing that is always
+    on (the weekly key: a week long, every week) named by its next start; (None, "") where the schedule puts no
+    clock on it."""
+    window = next_window(event, now)
+    if window is None:
+        return None, ""
+    start = window[0]
+    repeat = minutes_of(event.get("repeat"))
+    always_on = repeat > 0 and int(str(event.get("duration") or 0) or 0) >= repeat
+    if (always_on and start <= now) or (repeat > 0 and start <= now - _dt.timedelta(days=1)):
         start += _dt.timedelta(minutes=repeat)
-    return start, start + _dt.timedelta(minutes=duration)
+    local = start.astimezone()
+    if start - now < _dt.timedelta(days=1):
+        return start, NEXT_AT.format(clock=f"{local:%H:%M}")
+    return start, NEXT_ON.format(day=f"{local:%A}", clock=f"{local:%H:%M}")
 
 
 def how_often(event: Mapping[str, Any]) -> str:
@@ -222,4 +326,5 @@ class EstreyaEventsSource(HttpFileSource):
 
 
 __all__ = ["EstreyaEventsSource", "walk_events", "load_events", "minutes_of",
-           "next_window", "how_often", "when_words", "where_words", "NO_TIME"]
+           "next_window", "how_often", "when_words", "where_words", "NO_TIME", "additions", "renamed", "next_said",
+           "NEXT_AT", "NEXT_ON", "ADDITIONS"]

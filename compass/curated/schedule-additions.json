@@ -1,0 +1,60 @@
+{
+  "what": "Compass's own additions to the meta schedule (block 40, section 4): eleven timers the Estreya schedule file does not carry, in its own entry shape, read beside it by the same loader (compass.sources.estreya.load_events). Written once from the appointments facts' PART 2 list (F2.6) - the game's fixed clocks, so nothing refreshes them; a game update changes nothing here. The festival's Water Balloons is left out (his 100 of 30 Sep). Each offset is from the daily reset (00:00 UTC), each repeat hours:minutes, each duration minutes.",
+  "copied_from": "the twelve timers of PART 2, F2.6 (reference\\gw2app\\feeds\\timers.json, timers 1205, 1250, 1230, 1240, 420, 430 and 940), read once on 1 October 2026",
+  "eventCategories": [
+    {
+      "key": "castoraDayNightCycle",
+      "name": "Day-Night Cycle",
+      "note": "Castora's own day and night, in the category of Tyria's: a clock of the world, never an appointment by itself (the overlay's Next and the plans' rows pass over a day-night cycle), still pinnable.",
+      "events": [
+        {"key": "castoraDusk", "name": "Dusk in Castora", "offset": "01:35", "repeat": "02:00", "duration": 5, "location": "Castora", "waypoint": ""},
+        {"key": "castoraNight", "name": "Night in Castora", "offset": "01:40", "repeat": "02:00", "duration": 55, "location": "Castora", "waypoint": ""},
+        {"key": "castoraDawn", "name": "Dawn in Castora", "offset": "00:35", "repeat": "02:00", "duration": 5, "location": "Castora", "waypoint": ""},
+        {"key": "castoraDay", "name": "Day in Castora", "offset": "00:40", "repeat": "02:00", "duration": 55, "location": "Castora", "waypoint": ""}
+      ]
+    },
+    {
+      "key": "convergencesNexus",
+      "name": "Convergences",
+      "events": [
+        {"key": "convergenceNexusOfEternity", "name": "Convergence: Nexus of Eternity", "offset": "01:00", "repeat": "03:00", "duration": 10, "location": "Leyspring Hollows", "waypoint": "[&BDYQAAA=]", "mapIds": [1633]}
+      ]
+    },
+    {
+      "key": "eternitysGarden",
+      "name": "Eternity's Garden",
+      "events": [
+        {"key": "shacklesOfTheAncients", "name": "Shackles of the Ancients", "offset": "01:15", "repeat": "02:00", "duration": 25, "location": "Eternity's Garden", "waypoint": "[&BPwPAAA=]", "mapIds": [1622]}
+      ]
+    },
+    {
+      "key": "leyspringHollows",
+      "name": "Leyspring Hollows",
+      "events": [
+        {"key": "depthsOfCruelty", "name": "Depths of Cruelty", "offset": "02:00", "repeat": "03:00", "duration": 30, "location": "Leyspring Hollows", "waypoint": "[&BDYQAAA=]", "mapIds": [1633]}
+      ]
+    },
+    {
+      "key": "auricBasin",
+      "name": "Auric Basin",
+      "events": [
+        {"key": "auricBasinReset", "name": "Reset in Auric Basin", "offset": "01:20", "repeat": "02:00", "duration": 10, "location": "Auric Basin", "waypoint": "", "mapIds": [1043]}
+      ]
+    },
+    {
+      "key": "tangledDepth",
+      "name": "Tangled Depth",
+      "events": [
+        {"key": "tangledDepthsPrep", "name": "Prep in Tangled Depths", "offset": "00:25", "repeat": "02:00", "duration": 5, "location": "Tangled Depths", "waypoint": "", "mapIds": [1045]},
+        {"key": "helpTheOutposts", "name": "Help the Outposts in Tangled Depths", "offset": "00:50", "repeat": "02:00", "duration": 95, "location": "Tangled Depths", "waypoint": "", "mapIds": [1045]}
+      ]
+    },
+    {
+      "key": "dragonsEnd",
+      "name": "Dragon's End",
+      "events": [
+        {"key": "preparationsThird", "name": "Third Preparations on Dragon's End", "offset": "00:53", "repeat": "02:00", "duration": 7, "location": "Dragon's End", "waypoint": "[&BKIMAAA=]", "mapIds": [1422]}
+      ]
+    }
+  ]
+}

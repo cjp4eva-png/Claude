@@ -869,6 +869,12 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                 continue
         event = events.get(pin.what, {})
         timed_by = pin.what if event else ""
+        if not event:
+            # A pin made by a name the schedule now keeps apart under two (block 40, section 4): the first of them.
+            from ..sources.estreya import renamed
+
+            found = renamed(events, pin.what)
+            event, timed_by = (dict(found[1]), found[0]) if found is not None else ({}, "")
         if not event and pin.kind in ("world boss", "map chest"):
             # A boss or a chest of ArenaNet's list, pinned once with both halves
             # (block 12, section 5b): the time from the schedule's entry for the

@@ -397,6 +397,13 @@ class ThePortNote(unittest.TestCase):
 
 class TheFeed(unittest.TestCase):
     def setUp(self) -> None:
+        # The made schedule alone: Compass's own additions (block 40, section 4) are read beside every schedule, and
+        # their Third Preparations on Dragon's End (18:53 UTC) would come before this world's Homestead Boss.
+        from unittest import mock
+
+        held = mock.patch("compass.sources.estreya.ADDITIONS", temp_root() / "no-additions.json")
+        held.start()
+        self.addCleanup(held.stop)
         self.root = temp_root()
         a_schedule(self.root)
         the_maps(self.root)

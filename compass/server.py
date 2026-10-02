@@ -5123,12 +5123,24 @@ class AppState:
                 if pair is not None:
                     paired.add(pair[0])
                 theirs.append((kind, prefix, key, said, pair))
+        from .sources.estreya import next_said
+
         for name, event in events.items():
             if name in paired:
                 continue                      # offered once, with the boss or the chest it is
+            # "Next at 01:35." - when it is on, from the schedule's own clock (block 40, section 4; the picture's
+            # P2); the category only where the schedule puts no clock on it.
+            start, note = next_said(event, now)
             add(_matched(wanted, name),
                 {"what": name, "kind": "event", "key": name,
-                 "note": str(event.get("category") or "")})
+                 "note": note or str(event.get("category") or ""), "_start": start})
+        # The game's own tasks and clocks (block 40, sections 3 and 4): the raid bounties, the weekly strikes, the
+        # agents, WvW, the weekly reset, the daily crafts - each by its name and the words he would type for it.
+        seen = tasks.Seen(reference, getattr(graph, "account", None), None,
+                          getattr(getattr(graph, "reference", None), "items", None) or {}, now)
+        for option in tasks.offered(seen):
+            texts = option.pop("answers_to")
+            add(_matched(wanted, *texts), option)
         from .everywhere import no_time
 
         for kind, prefix, key, said, pair in theirs:
@@ -5146,7 +5158,7 @@ class AppState:
                  # The key the game's own tick is read with (api_progress).
                  "key": f"{prefix}:{key}",
                  "note": " · ".join(p for p in (kind, when) if p),
-                 "event": pair[0] if pair else ""})
+                 "event": pair[0] if pair else "", "_start": next_said(pair[1], now)[0] if pair else None})
         # A raid is eight wings and thirty encounters, and he runs encounters:
         # "cairn" has to find Cairn the Indomitable, not only the wing he is in.
         for wing in gamelists.wings(reference):
@@ -5177,8 +5189,11 @@ class AppState:
         for name in _daily_fractals(Path(self.settings.reference.directory)):
             add(_matched(wanted, name),
                 {"what": name, "kind": "fractal", "key": name, "note": "today's fractals"})
-        found.sort(key=lambda m: (m["_rank"], len(m["what"]), m["what"]))
-        return {"matches": [{k: v for k, v in m.items() if k != "_rank"} for m in found[:25]]}
+        # Within a rank, what comes round soonest first (the picture's P2: Dusk 01:35, Night 01:40, Dawn 02:35, Day
+        # 02:40 in Castora; block 40, section 4), then the shorter name.
+        far = _dt.datetime.max.replace(tzinfo=_dt.timezone.utc)
+        found.sort(key=lambda m: (m["_rank"], m.get("_start") or far, len(m["what"]), m["what"]))
+        return {"matches": [{k: v for k, v in m.items() if k not in ("_rank", "_start")} for m in found[:25]]}
 
     def command_post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
         """Pin, unpin, add, remove, tick - his own file, and nothing else."""

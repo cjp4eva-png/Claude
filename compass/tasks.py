@@ -552,6 +552,60 @@ def pinned_row(key: str, seen: Seen, ident: str = "") -> dict[str, Any] | None:
     return made(seen, ident) if made is not None else None
 
 
+# -- the pin search's options (section 4; the picture's P2, label | note exactly) -----------------------------------
+
+#: The weekly reset's note - the picture has no search state for it; its row is P1's row 3.
+NOTE_WEEKLY_RESET = "Once a week, on {day} at {clock}."
+
+
+def _counted(template: str, count: int | None, **words: str) -> str:
+    """A note with its count in words ("Today's four raid encounters."), or without one where none is on record."""
+    said = template.format(count=number_words(count) if count else "", total=count or "", **words)
+    return re.sub(r"\s{2,}", " ", said)
+
+
+def search_note(task: Task, seen: Seen) -> str:
+    """What the pin search says under a task's name."""
+    from .everywhere import NO_WVW_MATCH
+    from .resets import next_daily_reset, next_weekly_reset
+
+    if task is RAID_BOUNTIES:
+        found, _ = bounties(seen.reference_dir, seen.now)
+        listed_today = (categories(seen.reference_dir).get(BOUNTY_CATEGORY) or {}).get("achievements") or ()
+        return _counted(NOTE_BOUNTIES, len(found) if found else len(listed_today) or None,
+                        clock=clock(next_daily_reset(seen.now)))
+    if task is WEEKLY_STRIKES:
+        parts = (achievements(seen.reference_dir).get(WEEKLY_STRIKES_ACHIEVEMENT) or ("", ()))[1]
+        return _counted(NOTE_STRIKES, len(parts) or None)
+    if task is PSNA:
+        from .graph.pact import wiki_table
+
+        table = wiki_table(seen.reference_dir)
+        moves = table.next_move(seen.now) if table is not None else None
+        said = _counted(NOTE_PSNA, len(table.agents) if table is not None else None, clock=clock(moves) if moves else "")
+        return said if moves else said.split(" They move")[0]
+    if task in (WVW_SKIRMISH, WVW_MATCHUP):
+        match = wvw_match(seen.account)
+        if match is None:
+            return f"Every 2 hours. {NO_WVW_MATCH}" if task is WVW_SKIRMISH else NO_WVW_MATCH
+        if task is WVW_SKIRMISH:
+            return NOTE_SKIRMISH.format(clock=clock(next_skirmish(match, seen.now)))
+        reset = next_matchup(match, seen.now)
+        return NOTE_MATCHUP.format(day=weekday(reset), clock=clock(reset))
+    if task is WEEKLY_RESET:
+        reset = next_weekly_reset(seen.now)
+        return NOTE_WEEKLY_RESET.format(day=weekday(reset), clock=clock(reset))
+    if task is DAILY_CRAFTING:
+        return _counted(NOTE_CRAFTING, len(the_daily_crafts(seen)) or None)
+    return ""
+
+
+def offered(seen: Seen) -> list[dict[str, Any]]:
+    """Every task the pin search offers - its name, its note, what it answers to - in the picture's order."""
+    return [{"what": task.name, "kind": KIND, "key": task.key, "note": search_note(task, seen),
+             "answers_to": [task.name, *task.also]} for task in OFFERED]
+
+
 # -- his own rows: what he listed, ticked by him or by the game ---------------------------------------------------
 
 def back_when(cadence: str, now: _dt.datetime, at: str = "") -> str:
@@ -646,4 +700,4 @@ __all__ = ["Task", "KIND", "PREFIX", "CLOCK", "TICK", "OFFERED", "BY_KEY", "ROWS
            "DAILY_CRAFTING", "bounties", "today_s_list", "categories", "achievements", "daily_craft_slugs",
            "wvw_match", "next_skirmish", "next_matchup", "back_when", "his_tick", "in_his_words", "plain", "clock",
            "agents_count", "the_daily_crafts", "TICK_IT_YOURSELF", "TICKED_BY_YOU", "OWN_WORDS",
-           "THE_GAME_TICKS_IT", "GOODS"]
+           "THE_GAME_TICKS_IT", "GOODS", "search_note", "offered", "NOTE_WEEKLY_RESET"]
