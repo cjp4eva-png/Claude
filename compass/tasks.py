@@ -374,7 +374,9 @@ def raid_bounties(seen: Seen, ident: str = "") -> dict[str, Any]:
         tick = (NONE_DONE_TODAY if not done else
                 ALL_DONE_TODAY.format(count=number_words(len(found))) if len(done) == len(found) else
                 SOME_DONE_TODAY.format(count=capital(number_words(len(done))), names=listed(done)))
-    return _row(RAID_BOUNTIES, when, [text(sentence + tick)], ident=ident)
+    # When the list behind the tick was itself read (block 40, section 6: every ticked row says it).
+    read = seen.read_at("achievements")
+    return _row(RAID_BOUNTIES, when, [text(f"{sentence}{tick} {read}".rstrip())], ident=ident)
 
 
 def weekly_strikes(seen: Seen, ident: str = "") -> dict[str, Any]:
@@ -404,7 +406,8 @@ def weekly_strikes(seen: Seen, ident: str = "") -> dict[str, Any]:
         else:
             words = STRIKES_NONE.format(total=total)
         tick = {"text": words, "ok": count >= total or bool(getattr(progress, "done", False)), "by_api": True}
-    return _row(WEEKLY_STRIKES, when, [], tick=tick, ident=ident)
+    read = seen.read_at("achievements")
+    return _row(WEEKLY_STRIKES, when, [text(read)] if read else [], tick=tick, ident=ident)
 
 
 def psna(seen: Seen, ident: str = "") -> dict[str, Any]:
@@ -525,19 +528,30 @@ def daily_crafting(seen: Seen, ident: str = "") -> dict[str, Any]:
         pieces = named_items(every)
         _join(pieces, f". {stale.sentence()} {read}".rstrip())
         return _row(DAILY_CRAFTING, when, pieces, ident=ident)
-    made = set(getattr(seen.account, "daily_done", ()) or ())
+    pieces = crafts_pieces(crafts, set(getattr(seen.account, "daily_done", ()) or ()))
+    _join(pieces, f". {read}".rstrip())
+    return _row(DAILY_CRAFTING, when, pieces, ident=ident)
+
+
+def crafts_pieces(crafts: Sequence[tuple[str, Any]], made: Iterable[str]) -> list[dict[str, Any]]:
+    """"All five made today: A, B, C, D and E" - the made and the not yet, each with its icon: the box's Daily
+    crafting row and the phone's answer say this one sentence (block 40, section 6)."""
+    made = set(made)
     done = [item for slug, item in crafts if slug in made]
     left = [item for slug, item in crafts if slug not in made]
     if not left:
-        pieces = named_items(done, CRAFTS_ALL.format(count=number_words(len(done))))
-    elif not done:
-        pieces = named_items(left, CRAFTS_NONE)
-    else:
-        pieces = named_items(done, CRAFTS_SOME.format(count=capital(number_words(len(done)))))
-        _join(pieces, "." + CRAFTS_NOT_YET)
-        pieces += named_items(left)
-    _join(pieces, f". {read}".rstrip())
-    return _row(DAILY_CRAFTING, when, pieces, ident=ident)
+        return named_items(done, CRAFTS_ALL.format(count=number_words(len(done))))
+    if not done:
+        return named_items(left, CRAFTS_NONE)
+    pieces = named_items(done, CRAFTS_SOME.format(count=capital(number_words(len(done)))))
+    _join(pieces, "." + CRAFTS_NOT_YET)
+    return pieces + named_items(left)
+
+
+def read_at_words(moment: Any) -> str:
+    """"Read at 19:51.": when a list was itself read (an ISO stamp or a moment), on his clock; "" when not known."""
+    when = _parse(moment)
+    return READ_AT.format(clock=clock(when)) if when is not None else ""
 
 
 ROWS: dict[str, Callable[[Seen, str], dict[str, Any]]] = {
@@ -701,4 +715,5 @@ __all__ = ["Task", "KIND", "PREFIX", "CLOCK", "TICK", "OFFERED", "BY_KEY", "ROWS
            "DAILY_CRAFTING", "bounties", "today_s_list", "categories", "achievements", "daily_craft_slugs",
            "wvw_match", "next_skirmish", "next_matchup", "back_when", "his_tick", "in_his_words", "plain", "clock",
            "agents_count", "the_daily_crafts", "TICK_IT_YOURSELF", "TICKED_BY_YOU", "OWN_WORDS",
-           "THE_GAME_TICKS_IT", "GOODS", "search_note", "offered", "NOTE_WEEKLY_RESET"]
+           "THE_GAME_TICKS_IT", "GOODS", "search_note", "offered", "NOTE_WEEKLY_RESET", "crafts_pieces",
+           "read_at_words", "READ_AT"]

@@ -627,6 +627,8 @@ class LookUps:
         # The game updates these lists only while he is logged in (block 34, section 9): before his first
         # login since the reset they are the day's or the week's before, and nothing is counted yet.
         stale, account = self.before_the_reset(area)
+        if area == "daily crafting" and not stale and not filter and readings and readings[0].found:
+            spoken = [self._crafts_sentence(readings[0])]       # the box's own sentence (block 40, section 6)
         if stale:
             said = [sentence for sentence, _, _ in stale]
             older = {track: words_ for _, words_, track in stale}
@@ -639,7 +641,49 @@ class LookUps:
                 words_ = older.get("", "")
                 spoken = said + [f"{words_[0].upper()}{words_[1:]} list: " + _plain_list_words(area, spoken[0])]
             readings = readings + [account]
+        read = self._own_read(area)
+        if read:
+            spoken = spoken + [read]
         return _answer(spoken, rows, readings)
+
+    def _crafts_sentence(self, reading: Reading) -> str:
+        """The box's Daily crafting sentence ("All five made today: A, B, C, D and E"), from this reading of the
+        game's list (block 40, section 6): one sentence on the box and the phone."""
+        from types import SimpleNamespace
+
+        from .. import tasks
+        from ..account import DAILY_CRAFT_ITEMS
+        from ..words import number_words
+
+        def named(slug: str) -> str:
+            try:
+                return self.item_name(DAILY_CRAFT_ITEMS[slug])
+            except Exception:                    # noqa: BLE001 - no world loaded: the reference's own name
+                return str(self.names.name("daily craft", slug, slug.replace("_", " ").title()))
+
+        slugs = [s for s in tasks.daily_craft_slugs(self.names.root) if s in DAILY_CRAFT_ITEMS] or list(DAILY_CRAFT_ITEMS)
+        crafts = sorted(((slug, SimpleNamespace(id=0, icon="", rarity="", name=named(slug))) for slug in slugs),
+                        key=lambda pair: pair[1].name)
+        made = {str(s) for s in reading.value or ()} if isinstance(reading.value, (list, tuple, set)) else set()
+        # The box's words, its lists said the phone's way - three at most in one breath (words.MOST_LISTED).
+        done = [item.name for slug, item in crafts if slug in made]
+        left = [item.name for slug, item in crafts if slug not in made]
+        if not left:
+            return tasks.CRAFTS_ALL.format(count=number_words(len(done))) + words.listed(done)
+        if not done:
+            return tasks.CRAFTS_NONE + words.listed(left)
+        return (tasks.CRAFTS_SOME.format(count=tasks.capital(number_words(len(done)))) + words.listed(done)
+                + "." + tasks.CRAFTS_NOT_YET + words.listed(left))
+
+    def _own_read(self, area: str) -> str:
+        """"Read at 19:51.": when the asked list itself was read - its own reading, the servers' answer or Compass's
+        record (block 40, section 6: the words the box's rows say)."""
+        from .. import tasks
+
+        kinds = self.AREA_KINDS.get(area, ())
+        times = [r.at for r in (self.read(self.TRACK_ADDRESSES[k]) for k in kinds if k in self.TRACK_ADDRESSES)
+                 if r.found and r.at]
+        return tasks.read_at_words(min(times)) if times else ""
 
     #: The areas the game updates only while he is logged in, by the reset that starts them again.
     DAILY_AREAS = ("world bosses", "map chests", "dungeons", "daily crafting")

@@ -151,7 +151,8 @@ class ThePhone(HisThreeReads, unittest.TestCase):
         self.assertNotIn("bosse.", bosses)
         vault = self.ask("2026-09-28T00:10:00", "wizard's vault")
         self.assertIn("daily (yesterday's) 5 of 4", vault)
-        self.assertTrue(self.ask("2026-09-28T00:40:00", "daily crafting").startswith("Done today: 0 daily crafts"))
+        # Counted, the box's own sentence since block 40 (section 6): none of the five made yet.
+        self.assertTrue(self.ask("2026-09-28T00:40:00", "daily crafting").startswith("None made yet today: "))
         self.assertTrue(self.ask("2026-09-28T00:40:00", "world bosses").startswith("Done today: 0 world bosses"))
 
 

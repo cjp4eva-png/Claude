@@ -895,6 +895,9 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
         # ...and the game's own tick for it, read the way the checklist reads it.
         if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):
             row["tick"], row["done"] = api_progress(account, pin, lists, judged)
+            read = list_read_words(account, _AREA_OF_KIND.get(str(pin.key or "").partition(":")[0], ""))
+            if read:
+                row["tick"] = f"{row['tick']} · {read}"
         pinned.append(row)
     yours = [_listed_by_him(activity, seen, lists, judged) for activity in getattr(mine, "activities", ())
              if activity.kind != PARKING_KIND]
@@ -930,7 +933,8 @@ def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any) -> dict[st
     if activity.by_the_api:
         words, ok = api_progress(seen.account, activity, lists, judged)
         tick = {"text": words, "ok": ok, "by_api": True, "ticked": ok}
-        pieces = [tasks.text(tasks.THE_GAME_TICKS_IT)]
+        read = seen.read_at(_AREA_OF_KIND.get(str(activity.key or "").partition(":")[0], ""))
+        pieces = [tasks.text(f"{tasks.THE_GAME_TICKS_IT} {read}".rstrip())]
     else:
         tick = {"text": tasks.his_tick(activity.cadence, ticked), "ok": ticked, "by_api": False, "ticked": ticked}
         if activity.key == tasks.PSNA_GOODS.key:
@@ -1213,6 +1217,21 @@ _AREA_OF_KIND = {"wing": "raids", "encounter": "raids", "dungeon": "dungeons", "
                  "worldboss": "worldbosses", "mapchest": "mapchests", "rift": "achievements"}
 
 
+#: The account's areas the checklist's three game rows are read from, in the rows' order.
+GAME_LIST_AREAS: tuple[str, ...] = ("dailycrafting", "wizardsvault_daily", "wizardsvault_weekly")
+#: When a ticked row's own list was read, in the dotted details of the checklist and the pinned rows (block 40,
+#: section 6; the box's sentences say "Read at 19:51.").
+READ_AT_DETAIL = "read at {clock}"
+
+
+def list_read_words(account: Any, area: str) -> str:
+    """"read at 19:51": when one of the account's lists was itself read, on his clock; "" when never read."""
+    from ..resets import list_read_at
+
+    when = list_read_at(account, area) if area else None
+    return READ_AT_DETAIL.format(clock=f"{when.astimezone():%H:%M}") if when is not None else ""
+
+
 def the_list_judged(judged: Mapping[str, Any] | None, account: Any, area: str, track: str) -> Any:
     """THE RESET CHECK for one of the account's lists (compass.resets, block 40, section 2): the track's judgement -
     last_modified after the reset, and not every list the same as before it - and the list's own read after the
@@ -1444,6 +1463,13 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
                          the_list_judged(judged, account, "dailycrafting", "daily")),
             vault_row(account, "daily", the_list_judged(judged, account, "wizardsvault_daily", "daily")),
             vault_row(account, "weekly", the_list_judged(judged, account, "wizardsvault_weekly", "weekly"))]
+    # Each row says when ITS list was read - the area's own read, never the newest file of any job (block 40,
+    # section 6; the facts' F1.12: the ten-minute holdings read made "read 4 minutes ago" up to ten minutes fresher
+    # than the lists).
+    for row, area in zip(rows, GAME_LIST_AREAS):
+        read = list_read_words(account, area)
+        if read:
+            row["detail"] = f"{row['detail']} · {read}" if row.get("detail") else read
     yours = []
     for activity in getattr(mine, "activities", ()):
         if activity.kind != PARKING_KIND:
@@ -1485,8 +1511,12 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             elif not ticked and landed is None:
                 row["state"] = BAGS_CANNOT_SAY
         yours.append(row)
-    ages = account.ages(now) if account is not None else {}
-    read = _read_ago(ages.get("account_minutes"))
+    # When the game's lists themselves were read - the newest of their own reads (block 40, section 6), not the
+    # newest file of any job.
+    from ..resets import list_read_at
+
+    lists_read = [t for t in (list_read_at(account, area) for area in GAME_LIST_AREAS) if t is not None]
+    read = _read_ago((now - max(lists_read)).total_seconds() / 60.0 if lists_read else None)
     from .ages import ahead_words
 
     if account is not None and ahead_words(getattr(account, "account_at", ""), now):

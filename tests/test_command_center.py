@@ -442,13 +442,17 @@ class TheChecklistSaysWhenItWasReadTests(unittest.TestCase):
         self.store, self.plans = a_world(a_plan("Conflux", "High", [a_line("Bought thing")]))
 
     def said(self, minutes: float | None) -> str:
-        from compass.account import AccountState
+        """The game's lists read ``minutes`` before NOW - their own read since block 40 (section 6), never the newest
+        file of any job: a holdings read a minute old changes nothing here."""
+        from compass.account import AccountState, AreaStatus
 
         account = AccountState()
+        account.account_at = (NOW - _dt.timedelta(minutes=1)).isoformat()
         if minutes is not None:
-            read = NOW - _dt.timedelta(minutes=minutes)
-            account.account_at = read.isoformat()
-        return command.checklist(account, Mine(), self.store, self.plans, {}, NOW)["subline"]
+            read = (NOW - _dt.timedelta(minutes=minutes)).isoformat()
+            for area in ("dailycrafting", "wizardsvault_daily", "wizardsvault_weekly"):
+                account.areas[area] = AreaStatus(area, True, at=read, last_observed=read)
+        return command.checklist(account, Mine(), self.store, self.plans, {}, NOW, judged={})["subline"]
 
     def test_the_subline_carries_the_read_time(self) -> None:
         self.assertTrue(self.said(12).endswith(" · read 12 minutes ago"), self.said(12))

@@ -156,6 +156,8 @@ def a_row(key: str, account: AccountState | None = None, *, now: _dt.datetime = 
 
 
 NEXT_DAILY = _dt.datetime(2026, 9, 30, 0, 0, tzinfo=_dt.timezone.utc)
+#: The made account's lists were read at 05:14:10 UTC: "Read at 01:14." on his clock (block 40, section 6).
+READ = f"Read at {local(_dt.datetime(2026, 9, 29, 5, 14, 10, tzinfo=_dt.timezone.utc))}."
 NEXT_WEEKLY = _dt.datetime(2026, 10, 5, 7, 30, tzinfo=_dt.timezone.utc)
 NEXT_MOVE = _dt.datetime(2026, 9, 29, 8, 0, tzinfo=_dt.timezone.utc)
 MATCH = {"id": "1-2", "start_time": "2026-09-26T02:00:00Z", "end_time": "2026-10-03T01:58:00Z"}
@@ -168,7 +170,8 @@ class TheRowsReadAsThePicture(unittest.TestCase):
         row = a_row(tasks.RAID_BOUNTIES.key)
         self.assertEqual(("Raid bounties today", f"change at {local(NEXT_DAILY)}"), (row["what"], row["when"]))
         self.assertEqual("Old Lion's Court, Fraenir of Jormag, Soulless Horror and Xunlai Jade Junkyard. "
-                         "None done yet today.", row["said"])
+                         f"None done yet today. {READ}", row["said"],
+                         "PART 6's sentence, and since section 6 when the achievements were read, as every ticked row")
         self.assertEqual("clock", row["shape"])
 
     def test_wvw_skirmish(self) -> None:
@@ -211,18 +214,18 @@ class TheRowsReadAsThePicture(unittest.TestCase):
         row = a_row(tasks.WEEKLY_STRIKES.key)
         self.assertEqual(f"back on {day_of(NEXT_WEEKLY)} at {local(NEXT_WEEKLY)}", row["when"])
         self.assertEqual({"text": "None of the 14 done yet this week.", "ok": False, "by_api": True}, row["tick"])
-        self.assertEqual([], row["pieces"])
+        self.assertEqual([{"t": READ}], row["pieces"], "when the achievements were read (section 6)")
         self.assertEqual("tick", row["shape"])
 
 
 class TheTicksCount(unittest.TestCase):
     def test_the_bounties_done_are_named(self) -> None:
         self.assertTrue(a_row(tasks.RAID_BOUNTIES.key, an_account(bounties_done=[9146]))["said"].endswith(
-            "One done today: Soulless Horror."))
+            f"One done today: Soulless Horror. {READ}"))
         self.assertTrue(a_row(tasks.RAID_BOUNTIES.key, an_account(bounties_done=[9138, 9196]))["said"].endswith(
-            "Two done today: Old Lion's Court and Xunlai Jade Junkyard."))
+            f"Two done today: Old Lion's Court and Xunlai Jade Junkyard. {READ}"))
         self.assertTrue(a_row(tasks.RAID_BOUNTIES.key, an_account(bounties_done=list(BOUNTIES_TODAY)))["said"]
-                        .endswith("All four done today."))
+                        .endswith(f"All four done today. {READ}"))
 
     def test_the_bounties_change_with_the_day(self) -> None:
         tomorrow = NOW + _dt.timedelta(days=1)
@@ -237,7 +240,7 @@ class TheTicksCount(unittest.TestCase):
                  "weekly": Judged("weekly", False, last_weekly_reset(NOW))}
         sentence = NOT_SINCE_DAILY_RESET.format(clock=local(last_daily_reset(NOW)))
         row = a_row(tasks.RAID_BOUNTIES.key, an_account(bounties_done=[9146]), judged=stale)
-        self.assertTrue(row["said"].endswith(sentence), row["said"])
+        self.assertTrue(row["said"].endswith(f"{sentence} {READ}"), row["said"])
         crafts = a_row(tasks.DAILY_CRAFTING.key, judged=stale)
         self.assertIn(sentence, crafts["said"])
         self.assertNotIn("made today", crafts["said"])
@@ -376,7 +379,7 @@ class ThePhoneCarriesTheRows(unittest.TestCase):
         from compass.mcp.tools import _appointment_words
 
         row = a_row(tasks.WEEKLY_STRIKES.key)
-        self.assertEqual("None of the 14 done yet this week.", _appointment_words(row))
+        self.assertEqual(f"None of the 14 done yet this week. {READ}", _appointment_words(row))
         self.assertEqual("Mount Balrior [&BK4OAAA=] · event · pinned by you",
                          _appointment_words({"part": "pinned", "where": "Mount Balrior", "waypoint": "[&BK4OAAA=]",
                                              "kind": "event"}))
