@@ -50,8 +50,10 @@ class TheDailyCraftsRowKnowsWhichListItShows(unittest.TestCase):
     def test_yesterdays_list_says_those_two(self) -> None:
         row = the_row(3, stale=True)
         self.assertTrue(row["reset"])
+        # The row's short form since block 41 (section 1g); the whole sentence on hover.
+        self.assertEqual("Not counted yet: the game's list is yesterday's.", row["state"])
         self.assertEqual("Not logged in since the daily reset (20:00): the game's list is yesterday's, so nothing is "
-                         "counted yet.", row["state"])
+                         "counted yet.", row["state_whole"])
         self.assertTrue(row["detail"].startswith("yesterday's list: 3 of 5 done · done: "), row["detail"])
         self.assertTrue(row["detail"].endswith(" · none of your projects needs those two"), row["detail"])
         self.assertNotIn("today's", row["detail"])

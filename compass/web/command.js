@@ -561,7 +561,10 @@
     (c.rows || []).forEach(function (row) {
       var line = el("div", "check");
       line.appendChild(el("span", "name", row.name));
-      line.appendChild(el("span", "state " + (row.ok ? "ok" : "notyet"), row.state));
+      var state_ = el("span", "state " + (row.ok ? "ok" : "notyet"), row.state);
+      // The reset's short form on one line, its whole sentence on hover (block 41, section 1g).
+      if (row.state_whole) state_.title = row.state_whole;
+      line.appendChild(state_);
       line.appendChild(el("span", "detail", row.detail));
       game.appendChild(line);
     });

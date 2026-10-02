@@ -1151,12 +1151,18 @@ def _needs_it(plans: Mapping[str, Plan], store: ProjectStore, what: str) -> str:
 
 def before_the_reset(row: dict[str, Any], judged: Any) -> dict[str, Any]:
     """A row of the game's lists before his first login since the reset (block 35, section 4b; the check of
-    5583e8a, Finding 4): the reset sentence where the ticks were - the same words the phone says, through the one
-    rule (compass.resets.judge) and the one lookup - and the list itself as yesterday's or last week's."""
+    5583e8a, Finding 4): the reset sentence where the ticks were - its short form on the row, the whole sentence the
+    phone says on hover (block 41, section 1g), through the one rule (compass.resets.judge) and the one lookup - and
+    the list itself as yesterday's or last week's."""
     if judged is None or not getattr(judged, "stale", False):
         return row
+    from ..everywhere import NOT_COUNTED_YET
+
     older = f"{judged.older} list: {row.get('state')}" + (f" · {row['detail']}" if row.get("detail") else "")
-    return {**row, "state": judged.sentence(), "ok": False, "detail": older, "reset": True}
+    # On one line of the row's narrow state column, the short form; the whole sentence on hover ("state_whole") and
+    # in the phone's answer (the checklist's "reset"), unchanged (block 41, section 1g).
+    return {**row, "state": NOT_COUNTED_YET.format(older=judged.older), "state_whole": judged.sentence(), "ok": False,
+            "detail": older, "reset": True}
 
 
 def all_done(done: int, of: int) -> bool:

@@ -103,8 +103,10 @@ class TheCommandCentersTicksTests(HisThreeReads, unittest.TestCase):
                                                     last_observed="2026-09-27T23:36:16+00:00")
         rows = {r["name"]: r for r in command.checklist(account, mine.Mine(), ProjectStore(), {}, {}, moment,
                                                          archive=archive)["rows"]}
+        # The row's short form, the whole sentence on hover (block 41, section 1g).
+        self.assertEqual("Not counted yet: the game's list is yesterday's.", rows["Daily crafts"]["state"])
         self.assertEqual(READ_BEFORE_DAILY_RESET.format(clock=local(at("2026-09-28T00:00:00"))),
-                         rows["Daily crafts"]["state"])
+                         rows["Daily crafts"]["state_whole"])
         self.assertEqual("5 of 5 done", rows["Wizard's Vault, daily"]["state"], "its own list was read after it")
 
     def test_a_rift_is_judged_by_the_weekly_track(self) -> None:

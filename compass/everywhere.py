@@ -200,6 +200,10 @@ READ_BEFORE_DAILY_RESET = ("Last read before the daily reset ({clock}): the game
                            "counted yet.")
 READ_BEFORE_WEEKLY_RESET = ("Last read before the weekly reset ({day} {clock}): the game's list is last week's, so "
                             "nothing is counted yet.")
+#: The checklist row's short form of any of the four above, on one line of its narrow state column - the whole
+#: sentence on hover and in the phone's answer (block 41, section 1g; the block-40 check's Finding 19: the whole
+#: sentence wrapped over four lines there).  ``{older}``: "yesterday's" or "last week's".
+NOT_COUNTED_YET = "Not counted yet: the game's list is {older}."
 #: The Appointments box's game tasks (block 40, section 3) where what a row reads is not on record: today's raid
 #: bounties when the game's list of them on disk is not today's or tomorrow's (``{day}``: the day it is for, "30
 #: September" - the list is read again after each daily reset since section 5)...
@@ -259,7 +263,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
                               NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET,
-                              READ_BEFORE_DAILY_RESET, READ_BEFORE_WEEKLY_RESET,
+                              READ_BEFORE_DAILY_RESET, READ_BEFORE_WEEKLY_RESET, NOT_COUNTED_YET,
                               BOUNTIES_NOT_ON_RECORD, NOT_READ_YET, NO_WVW_MATCH, NOT_ON_DISK,
                               KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, KEEPER_FIRST_ROUND,
                               NOT_SAID_WHERE_FROM,
@@ -1656,7 +1660,8 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
            "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
-           "NOT_SINCE_WEEKLY_RESET", "READ_BEFORE_DAILY_RESET", "READ_BEFORE_WEEKLY_RESET", "NOT_SAID_WHERE_FROM",
+           "NOT_SINCE_WEEKLY_RESET", "READ_BEFORE_DAILY_RESET", "READ_BEFORE_WEEKLY_RESET", "NOT_COUNTED_YET",
+           "NOT_SAID_WHERE_FROM",
            "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
            "NO_KILL_COUNTED_YET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",

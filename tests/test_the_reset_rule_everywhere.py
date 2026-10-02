@@ -166,11 +166,14 @@ class DoNext(HisThreeReads, unittest.TestCase):
         said = self.rows("2026-09-28T00:10:00")
         rows = {r["name"]: r for r in said["rows"]}
         sentence = resets.judged(self.as_of("2026-09-28T00:10:00"), at("2026-09-28T00:10:00"))["daily"].sentence()
-        self.assertEqual(sentence, rows["Daily crafts"]["state"])
+        # On the row its short form, on one line; the whole sentence on hover and for the phone (block 41, 1g).
+        short = "Not counted yet: the game's list is yesterday's."
+        self.assertEqual((short, sentence), (rows["Daily crafts"]["state"], rows["Daily crafts"]["state_whole"]))
         self.assertFalse(rows["Daily crafts"]["ok"])
         self.assertTrue(rows["Daily crafts"]["detail"].startswith("yesterday's list: 3 of 5 done"))
-        self.assertEqual(sentence, rows["Wizard's Vault, daily"]["state"])
-        self.assertNotIn("Not logged in", rows["Wizard's Vault, weekly"]["state"])
+        self.assertEqual((short, sentence), (rows["Wizard's Vault, daily"]["state"],
+                                             rows["Wizard's Vault, daily"]["state_whole"]))
+        self.assertNotIn("Not counted yet", rows["Wizard's Vault, weekly"]["state"])
         self.assertEqual([sentence], said["reset"])
         spoken = _checklist_sentences(said)
         self.assertEqual(sentence, spoken[0])
