@@ -490,6 +490,9 @@ window.compassMarks = (function () {
     // count where there is one, and what he holds less his holdback where the
     // plans have never been worked out (block 7, section 4).
     if (state.qty === null) { qty.value = (d.walk && d.walk.quantity) || 0; }
+    // ...and the words beside it say what that number is, from the same place that fills it (block 42, section 1(f)):
+    // "pre-filled with what you can sell: 90 of your 99 (your plans need 9)".
+    $("qty-words").textContent = d.quantity_words || "";
     renderWalk(d.walk);
     var b = d.book;
     $("buy-head").textContent = "Buy orders" + (b.buy_levels ? " · " + b.buy_levels.toLocaleString() + " prices" : "");

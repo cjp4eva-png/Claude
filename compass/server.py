@@ -7400,6 +7400,42 @@ BEING_WORKED_OUT = "being worked out"
 NOT_PLANNED_YET = "your projects have not been planned yet"
 NO_COUNT_YET = "your projects have not been planned yet, so there is no count yet"
 
+#: The words beside the order book's quantity box, from the same place that fills it (block 42, section 1(f); the
+#: block-41 check's Finding 11 = question 233: the box said "pre-filled with what you hold" and held what he can sell
+#: after his plans' needs - Mystic Clover 90 where he holds 99).  What he can sell, of what he holds, and why less...
+PREFILL_CAN_SELL = "pre-filled with what you can sell: {can:,} of your {held:,} ({why})"
+#: ...the reasons, joined by "; " - his plans' needs, what he holds back, plans not read yet...
+PREFILL_PLANS_NEED = "your plans need {units:,}"
+PREFILL_HELD_BACK = "you hold back {units:,}"
+PREFILL_PLANS_NOT_READ = "your plans are not read yet"
+#: ...what he holds, when nothing claims any of it - "(your plans are not read yet)" after it while they are being
+#: worked out in a window's first minute...
+PREFILL_HOLD = "pre-filled with what you hold: {held:,}"
+#: ...and none held, or no holdings read at all.
+PREFILL_HOLD_NONE = "pre-filled with what you hold: none"
+PREFILL_NOT_RECORDED = "pre-filled with nothing: your holdings are not recorded yet"
+
+
+def quantity_prefill(held: int | None, committed: Mapping[str, Any]) -> tuple[int, str]:
+    """Where the order book's quantity box starts and the words beside it, from ONE place (block 42, section 1(f)):
+    what he can sell - what he holds less what his plans need and what he holds back - once his plans are read; what
+    he holds less what he holds back while they are not read yet.  ``committed``: position_payload's "committed"."""
+    if held is None:
+        return 0, PREFILL_NOT_RECORDED
+    if held <= 0:
+        return 0, PREFILL_HOLD_NONE
+    held_back = int(committed.get("held_back") or 0)
+    safe = committed.get("safe_to_sell")
+    reserved = 0 if safe is None else int(committed.get("reserved") or 0)
+    can = max(0, held - held_back) if safe is None else int(safe)
+    why = ([PREFILL_PLANS_NEED.format(units=reserved)] if reserved else []) \
+        + ([PREFILL_HELD_BACK.format(units=held_back)] if held_back else []) \
+        + ([PREFILL_PLANS_NOT_READ] if safe is None else [])
+    if reserved or held_back:
+        return can, PREFILL_CAN_SELL.format(can=can, held=held, why="; ".join(why))
+    said = PREFILL_HOLD.format(held=held)
+    return can, f"{said} ({PREFILL_PLANS_NOT_READ})" if safe is None else said
+
 
 def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis, *, holdback: dict[str, Any] | None,
                      reservations: Any = None, reserved_older: bool = False,
@@ -7564,6 +7600,8 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                                     reserved_older=reserved_older,
                                     material_ids=material_ids or set(), now=now)
     safe_to_sell = position_tab["committed"]["safe_to_sell"]
+    # Where the quantity box starts and the words beside it, from one place (block 42, section 1(f)).
+    prefilled, prefill_words = quantity_prefill(held, position_tab["committed"])
     return {
         "position_tab": position_tab,
         "item": {"id": item.id, "name": item.name, "rarity": item.rarity, "type": item.type, "chat_link": item.chat_link, "icon": item.icon, "tradable": ok, "tradable_reason": reason},
@@ -7577,10 +7615,10 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                       else "buy orders and sell listings not recorded for this item yet")),
         # The quantity box is not the safe-to-sell count and never was called one:
         # where there is no count yet it starts from what he holds less what he
-        # holds back, which is what it started from before (block 7, section 4).
-        "walk": walk(book, quantity if quantity is not None else
-                     (safe_to_sell if safe_to_sell is not None
-                      else max(0, (held or 0) - int((holdback or {}).get("units") or 0)))),
+        # holds back, which is what it started from before (block 7, section 4) -
+        # and the words beside it say which (block 42, section 1(f)).
+        "walk": walk(book, quantity if quantity is not None else prefilled),
+        "quantity_words": prefill_words,
         "safe_to_sell": safe_to_sell,
         "position": {"held": held, "listed": ledger.listed(item.id), "on_order": ledger.on_order(item.id),
                      "in_delivery": ledger.in_delivery(item.id), "holdings_note": holdings_note,
