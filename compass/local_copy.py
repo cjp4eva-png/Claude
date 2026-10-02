@@ -307,6 +307,8 @@ def band_words(settings: Any, *, opened_at: _dt.datetime | None = None) -> str:
         return "copying from the NAS"
     if down:
         return nas_down_words(record)
+    if record.get("mirror_missing_since"):
+        return mirror_missing_words(settings, record)
     refreshed = _parse(record.get("refreshed_at"))
     if opened_at is not None and (refreshed is None or refreshed < opened_at):
         return f"showing the copy from {_hm(copy_time(record))}; refreshing from the NAS"
@@ -340,6 +342,15 @@ def is_catching_up(settings: Any) -> bool:
 def no_copy_words(record: dict[str, Any]) -> str:
     return (f"the NAS is not answering since {_hm(record.get('nas_down_since'))}, and this PC has no copy of "
             f"{_machine(record)}'s data yet; Compass opens when the NAS answers")
+
+
+def mirror_missing_words(settings: Any, record: dict[str, Any]) -> str:
+    """"showing the copy from 10:02; the mirror folder is not there (N:\\GW2 Compass)" - the mirror's folder itself is
+    missing on a path that is not a share (a drive letter not mapped), so the NAS's not-answering words never come
+    (block 42, section 1(e)); or "" while it is there."""
+    if not record.get("mirror_missing_since"):
+        return ""
+    return f"showing the copy from {_hm(copy_time(record))}; the mirror folder is not there ({published_root(settings)})"
 
 
 def nas_down_words(record: dict[str, Any]) -> str:
@@ -538,13 +549,26 @@ class LocalCopy:
             said["problem"] = nas_down_words(self.record) or str(exc)
             return said
         except (OSError, ValueError) as exc:
-            # A mirror nothing was published to yet, or published.json caught mid-write.
-            self.log.info("local copy: published.json not read %s", fields(reason=why_not(exc)))
             self._nas_up()
+            if isinstance(exc, FileNotFoundError) and not self._mirror_is_there():
+                # The mirror's folder itself is not there - a drive letter not mapped, a local path that is not a
+                # share - so the share-that-times-out words never come: said plainly in the band, and the next pass
+                # tries again (block 42, section 1(e); the block-41 check's T38).
+                if not self.record.get("mirror_missing_since"):
+                    self.record["mirror_missing_since"] = self.now().isoformat()
+                    self.log.warning("local copy: the mirror folder is not there %s", fields(
+                        mirror=str(self.mirror), note="the window works from the copy; tried each minute"))
+                self._save_quietly()
+                said["problem"] = mirror_missing_words(self.settings, self.record)
+                return said
+            # A mirror nothing was published to yet, or published.json caught mid-write.
+            self.record.pop("mirror_missing_since", None)
+            self.log.info("local copy: published.json not read %s", fields(reason=why_not(exc)))
             self._save_quietly()
             said["problem"] = f"nothing readable was published yet ({why_not(exc)})"
             return said
         self._nas_up()
+        self.record.pop("mirror_missing_since", None)
         parts = {name: info for name, info in (published.get("parts") or {}).items() if isinstance(info, dict)}
         machines = [str(info.get("machine") or "") for info in parts.values() if info.get("machine")]
         if machines:
@@ -1104,6 +1128,14 @@ class LocalCopy:
         if self.record.get("nas_down_since"):
             self.log.info("local copy: the NAS answers again %s", fields(since=self.record["nas_down_since"]))
         self.record["nas_down_since"] = None
+
+    def _mirror_is_there(self) -> bool:
+        """Whether the mirror's own folder exists - asked only when published.json was not found.  A share that does
+        not answer is the NAS's words, not these: it counts as there."""
+        try:
+            return bool(nas.look(self.mirror, os.path.isdir, seconds=nas.LOOK_SECONDS, again=True))
+        except OSError:
+            return True
 
 
 def _remove_quietly(path: Path) -> None:

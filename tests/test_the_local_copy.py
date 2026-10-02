@@ -310,6 +310,42 @@ class TheNasStopsAnsweringTests(ACopyFixture):
         self.assertTrue(self.refresh()["landed"])
         self.assertEqual("", band_words(self.settings))
 
+    def test_a_mirror_folder_that_is_not_there_is_said_plainly_and_the_next_refresh_clears_it(self) -> None:
+        """Block 42, section 1(e) (question 232; the block-41 check's T38): the mirror's folder missing on a local path
+        - a drive letter not mapped, not a share - said "showing the copy from HH:MM; refreshing from the NAS" for
+        ever, since the share-that-times-out words never come.  Now the band says the folder is not there, by its
+        path; the refresh keeps trying, and the folder back brings the band's usual words within one refresh."""
+        from compass.server import AppState
+
+        self.refresh()
+        opened = local_copy._utc_now()
+        away = self.base / "mirror-away"
+        self.mirror.rename(away)
+        said = self.refresh()
+        self.assertFalse(said["landed"])
+        words = band_words(self.settings, opened_at=opened)
+        self.assertRegex(words, r"^showing the copy from \d\d:\d\d; the mirror folder is not there \(.+\)$", words)
+        self.assertTrue(words.endswith(f"; the mirror folder is not there ({self.mirror})"), words)
+        self.assertEqual(words, said["problem"])
+        self.assertNotIn("not answering", words, "the share's words stay for the share")
+        # The window's band says the same (every answer carries it).
+        state = AppState.__new__(AppState)
+        state.settings, state.reads_copy, state.opened_at = self.settings, True, opened
+        self.assertEqual(words, state.copy_words())
+        # ...and again at the next refresh: the refresh keeps trying.
+        self.assertEqual(words, self.refresh()["problem"])
+        away.rename(self.mirror)
+        self.assertTrue(self.refresh()["landed"])
+        self.assertEqual("", band_words(self.settings, opened_at=opened))
+        self.assertNotIn("mirror_missing_since", read_record(self.settings))
+
+    def test_a_mirror_with_nothing_published_yet_is_not_a_missing_folder(self) -> None:
+        self.refresh()
+        (self.mirror / "published.json").unlink()
+        said = self.refresh()
+        self.assertTrue(said["problem"].startswith("nothing readable was published yet ("), said["problem"])
+        self.assertNotIn("mirror folder", band_words(self.settings))
+
     def test_no_copy_and_no_nas_is_one_sentence_and_the_window_opens_nothing(self) -> None:
         from compass.server import AppState
 
