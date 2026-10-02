@@ -447,6 +447,40 @@ class TheMatch(unittest.TestCase):
         self.assertEqual("made-p-deadeye-axe", answered[0]["pick"])
         self.assertEqual(SLUG, answered[1]["pick"], "a character whose bar matches is picked for too (block 42, 2(b))")
 
+    def test_requests_log_writes_every_attempt_retries_included(self) -> None:
+        """Block 42, section 2(f) (the rotation check's 176): one line per attempt, not one per address."""
+        answers = [HTTPResponse(502, BENCHMARKS_URL, Headers(), b"busy"),
+                   HTTPResponse(200, BENCHMARKS_URL, Headers({"Content-Length": "9"}), b"the list!")]
+
+        class Busy:
+            def request(self, method, url, *, headers=None, timeout=None, body=None):  # noqa: ANN001, ANN201
+                return answers.pop(0)
+
+        root = temp_root()
+        from tests.compass_support import FakeClock
+
+        http = HttpClient(transport=Busy(), throttle_seconds=0.0, max_attempts=2, clock=FakeClock())
+        puller = Puller(root / "requests.log", http=http, sleep=lambda s: None)
+        self.assertEqual(b"the list!", puller.get(BENCHMARKS_URL))
+        lines = (root / "requests.log").read_text(encoding="utf-8").splitlines()[1:]
+        self.assertEqual(2, len(lines), lines)
+        self.assertEqual(("snowcrows.com", "/benchmarks", "502", "0"), tuple(lines[0].split("\t")[1:5]))
+        self.assertTrue(lines[0].split("\t")[6], "the retried attempt says its problem")
+        self.assertEqual(("snowcrows.com", "/benchmarks", "200", "9", "9", ""), tuple(lines[1].split("\t")[1:7]))
+        self.assertEqual(2, puller.made)
+
+    def test_the_tidiness_of_the_merge(self) -> None:
+        """Block 42, section 2(f): everywhere.py lists rotation 1's names once; skills.py says eighteen slots."""
+        from compass import everywhere
+        from compass.rotations import skills
+
+        self.assertEqual(len(everywhere.__all__), len(set(everywhere.__all__)))
+        self.assertEqual(18, len(skills.SLOTS))
+        source = Path(skills.__file__).read_text(encoding="utf-8")
+        self.assertIn("THE SLOTS are the eighteen the add-on learns keys for", source)
+        self.assertIn("#: The eighteen slots", source)
+        self.assertNotIn("thirteen", source)
+
     def test_two_sets_of_the_page_are_two_sets_of_his(self) -> None:
         self.assertTrue(match.sets_match([("Rifle",), ("Dagger", "Dagger")], {"A": ("Rifle",), "B": ("Dagger", "Dagger")}))
         self.assertFalse(match.sets_match([("Dagger", "Dagger"), ("Dagger", "Dagger")], {"A": ("Dagger", "Dagger")}))

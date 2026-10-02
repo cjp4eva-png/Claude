@@ -76,9 +76,9 @@ def _now() -> _dt.datetime:
 
 
 class Puller:
-    """Every request of a pass: one a second, a plain User-Agent, only the three hosts, each written in
-    requests.log - when, the host, the path, the status and the bytes (the answer's and, when the site says,
-    the wire's)."""
+    """Every request of a pass: one a second, a plain User-Agent, only the three hosts, each ATTEMPT written in
+    requests.log, retries included (block 42, section 2(f)) - when, the host, the path, the status and the bytes
+    (the answer's and, when the site says, the wire's), and the problem of an attempt that was not kept."""
 
     def __init__(self, log_path: Path, *, http: HttpClient | None = None, settings: Settings | None = None,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
@@ -104,20 +104,23 @@ class Puller:
             if gap > 0:
                 self.sleep(gap)
             self._last = self.clock()
-            status, body, wire, why = 0, b"", None, ""
-            try:
-                response = self.http.get(url, headers={"User-Agent": USER_AGENT})
-                status, body = response.status, response.body
-                wire = response.headers.get("Content-Length") if hasattr(response.headers, "get") else None
-            except Exception as exc:  # noqa: BLE001 - written down, then raised as it came
-                why = str(exc)
-                status = int(getattr(exc, "status", 0) or 0)
-                self._write(host, url, status, 0, None, why)
-                raise
-            finally:
+            tried = [0]
+
+            def attempt(status: int | None, size: int, headers: Any, problem: str) -> None:
+                # One line per attempt, retries included (block 42, section 2(f); the rotation check's 176).
+                tried[0] += 1
                 self.made += 1
-            self._write(host, url, status, len(body), wire, why)
-            return body
+                wire = headers.get("Content-Length") if headers is not None and hasattr(headers, "get") else None
+                self._write(host, url, int(status or 0), size if not problem else 0, wire, problem)
+
+            try:
+                response = self.http.get(url, headers={"User-Agent": USER_AGENT}, on_attempt=attempt)
+            except Exception as exc:  # noqa: BLE001 - written down (when no attempt said it), then raised as it came
+                if not tried[0]:
+                    self.made += 1
+                    self._write(host, url, int(getattr(exc, "status", 0) or 0), 0, None, str(exc))
+                raise
+            return response.body
 
     def _write(self, host: str, url: str, status: int, size: int, wire: Any, why: str) -> None:
         parts = urlparse(url)

@@ -12,7 +12,7 @@ time - the same fakes the API client uses.
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
 from gw2api.clock import Clock, SystemClock
@@ -88,7 +88,11 @@ class HttpClient:
     # -- requests ---------------------------------------------------------------
 
     def get(self, url: str, *, headers: Mapping[str, str] | None = None,
-            max_attempts: int | None = None) -> HTTPResponse:
+            max_attempts: int | None = None,
+            on_attempt: Callable[[int | None, int, Any, str], None] | None = None) -> HTTPResponse:
+        """``on_attempt(status, bytes, headers, problem)``: told after EVERY attempt, retries included - status None
+        for no answer at all, problem "" for an answer kept (a caller that writes each request down: the rotation
+        puller's requests.log, block 42 section 2(f))."""
         allowed = max_attempts or self.max_attempts
         request_headers = {"User-Agent": self.user_agent, "Accept": "*/*", **(headers or {})}
         attempt = 0
@@ -111,7 +115,13 @@ class HttpClient:
                 bytes=len(response.body) if response else None,
                 seconds=round(seconds, 3), attempt=attempt if attempt > 1 else None,
             ))
-            if decision.outcome in (Outcome.SUCCESS, Outcome.NOT_MODIFIED) and response is not None:
+            kept = decision.outcome in (Outcome.SUCCESS, Outcome.NOT_MODIFIED) and response is not None
+            if on_attempt is not None:
+                on_attempt(response.status if response is not None else None,
+                           len(response.body or b"") if response is not None else 0,
+                           response.headers if response is not None else None,
+                           "" if kept else (decision.message or f"HTTP {decision.status}"))
+            if kept:
                 return response
             if response is not None and response.status in (401, 403):
                 # The classifier's "invalid key" reading is for the game API.  A

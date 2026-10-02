@@ -2,7 +2,7 @@
 item stats by number (never by name, except to match the simulator's names to numbers), and which key
 slot a skill lives in on a bar.
 
-THE SLOTS are the thirteen the add-on learns keys for (rotation 1, section 3): ``swap``, ``weapon1`` to
+THE SLOTS are the eighteen the add-on learns keys for (rotation 1, section 3): ``swap``, ``weapon1`` to
 ``weapon5``, ``heal``, ``utility1`` to ``utility3``, ``elite``, ``profession1`` to ``profession7``.  A
 skill's slot, in this order:
 
@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-#: The thirteen slots, in the order the add-on's "Learn keys" rows list them.
+#: The eighteen slots, in the order the add-on's "Learn keys" rows list them.
 SLOTS: tuple[str, ...] = ("swap", "weapon1", "weapon2", "weapon3", "weapon4", "weapon5", "heal", "utility1",
                           "utility2", "utility3", "elite", "profession1", "profession2", "profession3", "profession4",
                           "profession5", "profession6", "profession7")
