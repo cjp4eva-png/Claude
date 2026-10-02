@@ -52,6 +52,24 @@ class TheShortForm(unittest.TestCase):
         js = (Path(compass.__file__).resolve().parent / "web" / "command.js").read_text(encoding="utf-8")
         self.assertIn("if (row.state_whole) state_.title = row.state_whole;", js)
 
+    def test_and_the_short_form_has_the_room_for_one_line(self) -> None:
+        """Its still of 2 October: the short form still took two lines of the 150px column.  The checklist's lists
+        are one grid since (its second part): the state column as wide as the widest state, never narrower than
+        150px, a state never wrapped, every row of the three lists on the same columns."""
+        from pathlib import Path
+
+        import compass
+
+        web = Path(compass.__file__).resolve().parent / "web"
+        css = (web / "app.css").read_text(encoding="utf-8")
+        self.assertIn("#cc-check-lists{display:grid;grid-template-columns:228px minmax(150px,max-content) "
+                      "minmax(0,1fr);column-gap:12px}", css)
+        self.assertIn("#cc-game-rows .state,#cc-your-rows .state,#cc-parking>.check .state{white-space:nowrap}", css)
+        html = (web / "index.html").read_text(encoding="utf-8")
+        lists = html.split('<div id="cc-check-lists">', 1)[1].split("</div>\n      </div>", 1)[0]
+        for part in ('id="cc-game-rows"', 'id="cc-your-rows"', 'id="cc-parking"'):
+            self.assertIn(part, lists)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -536,6 +536,16 @@ dialog .err{color:var(--down);font-size:12px}
 .check .name{flex:0 0 220px;font-weight:600}
 .check .state{flex:0 0 150px}
 .check .detail{flex:1;min-width:0;color:var(--muted)}
+/* The checklist's two lists (block 41, section 1g): one grid for both, its state column as wide as the widest state,
+   so the reset's short form stands on one line, and never narrower than the 150px the other boxes keep; every row is
+   a subgrid of it, so both lists keep the same columns.  The first column is the name's 220px and the row's own 8px
+   padding, so the columns start where the other boxes' do. */
+#cc-check-lists{display:grid;grid-template-columns:228px minmax(150px,max-content) minmax(0,1fr);column-gap:12px}
+#cc-check-lists>h3,#cc-parking>.spots{grid-column:1/-1}
+#cc-game-rows,#cc-your-rows,#cc-parking{display:contents}
+#cc-game-rows>.check,#cc-your-rows>.check,#cc-parking>.check{display:grid;grid-template-columns:subgrid;
+                                                             grid-column:1/-1;align-items:baseline}
+#cc-game-rows .state,#cc-your-rows .state,#cc-parking>.check .state{white-space:nowrap}
 .ok{color:var(--up)} .notyet{color:var(--muted)}
 .pinrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding:0 8px}
 .pinrow .pickwrap{position:relative;flex:1 1 420px;max-width:560px}
