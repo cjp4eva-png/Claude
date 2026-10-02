@@ -55,6 +55,8 @@ class AStore:
         self.put("state/command-center/mine.json", b'{"mine":[]}')
         for kind in ("account", "holdings", "exchange", "transactions"):
             self.put(f"archive/market/{kind}/2026-09-29/120000-abcd.jsonl.gz", kind.encode() * 10)
+        # The overlay's places file a playing PC sent to the NAS (overlay 3, section 6): kept from the mirror's peers/.
+        self.put("published/peers/CHINO-DESKTOP/places/places.jsonl", b'{"kind":"place","id":"p1"}\n')
 
     def put(self, rel: str, data: bytes) -> Path:
         path = self.root / rel
@@ -87,8 +89,8 @@ class EveryRecordOnlyAfterEveryPartsFirstRound(unittest.TestCase):
         for done, part in enumerate(parts[:-1], start=1):
             keeper.publish(part)
             self.assertEqual(KEEPER_FIRST_ROUND.format(done=done, parts=len(parts)), keeper.words())
-        self.assertEqual("The keeper's first round: 4 of 5 parts done.", keeper.words())
-        self.assertEqual({"done": 4, "parts": 5}, keeper.to_health()["first_round"])
+        self.assertEqual("The keeper's first round: 5 of 6 parts done.", keeper.words())
+        self.assertEqual({"done": 5, "parts": 6}, keeper.to_health()["first_round"])
         keeper.publish(parts[-1])
         self.assertRegex(keeper.words(), r"^the NAS holds every record up to \d\d:\d\d$")
         self.assertIsNone(keeper.to_health()["first_round"])
@@ -100,7 +102,7 @@ class EveryRecordOnlyAfterEveryPartsFirstRound(unittest.TestCase):
         parts = keeper_parts(store.settings, again)
         self.assertEqual(KEEPER_NOT_YET, again.words())
         again.publish(parts[0])
-        self.assertEqual("The keeper's first round: 1 of 5 parts done.", again.words())
+        self.assertEqual("The keeper's first round: 1 of 6 parts done.", again.words())
 
     def test_the_health_row_is_muted_while_the_first_round_goes_on(self) -> None:
         from compass.health import _kept_cell
@@ -144,7 +146,8 @@ class TheFirstRoundAndAfter(unittest.TestCase):
                   "positions/game-sessions.jsonl": "state/positions/game-sessions.jsonl",
                   "drops/drops.jsonl": "state/drops/drops.jsonl", "karma/2026-09-29.jsonl": "state/karma/2026-09-29.jsonl",
                   **{f"market/{k}/2026-09-29/120000-abcd.jsonl.gz": f"archive/market/{k}/2026-09-29/120000-abcd.jsonl.gz"
-                     for k in ("account", "holdings", "exchange", "transactions")}}
+                     for k in ("account", "holdings", "exchange", "transactions")},
+                  "places/CHINO-DESKTOP/places.jsonl": "published/peers/CHINO-DESKTOP/places/places.jsonl"}
         # His own three files land as dated copies (block 35, section 2), each the newest of its name.
         for rel, source in (("own/trails.json", "state/trails/trails.json"),
                             ("own/projects.json", "state/projects/projects.json"),
@@ -429,7 +432,7 @@ class TheListIsReadFromTheNAS(unittest.TestCase):
         store.a_round(keeper)
         self.refused_drops(store, keeper)
         before = self.manifest(store)
-        self.assertEqual(13 + self.MANY, len(before["files"]))
+        self.assertEqual(14 + self.MANY, len(before["files"]))
         (store.state / "market" / "keeper.json").unlink()                        # lost: a reinstall
         self.check_taken_back(store, before, "record_on_this_pc=missing")
 
@@ -564,10 +567,11 @@ class TheWorkerAndTheParts(unittest.TestCase):
 
     def test_its_parts_their_lane_and_cadence(self) -> None:
         parts = keeper_parts(make_settings(temp_root()), object())
-        self.assertEqual(["kept-positions", "kept-drops", "kept-karma", "kept-own", "kept-market"], [p.name for p in parts])
+        self.assertEqual(["kept-positions", "kept-drops", "kept-karma", "kept-own", "kept-market", "kept-places"],
+                         [p.name for p in parts])
         self.assertEqual({KEEPER_LANE}, {p.lane for p in parts})
         self.assertTrue(all(p.yields for p in parts), "each waits while a sweep runs")
-        self.assertEqual((300.0, 60.0, 60.0, 60.0, 300.0), tuple(p.every for p in parts))
+        self.assertEqual((300.0, 60.0, 60.0, 60.0, 300.0, 60.0), tuple(p.every for p in parts))
         self.assertEqual(KEEPER_EVERY, {p.name: p.every for p in parts})
         self.assertEqual(set(keeper_listings(make_settings(temp_root()))), {p.name for p in parts})
 
@@ -627,7 +631,7 @@ class TheCheckAsksIt(unittest.TestCase):
         self.assertEqual({}, kept.measure(store.settings), "no manifest yet: nothing to measure")
         store.a_round(store.keeper())
         said = kept.measure(store.settings)
-        self.assertEqual((1, 1, 13), (said["every kind present"], said["no archive file shorter than its source"],
+        self.assertEqual((1, 1, 14), (said["every kind present"], said["no archive file shorter than its source"],
                                       said["files"]))
         (store.nas / "drops/drops.jsonl").write_bytes(b"")                   # the archive shortened by a stranger
         self.assertEqual(0, kept.measure(store.settings)["no archive file shorter than its source"])

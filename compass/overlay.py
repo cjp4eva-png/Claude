@@ -42,7 +42,8 @@ Two things here make that possible:
   - ``warming``: only while the window warms up, the part it is on in its own words ("the plans") -
     the add-on is patient while it is there (overlay 1b);
   - ``ground`` (overlay 3): the map he is on, his saved trails of it in the game's metres - what the add-on
-    draws on the ground; null where the game does not run here.
+    draws on the ground - his marked places of it, and the needle's target in its order (his own target, the
+    character's parking spot, the appointment); null where the game does not run here.
 
 THE WORDS ARE THE PICTURE'S (prompts/mockups/overlay-picture/overlay-picture.html, approved 30 Sep
 15:1x): "keep: Mini Blue Guardian · a mini · not unlocked yet", "sell: Glob of Ectoplasm · 17s 19c".
@@ -783,6 +784,7 @@ class Feed:
         self._warming = ""
         self._ground_stamp: tuple[Any, ...] | None = None
         self._ground_kept: dict[str, Any] | None = None
+        self._places: list[Any] = []
         self.kept_count = 0
         self.keep_ms: collections.deque[float] = collections.deque(maxlen=120)
 
@@ -873,7 +875,7 @@ class Feed:
         said["drop"] = self._newest_drop()
         said["icons"] = self._icons()
         said["rotation"] = rotation_for(self, character)
-        said["ground"] = self._ground(reading)
+        said["ground"] = self._ground(reading, said["appointment"], character)
         with self._lock:
             self._kept = said
             self._kept_at = time.monotonic()
@@ -1096,25 +1098,48 @@ class Feed:
         return judge_drop(line, item_of=lambda i: items.get(int(i)), row_of=self._rows.get, account=graph.account,
                           index=index, tradable=tradable, buyers_pay=buyers_pay)
 
-    def _ground(self, reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
-        """The ground part (overlay 3, section 5): his saved trails of the map he is on, in the game's metres - worked
-        out again only when the map or his trails file changes; null where the game does not run here (no map)."""
+    def _ground(self, reading: Mapping[str, Any] | None, appointment: Mapping[str, Any] | None = None,
+                character: str = "") -> dict[str, Any] | None:
+        """The ground part (overlay 3, sections 5 and 6): his saved trails of the map he is on in the game's metres,
+        his marked places of that map (the add-on's places file in its folder, ``compass.overlay_places``) and the
+        needle's target in its order - his own target, the character's parking spot when he is away from it, the
+        appointment. The trails and places worked out again only when the map or one of the two files changes; the
+        needle each second. Null where the game does not run here (no map)."""
         if not reading or not reading.get("map_id"):
             return None
         from .maps.places import maps_on_disk
+        from .overlay_places import his_pick, on_the_ground, places_file, read_places, the_needles_target
 
         map_id = int(reading["map_id"])
         settings = self.state.settings
         state_dir = Path(settings.storage.state_directory)
         from .trails import DIRNAME, FILENAME
 
-        stamp = (map_id, file_stamp(state_dir / DIRNAME / FILENAME))
+        places_path, _ = places_file()
+        maps = maps_on_disk(str(settings.reference.directory))
+        stamp = (map_id, file_stamp(state_dir / DIRNAME / FILENAME),
+                 file_stamp(places_path) if places_path is not None else None)
         if stamp != self._ground_stamp or self._ground_kept is None:
-            one_map = maps_on_disk(str(settings.reference.directory)).get(map_id)
+            one_map = maps.get(map_id)
             trails = trails_on_the_ground(his_trail_rows(state_dir), one_map) if one_map is not None else []
-            self._ground_kept = {"map_id": map_id, "trails": trails}
+            self._places, skipped = read_places(places_path)
+            if skipped and self.log is not None:
+                self.log.info("the overlay's places file: %s lines that are not places were passed over", skipped)
+            self._ground_kept = {"map_id": map_id, "trails": trails,
+                                 "places": on_the_ground(self._places, map_id, one_map)}
             self._ground_stamp = stamp
-        return dict(self._ground_kept)
+        said = dict(self._ground_kept)
+        pick = his_pick(places_path.parent if places_path is not None else None)
+
+        def number(key: str) -> float | None:
+            try:
+                return float(reading[key])
+            except (KeyError, TypeError, ValueError):
+                return None
+
+        said["needle"] = the_needles_target(self._places, pick, character, map_id, number("x"), number("z"),
+                                            appointment, maps)
+        return said
 
     def _icons(self) -> dict[str, Any]:
         """Karmic Retribution's picture, for the "{KR}" of the run line."""

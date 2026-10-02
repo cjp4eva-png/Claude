@@ -171,7 +171,7 @@ KEEPER_LANE = "keeper"
 #: How often each of its parts is looked at: today's positions every round of five minutes, as the mirror's
 #: positions part; the rest on the cadence their mirror parts have today.
 KEEPER_EVERY = {"kept-positions": 300.0, "kept-drops": 60.0, "kept-karma": 60.0, "kept-own": 60.0,
-                "kept-market": 300.0}
+                "kept-market": 300.0, "kept-places": 60.0}
 #: His own three files, and their names on the archive (under own/).
 KEPT_OWN = ((("trails", "trails.json"), "own/trails.json"), (("projects", "projects.json"), "own/projects.json"),
             (("command-center", "mine.json"), "own/command-center-mine.json"))
@@ -215,9 +215,34 @@ def keeper_listings(settings: Any) -> dict[str, Callable[[], list[tuple[Path, st
             found += tree(archive / kind, f"market/{kind}")
         return found
 
+    def places() -> list[tuple[Path, str]]:
+        # The overlay's places files (overlay 3, section 6): not on this PC - each PC he plays on sends its own to
+        # peers/<MACHINE>/places/ on the NAS (compass.local_copy), and the keeper keeps it from there, for ever.
+        from . import nas
+        from .overlay_places import DIRNAME, FILENAME
+        from .publish import PEERS_DIRNAME
+
+        root = published_root(settings)
+        if root is None:
+            return []
+        peers = root / PEERS_DIRNAME
+
+        def listed(_: str) -> list[tuple[Path, str]]:
+            found: list[tuple[Path, str]] = []
+            if not peers.is_dir():
+                return found
+            for machine in sorted(path for path in peers.iterdir() if path.is_dir()):
+                found += one(machine / DIRNAME / FILENAME, f"{DIRNAME}/{machine.name}/{FILENAME}")
+            return found
+
+        try:
+            return list(nas.look(peers.parent, listed) or [])    # a NAS that does not answer: the next round
+        except (OSError, nas.NasNotAnswering):
+            return []
+
     return {"kept-positions": positions,
             "kept-drops": lambda: one(state / DROPS_RECORD[0] / DROPS_RECORD[1], "drops/drops.jsonl"),
-            "kept-karma": karma, "kept-own": own_files, "kept-market": market}
+            "kept-karma": karma, "kept-own": own_files, "kept-market": market, "kept-places": places}
 
 
 def keeper_parts(settings: Any, keeper: Any) -> list[Part]:
