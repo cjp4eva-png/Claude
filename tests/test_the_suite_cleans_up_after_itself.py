@@ -135,6 +135,38 @@ class TheEndClosesFirstThenRemoves(unittest.TestCase):
                                                 wait=0.1),
                         "the cursor is garbage in a cycle: collected at the end, the file goes with it")
 
+    @unittest.skipUnless(os.name == "nt", "a file held open cannot be removed on Windows only")
+    def test_a_reader_frozen_by_the_plan_check_and_kept_by_its_cache_is_freed(self) -> None:
+        """The whole run's exit after a878780 (49 files left): the forge database's readers were kept by their
+        methods' caches, each connection closed by its test with a statement still alive, and all of it frozen by
+        the plan check a test runs in this process - so the collector neither listed nor collected any of it."""
+        import functools
+        import gc
+
+        folder = temp_root() / "compass-run-frozen01"
+        database, cursor = self.a_database_with_a_cursor_left_part_read(folder)
+
+        class Reader:
+            def __init__(self) -> None:
+                self.database, self.cursor = database, cursor
+
+            @functools.lru_cache(maxsize=4)
+            def recipes(self, item_id: int) -> tuple[int, ...]:
+                return (item_id,)
+
+        Reader().recipes(1)                                 # kept by the method's cache, and only there
+        database.close()                                    # closed by its test; the cursor's statement lives on
+        del database, cursor
+        gc.freeze()                                         # tools/plan_check.py, run in this process by a test
+        self.addCleanup(gc.unfreeze)
+        self.assertTrue(tests.remove_run_folder(str(folder), shutdown=lambda: tests.close_what_it_holds(str(folder)),
+                                                wait=0.1),
+                        "thawed, the cache emptied and collected: the reader goes, and the file with it")
+
+    def test_the_plan_check_test_thaws_what_the_check_froze(self) -> None:
+        said = (Path(__file__).parent / "test_the_hook_shows_both_screens.py").read_text(encoding="utf-8")
+        self.assertIn("self.addCleanup(gc.unfreeze)", said)
+
     def test_a_folder_of_yesterday_goes_and_one_of_another_name_stays(self) -> None:
         temp = temp_root()
         yesterday, other = temp / "compass-run-yesterd1", temp / "not-a-compass-run"

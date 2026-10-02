@@ -63,11 +63,28 @@ def close_what_it_holds(folder: str) -> int:
     A cursor goes first (block 40, section 1g; the block-36 build's Finding 13: 49 files still held at a whole run's
     end): SQLite keeps a closed connection's file while a statement of it is alive, and a cursor whose connection is
     closed can no longer be closed - so each cursor of an open connection under the folder is closed before its
-    connection, and what is left of the rest is collected (``gc.collect``) before the folder goes."""
+    connection, and what is left of the rest is collected (``gc.collect``) before the folder goes.
+
+    And thawed before anything (block 40, section 1g, the whole run's exit after a878780 - 49 files still there): a
+    test runs the plan check in this process (test_the_hook_shows_both_screens: tools/plan_check.py freezes every
+    object alive, for the check's own speed), and a frozen object is neither listed by ``gc.get_objects`` nor ever
+    collected - the exit found none of the 13 databases.  Then every cache of the program's own functions and
+    methods is emptied (``functools.lru_cache``): a forge database's reader is kept by its methods' caches, its
+    connection closed by its test and its file still held by a statement."""
+    import functools
     import gc
     import io
     import sqlite3
 
+    gc.unfreeze()
+    for thing in gc.get_objects():
+        try:
+            if isinstance(thing, functools._lru_cache_wrapper) and str(
+                    getattr(thing, "__module__", "") or "").startswith(("compass", "gw2api", "tests", "tools")):
+                thing.cache_clear()
+        except Exception:  # noqa: BLE001 - a cache that will not empty keeps what it holds; the rest still go
+            continue
+    gc.collect()
     root = os.path.normcase(os.path.abspath(folder))
 
     def under(name: object) -> bool:

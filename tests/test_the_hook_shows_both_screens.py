@@ -117,7 +117,14 @@ class TheCheckIsOneProcessTests(unittest.TestCase):
 
     def run_it(self, world, *, plan_text=None, panel="Do next: 2 in all, 2 shown\n  and nothing after them",
                truths_pass=True):
+        import gc
+
         from tools import plan_check
+
+        # The check freezes everything alive, for its own speed (gc.freeze): in its own process that ends a few
+        # seconds later; in this one it would hide every object of the suite from the collector until the run's
+        # end (block 40, section 1g).
+        self.addCleanup(gc.unfreeze)
 
         def load(_):
             self.loads += 1
