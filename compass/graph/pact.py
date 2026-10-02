@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -115,6 +117,156 @@ class PactSupply:
         return data
 
 
+# -- the wiki's own table (block 40, section 3) --------------------------------------------------------------------
+#
+# Template:Pact Supply Network Agent row, read once from the wiki by the refresh job (reference\wiki-pact-supply,
+# its fourth line): the day's index - whole days since 29 October 2015 08:00 UTC, modulo seven - and, for each of
+# the six regions, the place an agent stands on each of the seven days; its example table names the agent of each
+# column.  The game's own map data (api-continents) gives each place its map and its chat code.  No gw2.app feed.
+
+WIKI_DATASET, WIKI_FILE = "wiki-pact-supply", "pact-supply.jsonl"
+WIKI_TEMPLATE = "Template:Pact Supply Network Agent row"
+_WIKI_REGION = re.compile(r"\{\{#vardefine:([a-z ]+)\|\{\{#switch: \{\{#var:index\}\}(.*?)\}\}\}\}", re.S)
+_WIKI_DAY = re.compile(r"\|\s*(\d)\s*=\s*([^\n|]+)")
+_WIKI_ORDER = re.compile(r"\{\{\{locations\|([^}]+)\}\}\}")
+_WIKI_EPOCH = re.compile(r"#time: U \| (\d{4})/(\d{2})/(\d{2}) (\d{2}):(\d{2})")
+_WIKI_NPCS = re.compile(r"\|\s*NPCs:\s*\n((?:\|\s*\[\[[^\]]+\]\]\s*\n)+)")
+
+
+@dataclass(frozen=True)
+class WikiTable:
+    """The wiki's seven days of the six agents: which region each agent works, where it stands on each day."""
+
+    epoch: _dt.datetime                          # the template's day 0, 08:00 UTC
+    regions: tuple[str, ...]                     # the template's own column order
+    agents: tuple[str, ...]                      # the agent of each column, the example table's NPCs row
+    places: Mapping[str, Mapping[int, str]]      # region -> day 0..6 -> the place's name
+    revid: Any = None
+
+    def day(self, when: _dt.datetime) -> int:
+        """The template's index for ``when``: whole days since the epoch, modulo seven."""
+        return math.floor((_utc(when) - self.epoch).total_seconds() / 86400) % 7
+
+    def next_move(self, when: _dt.datetime) -> _dt.datetime:
+        """When the agents next move: the next 08:00 UTC after ``when``."""
+        days = math.floor((_utc(when) - self.epoch).total_seconds() / 86400)
+        return self.epoch + _dt.timedelta(days=days + 1)
+
+    def on(self, when: _dt.datetime) -> list[tuple[str, str]]:
+        """(agent, place) for each column on the day of ``when``."""
+        today = self.day(when)
+        return [(agent, str((self.places.get(region) or {}).get(today) or ""))
+                for region, agent in zip(self.regions, self.agents)]
+
+
+def _utc(moment: _dt.datetime) -> _dt.datetime:
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_dt.timezone.utc)
+    return moment.astimezone(_dt.timezone.utc)
+
+
+def parse_wiki_table(wikitext: str, revid: Any = None) -> WikiTable | None:
+    """The template's wikitext as a table; None when it does not read as the template."""
+    places: dict[str, dict[int, str]] = {}
+    for found in _WIKI_REGION.finditer(wikitext or ""):
+        days = {int(day): name.strip() for day, name in _WIKI_DAY.findall(found.group(2))}
+        if days:
+            places[found.group(1).strip()] = days
+    order = _WIKI_ORDER.search(wikitext or "")
+    epoch = _WIKI_EPOCH.search(wikitext or "")
+    npcs = _WIKI_NPCS.search(wikitext or "")
+    if not places or order is None or epoch is None:
+        return None
+    regions = tuple(r.strip() for r in order.group(1).split(",") if r.strip())
+    agents = tuple(re.findall(r"\[\[([^\]|]+)", npcs.group(1))) if npcs else ()
+    if len(agents) != len(regions):
+        # The example's NPCs row is the only place the template names the agents; without it, the names Compass
+        # has always used for the six, in the same column order.
+        agents = tuple(AGENT_NAMES.values())[:len(regions)]
+    year, month, day, hour, minute = (int(x) for x in epoch.groups())
+    return WikiTable(epoch=_dt.datetime(year, month, day, hour, minute, tzinfo=_dt.timezone.utc),
+                     regions=regions, agents=agents, places=places, revid=revid)
+
+
+_WIKI_KEPT: dict[str, tuple[tuple[int, int], WikiTable | None]] = {}
+
+
+def wiki_table(reference_dir: str | Path | None) -> WikiTable | None:
+    """The template from reference\\wiki-pact-supply, read once while its file is unchanged; None when not on disk."""
+    if not reference_dir:
+        return None
+    path = Path(reference_dir) / WIKI_DATASET / WIKI_FILE
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    mark = (stat.st_mtime_ns, stat.st_size)
+    held = _WIKI_KEPT.get(str(path))
+    if held is not None and held[0] == mark:
+        return held[1]
+    found: WikiTable | None = None
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("title") == WIKI_TEMPLATE:
+                    found = parse_wiki_table(str(row.get("wikitext") or ""), row.get("revid"))
+                    break
+    except OSError:
+        found = None
+    _WIKI_KEPT[str(path)] = (mark, found)
+    return found
+
+
+#: The kinds of the map data a place of the table is looked up among, in order: the points of interest (a
+#: waypoint, a landmark, a vista), then the sectors.
+_PLACE_KINDS = (("waypoint", "landmark", "vista"), ("sector",))
+_PLACES_KEPT: dict[int, tuple[Any, dict[str, Location]]] = {}
+
+
+def located(reference_dir: str | Path | None, name: str) -> Location | None:
+    """A place of the table in the game's map data: its map and its chat code.  A name on several maps (Hawkgates
+    Waypoint is on Fields of Ruin and on its two story copies) is the first map's by the game's id - the same code
+    on each."""
+    if not reference_dir or not name:
+        return None
+    from ..maps.places import maps_on_disk
+
+    maps = maps_on_disk(str(reference_dir))
+    held = _PLACES_KEPT.get(id(maps))
+    if held is None or held[0] is not maps:
+        table: dict[str, Location] = {}
+        for kinds in _PLACE_KINDS:
+            for map_id in sorted(maps):
+                one_map = maps[map_id]
+                for place in one_map.places:
+                    if place.kind in kinds and place.name and place.name.casefold() not in table:
+                        table[place.name.casefold()] = Location(place.name, one_map.name, place.chat_link,
+                                                                place.x, place.y)
+        _PLACES_KEPT.clear()
+        _PLACES_KEPT[id(maps)] = (maps, table)
+        held = _PLACES_KEPT[id(maps)]
+    return held[1].get(name.casefold())
+
+
+def wiki_places(reference_dir: str | Path | None, when: _dt.datetime) -> list[tuple[str, Location]] | None:
+    """Where each agent stands on the day of ``when``, by the wiki's table and the game's map data; None when the
+    table is not on disk.  A place the map data does not have keeps its name, with no map and no code."""
+    table = wiki_table(reference_dir)
+    if table is None:
+        return None
+    found: list[tuple[str, Location]] = []
+    for agent, place in table.on(when):
+        spot = located(reference_dir, place)
+        found.append((agent, spot if spot is not None else Location(place, "", "")))
+    return found
+
+
 def parse_schedule(schedule: Mapping[str, Any]) -> list[Agent]:
     """``{rotation day: [{vendor, region, location: {name, map: {name}, chat_link, coord}}]}``."""
     by_agent: dict[str, dict[int, Location]] = {}
@@ -146,4 +298,5 @@ def parse_schedule(schedule: Mapping[str, Any]) -> list[Agent]:
     return agents
 
 
-__all__ = ["PactSupply", "Agent", "Location", "AGENT_NAMES", "VENDOR_NAME", "parse_schedule"]
+__all__ = ["PactSupply", "Agent", "Location", "AGENT_NAMES", "VENDOR_NAME", "parse_schedule",
+           "WikiTable", "parse_wiki_table", "wiki_table", "wiki_places", "located"]

@@ -28,6 +28,18 @@ def agreeing(count: float | int, one: str, many: str) -> str:
     return one if float(count) == 1 else many
 
 
+#: One to ten in words, the way a sentence says a small count ("All five made today", "Two done today"); past ten,
+#: the digits ("None of the 14 done yet this week").
+_NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
+                 9: "nine", 10: "ten"}
+
+
+def number_words(count: int) -> str:
+    """"five" for 5, "14" for 14: the one place a count in a sentence turns into a word (block 40, section 3 - the
+    Command Center's daily crafts said "those two" from a table of their own)."""
+    return _NUMBER_WORDS.get(int(count), f"{int(count):,}")
+
+
 def whole_minutes(minutes: float) -> int:
     """The whole minutes gone by, rounded DOWN: the one floor every age's minutes go through - the windows' "4 min
     ago", the phone's "4 minutes ago" and "4 minutes old" (block 36, section 4; the check of cef1e4f, Finding 13:
@@ -44,4 +56,4 @@ def minutes_ago(minutes: float) -> str:
     return f"{whole_minutes(minutes):,} min ago"
 
 
-__all__ = ["counted", "agreeing", "minutes_ago", "whole_minutes"]
+__all__ = ["counted", "agreeing", "minutes_ago", "whole_minutes", "number_words"]

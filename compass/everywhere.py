@@ -200,6 +200,17 @@ READ_BEFORE_DAILY_RESET = ("Last read before the daily reset ({clock}): the game
                            "counted yet.")
 READ_BEFORE_WEEKLY_RESET = ("Last read before the weekly reset ({day} {clock}): the game's list is last week's, so "
                             "nothing is counted yet.")
+#: The Appointments box's game tasks (block 40, section 3) where what a row reads is not on record: today's raid
+#: bounties when the game's list of them on disk is not today's or tomorrow's (``{day}``: the day it is for, "30
+#: September" - the list is read again after each daily reset since section 5)...
+BOUNTIES_NOT_ON_RECORD = "Today's raid bounties are not on record yet: the game's list on disk is for {day}."
+#: ...a list of his account the recorder has not read yet (``{what}``: "your achievements", "your daily crafting")...
+NOT_READ_YET = "Not read yet: the recorder reads {what} every 30 minutes."
+#: ...his WvW match, before the recorder has read it (section 5): no skirmish time and no reset day is guessed...
+NO_WVW_MATCH = "No read of your WvW match is on record yet, so its times are not known."
+#: ...and a list of the game's the reference on disk does not hold (``{what}``: "the weekly strike missions", "the
+#: Pact Supply Network Agents' places", "the daily crafts").
+NOT_ON_DISK = "The game's list of {what} is not on disk."
 #: The Diminishing returns tab with no kill count on any record - between an install and the first kill counted
 #: (the saved-logs import, or the add-on's first day file): no run to show, and the tab says only this (block 35,
 #: section 7a; the report of block 34, Finding 1: the tab answered 500 and drew two empty boxes).
@@ -249,6 +260,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
                               NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET,
                               READ_BEFORE_DAILY_RESET, READ_BEFORE_WEEKLY_RESET,
+                              BOUNTIES_NOT_ON_RECORD, NOT_READ_YET, NO_WVW_MATCH, NOT_ON_DISK,
                               KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, KEEPER_FIRST_ROUND,
                               NOT_SAID_WHERE_FROM,
                               NO_KILL_COUNTED_YET, KEEPER_NONE_NAMED, KEEPER_NONE_NAMED_CHECK)
@@ -1653,6 +1665,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
            "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
            "NOT_SINCE_WEEKLY_RESET", "READ_BEFORE_DAILY_RESET", "READ_BEFORE_WEEKLY_RESET", "NOT_SAID_WHERE_FROM",
+           "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
            "NO_KILL_COUNTED_YET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",

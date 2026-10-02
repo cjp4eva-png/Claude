@@ -78,7 +78,7 @@ from .graph.valuation import Graph, listing_fee, net_after_fees, net_of_a_sale
 from .holdings import fetch_holdings
 from .manifest import MANIFEST_FILENAME, parse_time
 from .position import CostBasis, Sale, fifo
-from . import gamelists, shared
+from . import gamelists, shared, tasks
 from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore, RequirementData,
                        load_gw2app_sources, load_minis, load_wardrobe_sources, load_wiki_item_ids,
                        matches as project_matches, overlaps as project_overlaps, what_he_holds,
@@ -5185,8 +5185,20 @@ class AppState:
         mine = self.mine()
         what = path[len("/api/command/"):]
         if what == "pin":
-            pin = mine.pin(str(body.get("what") or ""), kind=str(body.get("kind") or "event"),
-                           key=str(body.get("key") or ""))
+            kind, key = str(body.get("kind") or "event"), str(body.get("key") or "")
+            if kind == tasks.KIND:
+                # One of the game's tasks (block 40, section 3): by its own key and its own name, never typed free.
+                task = tasks.BY_KEY.get(key)
+                if task is None or task not in tasks.OFFERED:
+                    raise ValueError(f"there is no task called \"{key}\" to pin")
+                had = {p.id for p in mine.pins}
+                pin = mine.pin(task.name, kind=kind, key=task.key)
+                if task is tasks.PSNA and pin.id not in had:
+                    # The agents' places, and the day's goods he buys from them: one row each, the goods his to
+                    # tick (the picture's P1 row 4 and P3 row 4).
+                    mine.add(tasks.PSNA_GOODS.name, kind=tasks.KIND, cadence="daily", key=tasks.PSNA_GOODS.key)
+                return {"ok": True, "pin": pin.to_dict()}
+            pin = mine.pin(str(body.get("what") or ""), kind=kind, key=key)
             return {"ok": True, "pin": pin.to_dict()}
         if what == "unpin":
             return {"ok": mine.unpin(str(body.get("id") or ""))}

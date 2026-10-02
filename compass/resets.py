@@ -174,6 +174,21 @@ def area_judged(judged: Judged | None, read_at: Any) -> Judged | None:
     return judged
 
 
+def list_read_at(account: Any, area: str) -> _dt.datetime | None:
+    """When one of the account's lists was itself read (``AccountState.areas[<area>].at``: the read that carried it,
+    an older one where the newest failed), UTC; None when it was never read."""
+    status = (getattr(account, "areas", None) or {}).get(area) if account is not None and area else None
+    if status is None or not getattr(status, "observed", False):
+        return None
+    return _parse(getattr(status, "at", None))
+
+
+def list_judged(judged: Mapping[str, Judged] | None, account: Any, area: str, track: str) -> Judged | None:
+    """THE RESET CHECK for one of the account's lists: the track's judgement (``account_judged``) and the list's own
+    read after the reset (``area_judged``) - the one function every tick of the Command Center goes through."""
+    return area_judged((judged or {}).get(track), list_read_at(account, area))
+
+
 def judge(track: str, now: _dt.datetime, *, last_modified: Any, lists_now: Mapping[str, Any] | None,
           lists_before: Mapping[str, Any] | None) -> Judged:
     """THE rule, for one track: stale when the account's last_modified is before the reset, or when none of the
@@ -350,4 +365,4 @@ def account_judged(account: Any, archive_dir: str | Path | None, now: _dt.dateti
 __all__ = ["DAILY", "WEEKLY", "TRACK_LISTS", "AREA_TRACK", "Judged", "judge", "judged", "account_judged",
            "lists_before", "AccountReads", "reads_of", "last_daily_reset", "last_weekly_reset", "next_weekly_reset",
            "next_daily_reset", "next_reset", "last_reset", "members", "OLDER", "day_key", "week_key", "area_judged",
-           "READ_BEFORE"]
+           "READ_BEFORE", "list_read_at", "list_judged"]

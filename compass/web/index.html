@@ -169,6 +169,11 @@ requestAnimationFrame(function () { requestAnimationFrame(function () {
       <div class="subline" id="cc-appt-sub"></div>
       <div id="cc-appts"></div>
       <div class="pinrow"><span class="pickwrap wide" id="cc-pin"></span></div>
+      <div class="empty" id="cc-own-note"></div>
+      <div class="pinrow"><span class="pickwrap wide" id="cc-add"></span>
+        <select id="cc-add-cadence" class="cadence" aria-label="how often"></select>
+        <input id="cc-add-at" class="attime" type="text" placeholder="a time if it has one" aria-label="a time if it has one">
+        <button type="button" class="btnish" id="cc-add-go">add</button></div>
     </div>
     <div class="panel">
       <h2 id="cc-check-title"></h2>
@@ -177,11 +182,6 @@ requestAnimationFrame(function () { requestAnimationFrame(function () {
       <div id="cc-game-rows"></div>
       <h3 id="cc-your-list"></h3>
       <div id="cc-your-rows"></div>
-      <div class="empty" id="cc-own-note"></div>
-      <div class="pinrow"><span class="pickwrap wide" id="cc-add"></span>
-        <select id="cc-add-cadence" class="cadence" aria-label="how often"></select>
-        <input id="cc-add-at" class="attime" type="text" placeholder="a time if it has one" aria-label="a time if it has one">
-        <button type="button" class="btnish" id="cc-add-go">add</button></div>
       <div id="cc-parking"></div>
     </div>
   </section>

@@ -358,14 +358,15 @@
     mount.innerHTML = "";
     // A row says when it starts and where to go, and nothing else: the owner
     // cut durations from every appointment on 2026-09-13.
+    // The box's one waypoint chip: every row's code, the plan rows', his pins' and the tasks' (block 40, section 3).
+    function chip(code, row) {
+      return clicky("wp", code, function (e) { copyCode(code, e.target, row.what); },
+                    "copy this waypoint, then paste it into chat");
+    }
     function whereCell(row) {
       var where = el("span", "detail");
       if (row.where) where.appendChild(el("span", null, row.where + " "));
-      if (row.waypoint) {
-        where.appendChild(clicky("wp", row.waypoint,
-                                 function (e) { copyCode(row.waypoint, e.target, row.what); },
-                                 "copy this waypoint, then paste it into chat"));
-      }
+      if (row.waypoint) where.appendChild(chip(row.waypoint, row));
       return where;
     }
     if (!a.needed.length) mount.appendChild(el("div", "empty", a.none_needed));
@@ -378,8 +379,44 @@
       line.appendChild(detail);
       mount.appendChild(line);
     });
+    // A row of the picture's own shapes (block 40, section 3): plain sentences drawn from pieces - an item's icon
+    // before its name, a waypoint as the code chip - the tick first on a task row (the game's words in the
+    // checklist's ok / not-yet colours, or his own tick chip), then "unpin".
+    function pieces(holder, list, row) {
+      (list || []).forEach(function (p) {
+        if (p.t !== undefined) holder.appendChild(document.createTextNode(p.t));
+        else if (p.i) { var drawn = window.compassIcon.make(p.i); if (drawn) holder.appendChild(drawn); }
+        else if (p.w) holder.appendChild(chip(p.w, row));
+      });
+      return holder;
+    }
+    function shapedRow(row, takeOff) {
+      var line = el("div", "check");
+      var name = el("span", "name");
+      if ((row.name || []).length) pieces(name, row.name, row); else name.textContent = row.what;
+      line.appendChild(name);
+      line.appendChild(el("span", "state", row.when));
+      var detail = el("span", "detail");
+      var tick = row.tick;
+      if (tick && tick.by_api) detail.appendChild(el("span", tick.ok ? "ok" : "notyet", tick.text));
+      else if (tick) {
+        detail.appendChild(clicky("wp" + (tick.ticked ? " done" : ""), tick.text, function () {
+          post("/api/command/tick", { id: row.id, done: !tick.ticked }).then(reload);
+        }, "the API cannot see this one, so tell it yourself"));
+      }
+      if (tick && (row.pieces || []).length) detail.appendChild(document.createTextNode(" "));
+      pieces(detail, row.pieces, row);
+      detail.appendChild(document.createTextNode(" "));
+      detail.appendChild(clicky("linkish", "unpin", takeOff, "take it off the Command Center"));
+      line.appendChild(detail);
+      return line;
+    }
     if (!a.pinned.length) mount.appendChild(el("div", "empty", a.none_pinned));
     a.pinned.forEach(function (row) {
+      if (row.shape) {
+        mount.appendChild(shapedRow(row, function () { post("/api/command/unpin", { id: row.id }).then(reload); }));
+        return;
+      }
       var line = el("div", "check");
       line.appendChild(el("span", "name", row.what));
       line.appendChild(el("span", "state", row.when));
@@ -393,6 +430,10 @@
       }, "take it off the Command Center"));
       line.appendChild(detail);
       mount.appendChild(line);
+    });
+    // What he listed himself, after his pins: his own words, ticked by him (the picture's P3 rows 4 and 5).
+    (a.yours || []).forEach(function (row) {
+      mount.appendChild(shapedRow(row, function () { post("/api/command/remove", { id: row.id }).then(reload); }));
     });
     // What he watches in the gem store: the very lines the store's own "What
     // Appointments will say" shows, made by one function (block 13, 5d).  The
@@ -418,6 +459,29 @@
         });
       } });
     state.pinPicked = pick;
+    // His own rows are added here, with the add row that was the checklist's (block 40, section 3).
+    $("cc-own-note").textContent = a.note;
+    var cadence = $("cc-add-cadence");
+    if (!cadence.options.length) {
+      ["daily", "weekly", "once"].forEach(function (word) {
+        var option = document.createElement("option");
+        option.value = word; option.textContent = word;
+        cadence.appendChild(option);
+      });
+    }
+    var add = picker($("cc-add"), { placeholder: a.add_box, search: searchFor,
+      none: "nothing on the list matches that - your own words are fine" });
+    state.picked = add;
+    $("cc-add-go").onclick = function () {
+      var chosen = add.value();
+      var typed = add.typed();
+      if (!chosen && !typed) return;
+      post("/api/command/activity", chosen
+        ? { what: chosen.what, kind: chosen.kind, key: chosen.key,
+            cadence: cadence.value, at: $("cc-add-at").value }
+        : { what: typed, cadence: cadence.value, at: $("cc-add-at").value })
+        .then(function () { add.clear(); $("cc-add-at").value = ""; reload(); });
+    };
   }
 
   // ------------------------------------------------------ parking spots --
@@ -525,28 +589,6 @@
       yours.appendChild(line);
     });
     renderParking(d);
-    $("cc-own-note").textContent = c.note;
-    var cadence = $("cc-add-cadence");
-    if (!cadence.options.length) {
-      ["daily", "weekly", "once"].forEach(function (word) {
-        var option = document.createElement("option");
-        option.value = word; option.textContent = word;
-        cadence.appendChild(option);
-      });
-    }
-    var pick = picker($("cc-add"), { placeholder: c.add_box, search: searchFor,
-      none: "nothing on the list matches that - your own words are fine" });
-    state.picked = pick;
-    $("cc-add-go").onclick = function () {
-      var chosen = pick.value();
-      var typed = pick.typed();
-      if (!chosen && !typed) return;
-      post("/api/command/activity", chosen
-        ? { what: chosen.what, kind: chosen.kind, key: chosen.key,
-            cadence: cadence.value, at: $("cc-add-at").value }
-        : { what: typed, cadence: cadence.value, at: $("cc-add-at").value })
-        .then(function () { pick.clear(); $("cc-add-at").value = ""; reload(); });
-    };
   }
 
   // ---------------------------------------------------------- the screen --

@@ -791,7 +791,8 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  account: Any = None, lists: Any = None,
                  watched: Sequence[Mapping[str, Any]] | None = None,
                  judged: Mapping[str, Any] | None = None,
-                 reference_dir: str | Path | None = None) -> dict[str, Any]:
+                 reference_dir: str | Path | None = None,
+                 names: Mapping[int, Any] | None = None) -> dict[str, Any]:
     """What today asks of him at a set time: his plans' needs, and his pins.
 
     A pinned world boss or map chest carries both halves: the time from the
@@ -802,8 +803,14 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     map data under ``reference_dir`` ("Lowland Shore", not the schedule's "Mount
     Balrior"), the schedule's words only when no waypoint is known - by the very
     function the in-game overlay's "Next" uses (block 38, section 5; his 106).
+
+    All in one place since block 40 (section 3; his "all in one place" of 29 Sep 01:46 and the picture's P1 and
+    P3): a pinned game task (``compass.tasks``) is a row in the picture's own shape - the clocked ones among his
+    pins, the ticked ones after them - and what he listed himself comes after his pins ("yours"), with the add
+    row that was the checklist's; ``names`` (the items) give an item he names its icon.
     """
     from ..maps.places import the_games_map_name
+    from ..tasks import KIND as TASK, TICK as TICKED_ROW, Seen, pinned_row
 
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     events = events or {}
@@ -852,8 +859,14 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             needed.append({"what": line.meta, "project": project.name, "when": when,
                            "where": "", "waypoint": line.meta_waypoint or "",
                            "why": f"{project.name} needs {line.step}", "schedule": timed_by})
-    pinned = []
+    seen = Seen(reference_dir, account, judged, names or {}, now)
+    pinned, ticked_rows = [], []
     for pin in getattr(mine, "pins", ()):
+        if pin.kind == TASK:
+            made = pinned_row(pin.key, seen, pin.id)
+            if made is not None:
+                (ticked_rows if made["shape"] == TICKED_ROW else pinned).append(made)
+                continue
         event = events.get(pin.what, {})
         timed_by = pin.what if event else ""
         if not event and pin.kind in ("world boss", "map chest"):
@@ -877,14 +890,52 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
         if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):
             row["tick"], row["done"] = api_progress(account, pin, lists, judged)
         pinned.append(row)
+    yours = [_listed_by_him(activity, seen, lists, judged) for activity in getattr(mine, "activities", ())
+             if activity.kind != PARKING_KIND]
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
-            "needed": needed, "pinned": pinned,
+            "needed": needed, "pinned": pinned + ticked_rows, "yours": yours,
             "none_needed": NO_TIMED_META_UNREAD if reading else NO_TIMED_META,
             "none_pinned": NO_PINS, "pin_box": PIN_BOX,
+            # The add row, moved here from the checklist with his own rows (block 40, section 3).
+            "note": OWN_WORDS_NOTE, "add_box": ADD_BOX,
             # What he watches in the gem store, in the very lines the store's own
             # "What Appointments will say" shows - one function makes both
             # (compass.gemstore.watched, block 13, section 5d).
             "watched_title": WATCHED_IN_THE_STORE, "watched": [dict(one) for one in (watched or ())]}
+
+
+def _held_by(account: Any) -> Any:
+    """How many of an item his holdings have, by id - for the item his own words name (``tasks.in_his_words``)."""
+    holdings = getattr(account, "holdings", None) if account is not None else None
+    if not isinstance(holdings, Mapping):
+        return None
+    return lambda item_id: int(getattr(holdings.get(item_id), "total", 0) or 0)
+
+
+def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any) -> dict[str, Any]:
+    """One thing he listed himself, as a row of the box (block 40, section 3; the picture's P3 rows 4 and 5): his
+    words - an item he names with its icon - when it comes round, the tick (the game's words where the API sees it,
+    else his own chip), then its sentence."""
+    from .. import tasks
+
+    now = seen.now
+    ticked = activity.ticked(now)
+    name = [tasks.text(activity.what)]
+    if activity.by_the_api:
+        words, ok = api_progress(seen.account, activity, lists, judged)
+        tick = {"text": words, "ok": ok, "by_api": True, "ticked": ok}
+        pieces = [tasks.text(tasks.THE_GAME_TICKS_IT)]
+    else:
+        tick = {"text": tasks.his_tick(activity.cadence, ticked), "ok": ticked, "by_api": False, "ticked": ticked}
+        if activity.key == tasks.PSNA_GOODS.key:
+            pieces = [tasks.text(tasks.GOODS.format(count=_count_words(tasks.agents_count(seen.reference_dir))))]
+        else:
+            name = tasks.in_his_words(activity.what, seen.items, _held_by(seen.account))
+            pieces = [tasks.text(tasks.OWN_WORDS)]
+    return {"id": activity.id, "what": activity.what, "name": name, "kind": activity.kind, "key": activity.key,
+            "cadence": activity.cadence, "shape": tasks.TICK,
+            "when": tasks.back_when(activity.cadence, now, activity.at), "tick": tick, "pieces": pieces,
+            "said": f"{tick['text']} {tasks.plain(pieces)}".strip(), "where": "", "waypoint": "", "schedule": ""}
 
 
 def rows_in_order(box: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -1039,8 +1090,6 @@ VAULT_NOT_READ = "the recorder reads these every 30 minutes; nothing read yet"
 VAULT_META = "the {which} meta is {current} of {complete}"
 VAULT_META_DONE = "the {which} meta is done, {current} of {complete}"
 
-_NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
-            9: "nine", 10: "ten"}
 #: What the Daily crafts row says when no plan wants the crafts not done yet: today's list names today's...
 NONE_NEEDS_TODAYS = "none of your projects needs today's {count}"
 #: ...and yesterday's list - before his first login since the reset - names the ones it holds, never
@@ -1051,7 +1100,10 @@ NONE_NEEDS_THAT_ONE = "none of your projects needs that one"
 
 
 def _count_words(n: int) -> str:
-    return _NUMBERS.get(n, f"{n:,}")
+    """The one number-words table (``compass.words.number_words``, block 40, section 3)."""
+    from ..words import number_words
+
+    return number_words(n)
 
 
 def _needs_it(plans: Mapping[str, Plan], store: ProjectStore, what: str) -> str:
@@ -1159,12 +1211,9 @@ def the_list_judged(judged: Mapping[str, Any] | None, account: Any, area: str, t
     """THE RESET CHECK for one of the account's lists (compass.resets, block 40, section 2): the track's judgement -
     last_modified after the reset, and not every list the same as before it - and the list's own read after the
     reset (``resets.area_judged``)."""
-    from ..resets import area_judged
+    from ..resets import list_judged
 
-    one = (judged or {}).get(track)
-    status = (getattr(account, "areas", None) or {}).get(area) if account is not None and area else None
-    read_at = getattr(status, "at", None) if status is not None and getattr(status, "observed", False) else None
-    return area_judged(one, read_at)
+    return list_judged(judged, account, area, track)
 
 
 def api_progress(account: Any, activity: Any, lists: Any = None,
@@ -1370,7 +1419,8 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
               spots: Mapping[str, Any] | None = None, graph: Any = None,
               archive: Any = None, reading: bool = False,
               judged: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Today, in two halves: what the game keeps a list of, and what he does.
+    """Today, in two halves: what the game keeps a list of, and the spots he parks at - his own rows and their
+    add row live in the Appointments box since block 40 (section 3; the picture's P3, "all in one place").
 
     Before his first login since a reset the game's lists of that reset are
     yesterday's (or last week's): their rows say the reset sentence instead of
@@ -1390,6 +1440,8 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             vault_row(account, "weekly", the_list_judged(judged, account, "wizardsvault_weekly", "weekly"))]
     yours = []
     for activity in getattr(mine, "activities", ()):
+        if activity.kind != PARKING_KIND:
+            continue                     # his own rows are the Appointments box's since block 40 (section 3)
         ticked = activity.ticked(now)
         by_api = activity.by_the_api
         detail = [activity.cadence]
@@ -1444,7 +1496,6 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
             # Each reset sentence once, for a reader that says the rows in a sentence (the phone's Do next).
             "reset": [one.sentence() for one in stale] if account is not None else [],
-            "note": OWN_WORDS_NOTE, "add_box": ADD_BOX,
             "parking": parking(mine, store, plans, spots, graph, reading)}
 
 
@@ -1638,7 +1689,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         "shut": what_is_shut(store, plans),
         "appointments": appointments(store, plans, mine, events, now, reading,
                                      account=account, lists=lists, watched=watched, judged=judged,
-                                     reference_dir=reference_dir),
+                                     reference_dir=reference_dir, names=names),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
                                archive, reading, judged=judged),
     }

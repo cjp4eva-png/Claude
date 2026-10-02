@@ -547,10 +547,14 @@ class TodayTests(unittest.TestCase):
         self.assertTrue(said["subline"].startswith("Sunday 13 September · ticked by the API"))
         self.assertEqual("The game's lists", said["game_lists"])
         self.assertEqual("Your list", said["your_list"])
+        # The add row and its note moved to the Appointments box with his own rows (block 40, section 3).
+        self.assertNotIn("note", said)
+        self.assertNotIn("add_box", said)
+        box = command.appointments(self.store, self.plans, Mine(), {}, NOW)
         self.assertIn("Map chests, world bosses, fractals, dungeons and raids are ticked by the API",
-                      said["note"])
+                      box["note"])
         self.assertEqual("add an activity: search, or type your own words · daily, weekly or once · "
-                         "a time if it has one", said["add_box"])
+                         "a time if it has one", box["add_box"])
 
     def test_an_area_nobody_has_read_says_so_and_never_zero(self) -> None:
         rows = {r["name"]: r for r in command.checklist(None, Mine(), self.store, self.plans, {}, NOW)["rows"]}
@@ -611,18 +615,19 @@ class TodayTests(unittest.TestCase):
         self.assertNotIn("done", said)
 
     def test_his_own_activity_is_his_to_tick(self) -> None:
+        """In the Appointments box since block 40 (section 3; the picture's P3 row 5): his words, "back at" the
+        reset, his own chip, "Written in your own words." - and off the checklist."""
         mine = Mine(path=Mine.file(self.root / "state"))
         mine.add("Bjora Marches, the eternal ice circle", cadence="daily")
-        said = command.checklist(None, mine, self.store, self.plans, {}, NOW)
-        row = said["yours"][0]
-        self.assertEqual("Bjora Marches, the eternal ice circle", row["name"])
-        self.assertEqual("☐ I did this today", row["state"])
-        self.assertFalse(row["by_api"])
-        self.assertIn("daily · your own words, typed by you; the API cannot see it, so you tick it",
-                      row["detail"])
+        self.assertEqual([], command.checklist(None, mine, self.store, self.plans, {}, NOW)["yours"])
+        row = command.appointments(self.store, self.plans, mine, {}, NOW)["yours"][0]
+        self.assertEqual("Bjora Marches, the eternal ice circle", row["what"])
+        self.assertEqual("☐ tick it yourself", row["tick"]["text"])
+        self.assertFalse(row["tick"]["by_api"])
+        self.assertEqual("☐ tick it yourself Written in your own words.", row["said"])
         mine.tick(mine.activities[0].id, now=NOW)
-        again = command.checklist(None, mine, self.store, self.plans, {}, NOW)["yours"][0]
-        self.assertEqual("☑ done today, you said", again["state"])
+        again = command.appointments(self.store, self.plans, mine, {}, NOW)["yours"][0]
+        self.assertEqual("☑ done today, you said", again["tick"]["text"])
 
     def test_appointments_say_the_two_empty_states(self) -> None:
         said = command.appointments(self.store, self.plans, Mine(), {}, NOW)
