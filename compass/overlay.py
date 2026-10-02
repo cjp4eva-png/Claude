@@ -812,6 +812,11 @@ class Feed:
         self._ground_stamp: tuple[Any, ...] | None = None
         self._ground_kept: dict[str, Any] | None = None
         self._places: list[Any] = []
+        # The ground height under an appointment's waypoint, from his recorded positions - read once, in the
+        # background, the first time it is asked (block 43, section 2; item 192).
+        from .maps.ground import GroundReading
+
+        self.ground_reading = GroundReading(settings.storage.state_directory)
         self.kept_count = 0
         self.keep_ms: collections.deque[float] = collections.deque(maxlen=120)
 
@@ -1015,6 +1020,13 @@ class Feed:
         if same:
             x_m, z_m = target_in_metres(place.x, place.y, one_map)
             said["target"] = {"x_m": round(x_m, 3), "z_m": round(z_m, 3), "map_id": int(one_map.id)}
+            # The floor under the waypoint (block 43, section 2; item 192): the median height of his recorded
+            # positions within 5 m, else 10 m - the add-on stands the column on it (has_y).  None near: no height,
+            # and the add-on stands the column at his own height, as before.
+            ground = self.ground_reading.near(int(one_map.id), x_m, z_m)
+            if ground is not None:
+                said["target"]["y_m"] = round(ground.y_m, 3)
+                said["target"]["y_from"] = ground.to_dict()
         return said
 
     #: How long the Command Center's box is kept before it is looked at again: a minute once the plans are
