@@ -343,6 +343,9 @@ class AppState:
         self._plans_at: str | None = None
         #: The last claims worked out, kept past a rebuild (section 4).
         self._last_reservations: Any = None
+        #: The last plans worked out, kept past a rebuild and past a dropped plan: what the Appointments box and the
+        #: overlay's "Next" read while the plans are worked out again (block 41, section 1b).
+        self._last_plans: dict[str, Any] | None = None
         self._account_lock = threading.Lock()        # one on-demand read at a time
         self._client: GW2Client | None = None
         #: Datasets the manifest names that this disk has not got yet (section 2).
@@ -1220,6 +1223,24 @@ class AppState:
                 return {**self._plans, "store": store}
         return None
 
+    def plans_for_the_box(self) -> dict[str, Any] | None:
+        """The plans the Appointments box and the overlay's "Next" are drawn from: the ones in hand, or - while they
+        are worked out again after a prices or account reload, or after a read that dropped them - the last ones
+        worked out, swapped for the new ones in one step when those land.  None only before the first work-out
+        after a start: then the box says its "Plans being read" words.
+
+        His 191 (1 Oct 20:47, block 41 section 1b): the viewing window reloads prices every five minutes and works
+        the plans out again after each; for those seconds the box had no plan rows, its first row became his pin,
+        and the overlay's "Next" flipped to another activity on another map - "when i go to the point it tells me
+        to go it switches to another activity on another map"."""
+        fresh = self.plans_ready()
+        if fresh is not None:
+            return fresh
+        store = self.project_store()
+        with self.lock:
+            last = self._last_plans
+        return None if last is None else {**last, "store": store}
+
     def _mark_of(self, graph: Graph, store: Any) -> tuple[Any, ...]:
         """What a plan is built from: the projects file, the item data, the prices,
         what he holds and his own recipes.  When none of those has moved, neither
@@ -1454,6 +1475,8 @@ class AppState:
             # these are what his projects had claimed, and a safe-to-sell count
             # stands on them rather than on nothing (section 4).
             self._last_reservations = reservations
+            # ...and the plans themselves, for the Appointments box (block 41, section 1b).
+            self._last_plans = built
         # What these routes pay in, worked out behind the screen.  Never in front
         # of it: the plan is shown with the rates it has and their age, and when
         # fresher ones land the cache is dropped so the next ask rebuilds on them.
@@ -4494,6 +4517,9 @@ class AppState:
             self.build_plans_later()
             store = self.project_store()
             built = {"plans": {}, "reservations": None, "overlaps": [], "store": store}
+        # The Appointments box keeps the last plans worked out while they are worked out again, so its rows - and
+        # the overlay's "Next", which follows its first row - never flip (block 41, section 1b; his 191).
+        for_the_box = built if not reading else self.plans_for_the_box()
         _, on_project = self.building_plans()
         reference = Path(self.settings.reference.directory)
         quiet = self.quiet_line(looked=not reading)
@@ -4509,6 +4535,7 @@ class AppState:
                                     pricing=self.pricing_now(),
                                     reading=reading, reading_seconds=self.plan_seconds(),
                                     reading_project=on_project,
+                                    box_plans=(for_the_box or {}).get("plans"),
                                     # Places named the game's own way, as the overlay names them (block 38, 5).
                                     reference_dir=reference,
                                     lists={"wings": gamelists.wings(reference),

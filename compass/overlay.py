@@ -935,8 +935,10 @@ class Feed:
         """The Command Center's Appointments box: its rows in the order it shows them - his pins, then what his
         plans need (``compass.screens.command.rows_in_order``, block 41 section 1a), by its own join, its own name
         matching and its own pairing of a pin with the schedule (``compass.screens.command.appointments``) - and
-        its sentence for no need.  From the plans already worked out, never a plan build started here: while they
-        are being read the box has his pins and its own "Plans being read" words."""
+        its sentence for no need.  From the plans already worked out, never a plan build started here; while they
+        are worked out again after a reload, the last ones worked out (``plans_for_the_box``, block 41 section 1b),
+        so the "Next" never flips while they are re-worked; only before the first work-out after a start does the
+        box have his pins alone and its own "Plans being read" words."""
         from .screens import command as command_screen
 
         when, kept = self._projects
@@ -946,7 +948,8 @@ class Feed:
                 return kept[0], kept[1]
         state = self.state
         try:
-            built = state.plans_ready()
+            # The plans in hand, or the last ones worked out while they are re-worked (block 41, section 1b).
+            built = getattr(state, "plans_for_the_box", state.plans_ready)()
         except Exception:  # noqa: BLE001 - the plans' words, never the feed
             built = None
         reference = state.settings.reference.directory

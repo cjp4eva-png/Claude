@@ -1686,7 +1686,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
           reading_project: str = "", reading_done: int = 0,
           quiet: dict[str, Any] | None = None,
           watched: Sequence[Mapping[str, Any]] | None = None,
-          now: _dt.datetime | None = None, reference_dir: str | Path | None = None) -> dict[str, Any]:
+          now: _dt.datetime | None = None, reference_dir: str | Path | None = None,
+          box_plans: Mapping[str, Plan] | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it.
 
     With ``reading`` set the plans are not built yet.  The three panels that do
@@ -1694,6 +1695,10 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     from the account snapshot and the event data straight away, and Do next says
     what it is doing instead of standing empty.  A plan is a minute's work and
     he watched it as five blank boxes.
+
+    ``box_plans``: the plans the Appointments box is drawn from while the plans are worked out again - the last
+    ones worked out (``AppState.plans_for_the_box``) - so its rows never empty and the overlay's "Next", its first
+    row, never flips; its "Plans being read" words only when there are none yet (block 41, section 1b).
     """
     from ..resets import account_judged
 
@@ -1746,7 +1751,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # project with ninety-six shut steps used to look fine here (block 11,
         # section 9).
         "shut": what_is_shut(store, plans),
-        "appointments": appointments(store, plans, mine, events, now, reading,
+        "appointments": appointments(store, plans if box_plans is None else box_plans, mine, events, now,
+                                     reading and box_plans is None,
                                      account=account, lists=lists, watched=watched, judged=judged,
                                      reference_dir=reference_dir, names=names),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
