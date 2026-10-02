@@ -136,7 +136,10 @@ class ShapeChecks(unittest.TestCase):
             shapes.build_page(PAGE.decode().replace("dps.report", "elsewhere.example"))
 
     def test_a_page_with_no_skill_sequence_is_refused(self) -> None:
-        with self.assertRaisesRegex(shapes.ShapeChanged, "no skill sequence"):
+        # Block 43, section 3: the refusal names every way Compass reads a loop now, none of which this page has.
+        with self.assertRaisesRegex(shapes.ShapeChanged, "the build page's rotation has no loop Compass can read: no "
+                                                         "skills joined by arrows, no named loops, no loop part or "
+                                                         "loop table, no priority table or list"):
             shapes.build_page(PAGE.decode().replace("fa-arrow-right", "fa-arrow-left"))
 
     def test_a_log_with_no_rotation_is_refused(self) -> None:
@@ -371,14 +374,21 @@ class ThePass(unittest.TestCase):
         store.refresh("snowcrows-rotations")
         ok, got, _ = ask({"settings": self.settings})
         self.assertTrue(ok, got)
-        self.assertIn("1 build read, each loop timed by its own log (a pass limited to 1 of them", got)
+        # Block 43, section 3: every build of the pick lists counted, in the health page's words.
+        self.assertIn("rotations: 7 builds, 1 read, 0 cannot be read, 6 not read yet; 1 build read, each loop timed "
+                      "by its own log, every other with its reason (a pass limited to 1 of them", got)
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         said["limited_to"] = None
-        said["builds"] = {}                       # a matched build missing from an unlimited pass
+        said["builds"] = {}                       # a build of a list neither read nor refused, an unlimited pass
         builds_path(self.reference).write_text(json.dumps(said), encoding="utf-8")
         ok, got, _ = ask({"settings": self.settings})
         self.assertFalse(ok)
-        self.assertIn("is not in the builds read", got)
+        self.assertIn("neither read nor refused with its reason", got)
+        said.pop("counts")                        # a builds.json older code made: the question waits
+        builds_path(self.reference).write_text(json.dumps(said), encoding="utf-8")
+        ok, got, waits = ask({"settings": self.settings})
+        self.assertEqual((True, ""), (ok, got))
+        self.assertIn("read by older code", waits)
 
     def test_every_request_is_written_down_with_its_host_path_and_bytes(self) -> None:
         store, _ = self.store(207970, only={SLUG})
@@ -426,11 +436,22 @@ class TheMatch(unittest.TestCase):
         kinds = [c["name"].split(" ")[0].lower() for c in deadeye["choices"]]
         self.assertEqual(sorted(kinds, key=lambda k: k != "power"), kinds)
 
-    def test_the_builds_read_stay_as_rotation_1_read_them(self) -> None:
-        """Block 42, section 2(b): every character has a list now, but the source reads what it read before - the
-        likeliest of a character his bar matches, his pick, and every build of a no-match character's list."""
+    def test_every_build_of_every_pick_list_is_read(self) -> None:
+        """Block 43, section 3 (his 241): every build of every character's pick list is read at a game update - no pick
+        ever says "not read yet", and nothing has to travel from the PC he picks on."""
         answered = match.match([antiquary_record(), deadeye_record()], self.rows, self.ref)
         source = SnowCrowsRotationsSource(addon_dir=temp_root() / "no-add-on")
+        every = {c["slug"] for entry in answered for c in entry["choices"]}
+        antiquaries = {r["slug"] for r in self.rows if r["profession"] == "thief" and r.get("specialisation") == "Antiquary"}
+        self.assertEqual(every, set(source._to_pull(answered)))
+        self.assertTrue(antiquaries <= every, "the matched character's whole list too, not its likeliest alone")
+
+    def test_rotation_1s_set_when_asked_for(self) -> None:
+        """Block 42, section 2(b)'s set, kept behind ``pull_every_choice``: the likeliest of a character his bar
+        matches, his pick, and every build of a no-match character's list."""
+        answered = match.match([antiquary_record(), deadeye_record()], self.rows, self.ref)
+        source = SnowCrowsRotationsSource(addon_dir=temp_root() / "no-add-on")
+        source.pull_every_choice = False
         deadeyes = {r["slug"] for r in self.rows if r["profession"] == "thief" and r.get("specialisation") == "Deadeye"}
         self.assertEqual({SLUG} | deadeyes, set(source._to_pull(answered)))
         other = answered[0]["choices"][1]["slug"]

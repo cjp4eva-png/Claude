@@ -194,6 +194,8 @@ ARENANET_REFERENCE_SOURCES: tuple[str, ...] = (
     "api-home-nodes",
     "api-homestead-decorations",
     "api-homestead-glyphs",
+    # The revenant's legends (block 43, section 3): a revenant build page writes its bar as two legends.
+    "api-legends",
 )
 
 

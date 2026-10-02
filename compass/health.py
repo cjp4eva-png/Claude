@@ -527,10 +527,18 @@ ROTATIONS_READ = "rotations: read with the reference data at a game update"
 
 
 def _rotations_words(settings: Settings) -> str:
-    """"rotations: read with the reference data at a game update; last read 2 October, build 208039"."""
-    from .rotations import SOURCE_NAME
+    """"rotations: 154 builds, 131 read, 23 cannot be read; read with the reference data at a game update; last read
+    2 October, build 208039" - every build of every pick list counted (block 43, section 3) once a pass has counted
+    them, the Peu way after."""
+    from .rotations import SOURCE_NAME, builds_path
+    from .rotations.status import rotations_counts
 
-    return _read_at_an_update(settings, SOURCE_NAME, ROTATIONS_READ)
+    said, _ = _read_json(builds_path(settings.reference.directory))
+    counts = (said or {}).get("counts") if isinstance(said, Mapping) else None
+    when = _read_at_an_update(settings, SOURCE_NAME, ROTATIONS_READ)
+    if not counts:
+        return when
+    return f"{rotations_counts(counts)}; {when[len('rotations: '):]}"
 
 
 def _read_at_an_update(settings: Settings, source: str, said: str) -> str:
@@ -550,11 +558,15 @@ LEFT_OUT = "left out by your settings: {names}"
 
 
 def _left_out_words(settings: Settings) -> str:
-    """"left out by your settings: snowcrows-rotations", or "" when his settings load every known web source."""
-    from gw2api.settings import WEB_REFERENCE_SOURCES
+    """"left out by your settings: snowcrows-rotations", or "" when his settings load every known web source - and
+    every dataset of the game's own API (reference.arenanet_sources pins its set the same way; block 43, section 3
+    added api-legends)."""
+    from gw2api.settings import ARENANET_REFERENCE_SOURCES, WEB_REFERENCE_SOURCES
 
-    pinned = set(getattr(settings.reference, "web_sources", WEB_REFERENCE_SOURCES) or ())
-    left = [name for name in WEB_REFERENCE_SOURCES if name not in pinned]
+    left = []
+    for known, setting in ((WEB_REFERENCE_SOURCES, "web_sources"), (ARENANET_REFERENCE_SOURCES, "arenanet_sources")):
+        pinned = set(getattr(settings.reference, setting, known) or ())
+        left += [name for name in known if name not in pinned]
     return LEFT_OUT.format(names=", ".join(left)) if left else ""
 
 

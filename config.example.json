@@ -162,7 +162,8 @@
       "api-home-cats",
       "api-home-nodes",
       "api-homestead-decorations",
-      "api-homestead-glyphs"
+      "api-homestead-glyphs",
+      "api-legends"
     ],
     "refresh_interval_minutes": 60,
     "refresh_requests_per_second": 1.5,

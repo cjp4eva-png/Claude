@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..everywhere import CANNOT_READ_THE_PAGE
 from ..words import counted
 from . import REQUESTS_LOG, build_path, builds_path, folder
 
@@ -21,6 +22,16 @@ def _clock(stamp: Any) -> str:
         return "?"
 
 
+def rotations_counts(counts: Any) -> str:
+    """"rotations: 154 builds, 131 read, 23 cannot be read" - every build of every pick list, counted (block 43,
+    section 3); the health page's refresh row and this command say the same words.  Builds a pass has not reached
+    are said too ("2 not read yet")."""
+    said = (f"rotations: {counted(int(counts.get('builds') or 0), 'build')}, {int(counts.get('read') or 0):,} read, "
+            f"{int(counts.get('cannot be read') or 0):,} cannot be read")
+    later = int(counts.get("not read yet") or 0)
+    return said + (f", {later:,} not read yet" if later else "")
+
+
 def lines(reference_dir: str | Path) -> Iterable[str]:
     path = builds_path(reference_dir)
     try:
@@ -30,6 +41,9 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
         return
     builds = said.get("builds") or {}
     characters = said.get("characters") or []
+    if said.get("counts"):
+        # Every build of every pick list (block 43, section 3), in the health page's own words.
+        yield rotations_counts(said["counts"])
     # His pick decides a character's build, the match only orders its list (block 42, section 2(b)).
     yield (f"rotations at game build {said.get('game_build')}, made {_clock(said.get('made_at'))}: "
            f"{counted(sum(1 for b in builds.values() if b.get('file')), 'build')} read, "
@@ -38,7 +52,9 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
            f"Snow Crows' list of {(said.get('list') or {}).get('rows')} builds read {_clock((said.get('list') or {}).get('read_at'))}")
     for slug, build in sorted(builds.items(), key=lambda kv: (kv[1].get("profession") or "", kv[0])):
         if not build.get("file"):
-            yield f"  {build.get('name')}: {build.get('said')}"
+            reason = build.get("cannot_read")
+            yield f"  {build.get('name')}: " + (CANNOT_READ_THE_PAGE.format(reason=reason) if reason
+                                                 else str(build.get("said")))
             continue
         made = {}
         try:
@@ -46,8 +62,9 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
         except (OSError, ValueError):
             pass
         loop = made.get("loop_in_the_log") or {}
+        kind = " (a priority)" if made.get("loop_kind") == "priority" else ""
         yield (f"  {build.get('name')} ({build.get('profession')}): read {_clock(build.get('read_at'))} at game build "
-               f"{build.get('game_build')}; the log's {int(build.get('dps') or 0):,} DPS; loop of "
+               f"{build.get('game_build')}; the log's {int(build.get('dps') or 0):,} DPS; loop{kind} of "
                f"{counted(int(loop.get('steps') or 0), 'step')}, {loop.get('matched')} timed by the log - {build.get('said')}")
     for character in characters:
         choices = character.get("choices") or []
@@ -66,4 +83,4 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
         yield f"requests.log: {counted(len(rows), 'request')} in all" + (f", the last {rows[-1].split(chr(9))[0]}" if rows else "")
 
 
-__all__ = ["lines"]
+__all__ = ["lines", "rotations_counts"]

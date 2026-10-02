@@ -1536,6 +1536,12 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         return True, "", "the rotations are not read on this PC yet (the refresh job reads them)"
     builds = said.get("builds") or {}
     characters = said.get("characters") or []
+    # Every build of every pick list is read at a game update since block 43 (section 3): a builds.json made by older
+    # code has no counts, and the refresh job's next pass reads every build - the question waits for it.
+    counts = said.get("counts")
+    if not counts:
+        return True, "", ("the rotations were read by older code: the refresh job reads every build of the pick lists "
+                          "at its next pass")
     # A pass a test or a truth limited to some builds (the source's ``only``) never asked for the others.
     limited = said.get("limited_to")
     listed = 0
@@ -1546,8 +1552,13 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
             return False, f"{character.get('character')} has neither a pick list nor the sentence that none exists", ""
         if matched is not None and (not choices or choices[0].get("slug") != matched.get("slug")):
             return False, f"{character.get('character')}'s pick list does not start with the build its bar matches", ""
-        if matched is not None and matched.get("slug") not in builds and (limited is None or matched.get("slug") in limited):
-            return False, f"{character.get('character')}'s build {matched.get('name')} is not in the builds read", ""
+        for choice in choices:
+            build = builds.get(choice.get("slug")) or {}
+            if limited is not None and choice.get("slug") not in limited:
+                continue
+            if not build.get("file") and not build.get("cannot_read"):
+                return False, (f"{character.get('character')}'s pick list holds {choice.get('name')}, neither read nor "
+                               f"refused with its reason"), ""
         listed += 1 if choices else 0
     timed = 0
     for slug, build in builds.items():
@@ -1560,12 +1571,13 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         if not (made.get("loop_in_the_log") or {}).get("matched") or not (made.get("log") or {}).get("dps"):
             return False, f"{build.get('name')}'s loop is not timed by its log", ""
         timed += 1
+    from ..rotations.status import rotations_counts
     from ..words import counted
 
     return True, (f"yes: {counted(len(characters), 'character')} answered, {listed} with a pick list "
                   f"({sum(1 for c in characters if c.get('matched'))} of them led by the build their bar matches), "
-                  f"{len(characters) - listed} with the sentence that none exists; {counted(timed, 'build')} read, "
-                  f"each loop timed by its own log"
+                  f"{len(characters) - listed} with the sentence that none exists; {rotations_counts(counts)}; "
+                  f"{counted(timed, 'build')} read, each loop timed by its own log, every other with its reason"
                   + (f" (a pass limited to {len(limited)} of them: a test's or a truth's)" if limited is not None else "")), ""
 
 

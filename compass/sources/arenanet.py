@@ -130,6 +130,9 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-home-nodes", "home/nodes", "all", 30, "every gathering node for the home instance"),
     EndpointSpec("api-homestead-decorations", "homestead/decorations", "all", 800, "every homestead decoration"),
     EndpointSpec("api-homestead-glyphs", "homestead/glyphs", "all", 20, "every homestead glyph"),
+    # The revenant's legends (block 43, section 3; the record-everything rule): each legend's stance, heal, three
+    # utilities and elite - a revenant's Snow Crows page writes its bar as its two legends' stances.
+    EndpointSpec("api-legends", "legends", "all", 8, "the revenant's legends: each one's stance, heal, utilities and elite"),
 )
 
 SPECS_BY_NAME: Mapping[str, EndpointSpec] = {s.name: s for s in ENDPOINTS}

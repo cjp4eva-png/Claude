@@ -177,9 +177,19 @@ def build_page(page: str) -> dict[str, Any]:
         raise ShapeChanged("the build page links no benchmark log on dps.report")
     said["log"] = log.group(1)
     bar = next((ids for ids in (_skill_ids(m.group(0)) for m in _SKILLS_EMBED.finditer(page)) if len(ids) == 5), None)
-    if bar is None:
-        raise ShapeChanged("the build page has no skill bar of five (heal, three utilities, elite)")
-    said["bar"] = {"heal": bar[0], "utilities": bar[1:4], "elite": bar[4]}
+    if bar is not None:
+        said["bar"] = {"heal": bar[0], "utilities": bar[1:4], "elite": bar[4]}
+    else:
+        # A revenant's page writes its bar as its two LEGENDS (block 43, section 3; the facts' PART 4): their stance
+        # skills, read into each legend's heal, utilities and elite with the game's legends list (api-legends) when
+        # the build is made (compass.rotations.skills.Reference.legend_bar).
+        skills_at = page.find('id="skills"')
+        first = _SKILLS_EMBED.search(page, skills_at) if skills_at >= 0 else None
+        legends = _skill_ids(first.group(0)) if first is not None else []
+        if len(legends) != 2:
+            raise ShapeChanged("the build page has no skill bar of five (heal, three utilities, elite), and no two "
+                               "legends either")
+        said["bar"] = {"legends": legends}
     lines = [{"id": int(m.group(1)), "traits": [int(x) for x in m.group(2).split(",") if x]}
              for m in _SPEC_EMBED.finditer(page)]
     if len(lines) != 3:
@@ -226,16 +236,31 @@ def build_page(page: str) -> dict[str, Any]:
                 ids = _skill_ids(item)
                 if ids:
                     opener.append(ids)
+    # The page's rotation part, from its own id to its crowd-control table: where block 43's readers look.
+    from . import layouts
+
+    part_start, part_end = _region(page, ('id="rotation',), ('id="crowd-control"', "Crowd Control</h3>",
+                                                             "Have a comment or question"))
+    rotation_part = page[part_start:part_end] if part_start >= 0 else ""
+    if not opener and rotation_part:
+        # An opener written as a part of its own, an expander titled "Opener" (block 43, section 3).
+        opener = layouts.opener_part(rotation_part)
     said["precast"] = precast
     said["opener"] = opener
 
-    # The loop, in one of the two ways the pages write it (``loop_of``).
+    # The loop, in one of the two ways rotation 1 read (``loop_of``) - and only when neither finds it, the ways block
+    # 43 added (compass.rotations.layouts): loop parts, loop tables, a priority table, priority lists.
     start, end = _region(page, ("Rotation Concept", 'id="rotation', 'id="loop"'), ("Rotation Notes", 'id="crowd-control"'),
                          begin=start if start >= 0 else 0)
     sequences = loop_of(page[start:end]) if start >= 0 else []
+    kind = "loop"
+    if not sequences and rotation_part:
+        sequences, kind = layouts.read(rotation_part)
     if not sequences:
-        raise ShapeChanged("the build page's rotation has no skill sequence (skills joined by arrows, or named loops)")
+        raise ShapeChanged("the build page's rotation has no loop Compass can read: no skills joined by arrows, no "
+                           "named loops, no loop part or loop table, no priority table or list")
     said["sequences"] = sequences
+    said["loop_kind"] = kind
     # Which artifacts or kits the page sorts as offensive and defensive (Antiquary's F2 and F3), by its tables.
     said["offensive"] = _skill_ids(page[slice(*_region(page, ("Offensive Artifact",), ("Defensive Artifact",)))]) \
         if "Offensive Artifact" in page else []
@@ -260,6 +285,15 @@ def loop_of(region: str) -> list[list[int]]:
         if first_list is None:
             continue
         ids = [skill for item in _LI.findall(first_list.group(1)) for skill in _skill_ids(item)]
+        body = match.group(2)
+        if body.count("<ol") + body.count("<ul") > 1 or "<table" in body:
+            # A named loop written in several lists or in a table, a legend a column (the revenant pages, block 43,
+            # section 3): every step of it (compass.rotations.layouts.steps), never its first list alone.
+            from .layouts import steps
+
+            fuller = steps(body)
+            if len(fuller) > len(ids):
+                ids = fuller
         if ids:
             named[title[: -len(" loop")].strip() if title.endswith(" loop") else title] = ids
     if named:

@@ -27,8 +27,10 @@ from .shapes import SWAP, full_name, weapon_sets
 from .skills import Reference
 
 #: Raise by one whenever how a build file is made changes: every file made by older code is made again from
-#: the sources kept on this PC at the next pass - no request.
-MADE_BY = 3
+#: the sources kept on this PC at the next pass - no request.  4 (block 43, section 3): the loop's kind ("loop" or
+#: "priority"), a revenant's two legends on its bar, the page layouts rotation 1 refused - and every page refused
+#: by older code read again from the page kept here.
+MADE_BY = 4
 #: The longest the first repetition of the loop may stretch over the log, in ms: past it, a "match" is chance.
 LOOP_SPAN_MS = 120_000
 #: A weapon swap's name on a step (the game's own control is "Swap Weapons"; the pages write "Weapon Swap").
@@ -272,10 +274,15 @@ def make(row: Mapping[str, Any], page: Mapping[str, Any], log: Mapping[str, Any]
                                 and infusion["label"].split("x")[-1].isdigit() else None} if infusion else None),
                  "traits": [{"specialization": s["id"], "name": names.get(s["id"]), "traits": s["traits"]}
                             for s in page["specializations"]],
-                 "bar": {"heal": bar["heal"], "utilities": list(bar["utilities"]), "elite": bar["elite"]}},
+                 "bar": {"heal": bar["heal"], "utilities": list(bar["utilities"]), "elite": bar["elite"],
+                         # A revenant's two legends, each with its own skills (block 43, section 3).
+                         **({"legends": [dict(one) for one in bar["legends"]]} if bar.get("legends") else {})}},
         "sets": {k: list(v) for k, v in sets.items()},
         "food": consumable(page.get("food")), "utility": consumable(page.get("utility")),
         "precast": precast, "loop": loop,
+        # "loop": a loop the page writes in order; "priority": the order the page says to press its skills in when
+        # they are ready (a priority table or list - block 43, section 3), which the strip draws as its loop.
+        "loop_kind": str(page.get("loop_kind") or "loop"),
         "loop_in_the_log": {"steps": len(loop_ids), "matched": matched, "from_ms": start_ms,
                             "sequences": [list(s) for s in page["sequences"]]},
         "simulator": None, "disagreements": [],

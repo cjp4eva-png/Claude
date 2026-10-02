@@ -43,7 +43,7 @@ from urllib.parse import urlparse
 from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
 
-from ..http import HttpClient
+from ..http import HttpClient, HttpError
 from ..words import counted
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from . import BUILDS_FILENAME, DIRNAME, REQUESTS_LOG, SOURCE_NAME, SOURCES_DIRNAME, build_path, sources_folder
@@ -60,6 +60,11 @@ SIMULATOR_MANIFEST = SIMULATOR_RAW + "data/gw2/builds/{profession}/manifest.json
 HOSTS = ("snowcrows.com", "dps.report", "raw.githubusercontent.com")
 #: One request a second, whatever the host.
 GAP_SECONDS = 1.0
+#: Builds in a row whose page or log could not be downloaded before a pass gives up (block 43, section 3): the
+#: site is not answering - the old copy is kept and the next pass tries again.  Peu's rule (block 42, 1(b)).
+SILENT_BUILDS_GIVE_UP = 3
+#: What the site answers for a page that is gone: refused in plain words, never "not read yet" for ever.
+GONE = (404, 410)
 #: A plain User-Agent: who asks and why.
 USER_AGENT = "GW2Compass-rotations/1 (personal use; one read per game build)"
 #: The staging folder's name for the files that go into place when builds.json is adopted.
@@ -158,6 +163,27 @@ def _kept(path: Path, *, packed: bool = False) -> bytes | None:
     return gzip.decompress(data) if packed else data
 
 
+class WaitsFor(shapes.ShapeChanged):
+    """A page Compass reads, held up only by a dataset of the reference not on this PC yet (block 43, section 3: a
+    revenant's two legends need the game's legends list, api-legends): refused in plain words, and read again as
+    soon as the dataset is there - not at the next game build."""
+
+    def __init__(self, reason: str, dataset: str) -> None:
+        super().__init__(reason)
+        self.dataset = dataset
+
+
+def pick_list_counts(answered: list[Mapping[str, Any]], builds: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
+    """Every build of every pick list (the matched one with them), counted once: how many, how many read (a file),
+    how many Compass cannot read (a refusal written down) - block 43, section 3."""
+    slugs = {c["slug"] for entry in answered for c in entry.get("choices") or ()}
+    slugs |= {entry["matched"]["slug"] for entry in answered if entry.get("matched")}
+    read = {s for s in slugs if (builds.get(s) or {}).get("file")}
+    cannot = {s for s in slugs - read if (builds.get(s) or {}).get("cannot_read")}
+    return {"builds": len(slugs), "read": len(read), "cannot be read": len(cannot),
+            "not read yet": len(slugs - read - cannot)}
+
+
 class SnowCrowsRotationsSource(ReferenceSource):
     name = SOURCE_NAME
     kind = "http"
@@ -175,8 +201,12 @@ class SnowCrowsRotationsSource(ReferenceSource):
     refresh_on_game_build = True
     is_due_looks_upstream = False
     builder_version = build_module.MADE_BY
-    #: Pull the builds of a no-match character's elite specialisation too, so a pick on the game PC finds its
-    #: build read (the game PC's window is a viewer: a pick there cannot reach this PC's pass).
+    #: EVERY build of every character's pick list is read at a game update (block 43, section 3; his 241: "how would
+    #: this work when I'm on my laptop"), so no pick ever says "not read yet" on any PC and nothing has to travel - a
+    #: pick made on CHINO-DESKTOP never reaches this PC's pass.  False: rotation 1's set (the likeliest of each list,
+    #: his pick, the whole list of a character no build matches), for a test that wants it.
+    pull_every_choice = True
+    #: Rotation 1's switch inside that older set: the whole list of a character whose bar no build matches.
     pull_the_choices = True
 
     def __init__(self, http: HttpClient | None = None, *, puller: Puller | None = None,
@@ -238,10 +268,13 @@ class SnowCrowsRotationsSource(ReferenceSource):
         settings = store.settings
         reference = self._reference(settings)
         wanted = self._wanted(settings, said)
-        # A refusal waits for the next game build - or for newer code, which reads the page kept here again.
+        # A refusal waits for the next game build - or for newer code, which reads the page kept here again; a build
+        # that waited only for a dataset of the reference (the game's legends list, block 43 section 3) is read again
+        # as soon as that dataset is on this PC.
         refused = {slug for slug, b in (said.get("builds") or {}).items()
                    if b.get("refused_at_game_build") is not None and b.get("refused_at_game_build") == self.game_build
-                   and int(b.get("refused_by") or 0) >= build_module.MADE_BY}
+                   and int(b.get("refused_by") or 0) >= build_module.MADE_BY
+                   and not (b.get("waits_for") and (reference / str(b["waits_for"])).is_dir())}
         missing = [slug for slug, row in wanted.items()
                    if slug not in refused and not build_path(reference, row["profession"], slug).is_file()]
         if missing:
@@ -272,16 +305,15 @@ class SnowCrowsRotationsSource(ReferenceSource):
         return self._to_pull(answered)
 
     def _to_pull(self, answered: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Every build of every character's pick list (block 43, section 3; ``pull_every_choice``), the likeliest of
+        each list first; with ``pull_every_choice`` off, rotation 1's set as block 42 left it."""
         wanted: dict[str, dict[str, Any]] = {}
         for entry in answered:
             if entry.get("matched"):
                 wanted[entry["matched"]["slug"]] = dict(entry["matched"])
-            # The builds read stay as rotation 1 read them (block 42, section 2(b)): every character has its pick
-            # list now, but the list of a character whose bar matches a build is read at its likeliest (above) and
-            # at his pick; the whole list of a character no build matches, as before.
             for choice in entry.get("choices") or ():
-                if choice["slug"] == entry.get("pick") or (self.pull_the_choices and entry.get("specialisation")
-                                                           and not entry.get("matched")):
+                if self.pull_every_choice or choice["slug"] == entry.get("pick") or (
+                        self.pull_the_choices and entry.get("specialisation") and not entry.get("matched")):
                     wanted.setdefault(choice["slug"], dict(choice))
         if self.only is not None:
             wanted = {slug: row for slug, row in wanted.items() if slug in self.only}
@@ -296,7 +328,8 @@ class SnowCrowsRotationsSource(ReferenceSource):
         game_build = self.game_build
         puller = self._puller(settings)
         asked_before = puller.made
-        said: dict[str, Any] = {"made": 0, "kept": 0, "refused": [], "made_again": 0}
+        said: dict[str, Any] = {"made": 0, "kept": 0, "refused": [], "made_again": 0, "not_downloaded": []}
+        silent = 0
         live = _read_json(reference / DIRNAME / BUILDS_FILENAME)
         live = live if isinstance(live, Mapping) else {}
 
@@ -339,22 +372,56 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 builds[slug] = self._index(row, old, "read before, at this game build")
                 flags[slug] = (old.get("simulator") or {}).get("up_to_date")
                 continue
-            refused_here = (live.get("builds") or {}).get(slug, {}).get("refused_at_game_build") == game_build
+            before = (live.get("builds") or {}).get(slug) or {}
+            refused_here = before.get("refused_at_game_build") == game_build
+            if refused_here and int(before.get("refused_by") or 0) >= build_module.MADE_BY and not (
+                    before.get("waits_for") and (reference / str(before["waits_for"])).is_dir()):
+                # Refused at this game build by this code: carried over as it was, with no request - it is read again
+                # at the next game build (or as soon as the dataset it waits for is here), never at the next pass.
+                builds[slug] = dict(before)
+                continue
             try:
-                document, order = self._one(row, ref, puller, manifests, kept_dir, now, game_build,
-                                            offline=(old is not None and old.get("game_build") == game_build)
-                                            or refused_here)
+                try:
+                    document, order = self._one(row, ref, puller, manifests, kept_dir, now, game_build,
+                                                offline=(old is not None and old.get("game_build") == game_build)
+                                                or refused_here)
+                except HttpError as exc:
+                    if getattr(exc, "status", None) not in GONE:
+                        raise
+                    # The site answered that the page is gone: refused in plain words, like a page no reader reads.
+                    raise shapes.ShapeChanged(f"its page is not on the site any more ({exc.status})") from None
+            except HttpError as exc:
+                # One build not downloaded (block 43, section 3: a pass reads every build of every pick list, about
+                # 308 requests): that build alone is "not read yet" and asked for again at the next pass - three in a
+                # row and the site is not answering, so the pass gives up, its old copy kept, tried at the next pass.
+                silent += 1
+                said["not_downloaded"].append(f"{slug}: {exc}")
+                builds[slug] = (self._index(row, old, f"kept: the new read could not be downloaded ({exc})")
+                                if old is not None else
+                                {"slug": slug, "name": shapes.full_name(row), "profession": row["profession"],
+                                 "file": None, "said": f"not read yet: {exc}"})
+                if silent >= SILENT_BUILDS_GIVE_UP:
+                    raise RefreshError(f"{counted(silent, 'build')} in a row could not be downloaded: gave up after "
+                                       f"three in a row; tried again at the next pass (the last: {exc})") from None
+                continue
             except (shapes.ShapeChanged, RefreshError, ValueError) as exc:
+                silent = 0
                 said["refused"].append(f"{slug}: {exc}")
                 if old is not None:
                     builds[slug] = self._index(row, old, f"kept: the new read was refused ({exc})")
                 else:
+                    # Never silent (block 43, section 3): the reason, in the reader's own plain words, for the pick
+                    # list's row - "Compass cannot read this build's page: <reason>".
                     builds[slug] = {"slug": slug, "name": shapes.full_name(row), "profession": row["profession"],
-                                    "file": None, "said": f"refused: {exc}"}
-                # Read again at the next game build, never at the next pass: a refusal is not "nothing read yet".
+                                    "file": None, "said": f"refused: {exc}", "cannot_read": str(exc)}
+                # Read again at the next game build, never at the next pass: a refusal is not "nothing read yet" -
+                # but a build held up only by a dataset not on this PC yet is read again as soon as it is there.
                 builds[slug]["refused_at_game_build"] = game_build
                 builds[slug]["refused_by"] = build_module.MADE_BY
+                if isinstance(exc, WaitsFor):
+                    builds[slug]["waits_for"] = exc.dataset
                 continue
+            silent = 0
             out = nxt / row["profession"] / f"{slug}.json"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(json.dumps(document, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -367,17 +434,22 @@ class SnowCrowsRotationsSource(ReferenceSource):
         for entry in answered:
             for choice in entry.get("choices") or ():
                 choice["ready"] = choice["slug"] in ready
+                if not choice["ready"] and (builds.get(choice["slug"]) or {}).get("cannot_read"):
+                    choice["cannot_read"] = builds[choice["slug"]]["cannot_read"]
             if entry.get("matched"):
                 entry["matched"]["ready"] = entry["matched"]["slug"] in ready
         document = {"what": WHAT, "game_build": game_build, "made_at": now.isoformat(),
                     "characters_record": {"read_at": read_at, "file": Path(record_file).name if record_file else ""},
                     "list": {"url": BENCHMARKS_URL, "read_at": list_doc.get("read_at"), "rows": len(rows),
                              "game_build": list_doc.get("game_build")},
+                    # The pick lists' builds counted (block 43, section 3): the health page's refresh row says them -
+                    # "rotations: 154 builds, 131 read, 23 cannot be read".
+                    "counts": pick_list_counts(answered, builds),
                     "characters": answered, "builds": builds, "simulator_flags": flags,
                     # A pass a test or a truth limited to some builds says so: the others were never asked for.
                     "limited_to": sorted(self.only) if self.only is not None else None,
                     "this_pass": {"requests": puller.made - asked_before, "made": said["made"], "kept": said["kept"],
-                                  "refused": said["refused"]}}
+                                  "refused": said["refused"], "not_downloaded": said["not_downloaded"]}}
         self.last_pass = dict(document["this_pass"])
         staging.mkdir(parents=True, exist_ok=True)
         path = staging / BUILDS_FILENAME
@@ -402,6 +474,13 @@ class SnowCrowsRotationsSource(ReferenceSource):
             # Kept as it came before it is read: a page refused for its shape can be looked at without asking again.
             _keep(here / "page.html.gz", page_bytes, packed=True)
         page = shapes.build_page(page_bytes.decode("utf-8", "replace"))
+        if "heal" not in page["bar"] and page["bar"].get("legends"):
+            # A revenant's two legends, read into their skills with the game's legends list (block 43, section 3) -
+            # before the log is asked for: a page held up by the list costs no request beyond itself.
+            try:
+                page["bar"] = ref.legend_bar(page["bar"]["legends"])
+            except LookupError as exc:
+                raise WaitsFor(str(exc).strip('"\''), "api-legends") from None
         sources["log"] = f"https://dps.report/{page['log']}"
         sources["log_json"] = LOG_JSON_URL.format(permalink=page["log"])
         log_bytes = _kept(here / "log.json.gz", packed=True) if offline else None
@@ -490,5 +569,5 @@ class SnowCrowsRotationsSource(ReferenceSource):
         shutil.rmtree(nxt, ignore_errors=True)
 
 
-__all__ = ["SnowCrowsRotationsSource", "Puller", "BENCHMARKS_URL", "LOG_JSON_URL", "SIMULATOR_RAW",
-           "SIMULATOR_MANIFEST", "HOSTS", "GAP_SECONDS", "USER_AGENT"]
+__all__ = ["SnowCrowsRotationsSource", "Puller", "WaitsFor", "pick_list_counts", "BENCHMARKS_URL", "LOG_JSON_URL",
+           "SIMULATOR_RAW", "SIMULATOR_MANIFEST", "HOSTS", "GAP_SECONDS", "USER_AGENT"]

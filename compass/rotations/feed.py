@@ -33,8 +33,8 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..everywhere import (HOLDINGS_NOT_READ, NONE_HELD, NO_ROTATIONS_YET, NOT_IN_THE_CHARACTERS_RECORD,
-                          PICK_A_BUILD, ROTATION_NOT_READ_YET)
+from ..everywhere import (CANNOT_READ_THE_PAGE, HOLDINGS_NOT_READ, NONE_HELD, NO_ROTATIONS_YET,
+                          NOT_IN_THE_CHARACTERS_RECORD, PICK_A_BUILD, ROTATION_NOT_READ_YET)
 from . import build_path, builds_path
 from .match import ADDON_SETTINGS, PICKS_KEY
 
@@ -118,9 +118,19 @@ class RotationPart:
             said["reason"] = NOT_IN_THE_CHARACTERS_RECORD.format(name=character)
             return said
         index = builds.get("builds") or {}
-        # His pick list, always, in builds.json's order - the builds his bar matches first (block 42, section 2(b)).
+
+        def cannot(slug: Any) -> str:
+            """"Compass cannot read this build's page: <reason>" for a build of the list no reader reads, never
+            silent (block 43, section 3); "" for every other."""
+            found = index.get(slug) or {}
+            reason = "" if found.get("file") else str(found.get("cannot_read") or "")
+            return CANNOT_READ_THE_PAGE.format(reason=reason) if reason else ""
+
+        # His pick list, always, in builds.json's order - the builds his bar matches first (block 42, section 2(b));
+        # a build of it Compass cannot read says so on its own row (block 43, section 3).
         said["choices"] = [{"slug": c.get("slug"), "name": c.get("name"),
-                            "ready": bool((index.get(c.get("slug")) or {}).get("file"))}
+                            "ready": bool((index.get(c.get("slug")) or {}).get("file")),
+                            **({"says": cannot(c.get("slug"))} if cannot(c.get("slug")) else {})}
                            for c in entry.get("choices") or ()]
         # HIS PICK decides the build, never the match: no pick, no strip.
         pick = self._picks().get(str(entry.get("character"))) or entry.get("pick")
@@ -131,9 +141,10 @@ class RotationPart:
             return said
         document = self.files.read(build_path(self.reference, str(chosen.get("profession")), str(chosen.get("slug"))))
         if not isinstance(document, Mapping):
-            said["reason"] = ROTATION_NOT_READ_YET.format(build=chosen.get("name"))
+            said["reason"] = cannot(chosen.get("slug")) or ROTATION_NOT_READ_YET.format(build=chosen.get("name"))
             return said
         said["build"] = {"slug": document.get("slug"), "name": document.get("name"), "picked": picked,
+                         "loop_kind": document.get("loop_kind") or "loop",
                          "profession": document.get("profession"), "specialisation": document.get("specialisation"),
                          "dps": (document.get("log") or {}).get("dps"), "game_build": document.get("game_build"),
                          "log": (document.get("sources") or {}).get("log"), "page": (document.get("sources") or {}).get("page")}

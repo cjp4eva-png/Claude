@@ -137,6 +137,11 @@
    "note": "The worlds and their names, added in block 40 (section 5): his account names his world by its id alone, and the WvW match is read by that id. Not on disk when this floor was set; 20 catches an empty or broken pull."
   },
   {
+   "name": "api-legends",
+   "minimum": 8,
+   "note": "The revenant's legends, added in block 43 (section 3): a revenant's build page writes its bar as two legends' stances, read into their heal, utilities and elite with this list. Eight on 2026-10-02 (the one live read of block 43: Legend1 to Legend8); fewer is a broken pull."
+  },
+  {
    "name": "api-dungeons",
    "minimum": 8,
    "note": "The eight dungeons and their paths; the account's own answer is a path id."

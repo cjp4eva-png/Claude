@@ -78,6 +78,7 @@ class Reference:
         self._professions: dict[str, dict[str, Any]] | None = None
         self._specs: dict[int, dict[str, Any]] | None = None
         self._stats: dict[int, dict[str, Any]] | None = None
+        self._legends: dict[int, dict[str, Any]] | None = None
 
     # -- the datasets ----------------------------------------------------------
 
@@ -107,6 +108,32 @@ class Reference:
             found = sorted(folder.glob("*.jsonl")) if folder.is_dir() else []
             self._stats = {int(r["id"]): r for r in _rows(found[0])} if found else {}
         return self._stats
+
+    @property
+    def legends(self) -> dict[int, dict[str, Any]]:
+        """The game's legends list (api-legends; block 43, section 3) by each legend's stance skill: its heal, its
+        three utilities, its elite."""
+        if self._legends is None:
+            self._legends = {int(r["swap"]): r for r in _rows(self.root / "api-legends" / "legends.jsonl")
+                             if r.get("swap")}
+        return self._legends
+
+    def legend_bar(self, stances: Iterable[int]) -> dict[str, Any]:
+        """A revenant's bar from its two legends' stance skills (the page writes no bar of five): the first legend's
+        heal, utilities and elite as the bar, and both legends with theirs - a legend's skills sit in the same keys
+        whichever legend is up.  Raises LookupError, in plain words, when the legends list is not read or lacks one."""
+        stances = [int(s) for s in stances]
+        if not self.legends:
+            raise LookupError("the game's legends list is not read on this PC yet (the refresh job reads api-legends)")
+        missing = [s for s in stances if s not in self.legends]
+        if missing:
+            raise LookupError(f"the game's legends list has no legend whose stance is skill {missing[0]}")
+        legends = [{"legend": str(self.legends[s].get("id") or ""), "stance": s,
+                    "heal": int(self.legends[s]["heal"]), "utilities": [int(u) for u in self.legends[s]["utilities"]],
+                    "elite": int(self.legends[s]["elite"])} for s in stances]
+        first = legends[0]
+        return {"heal": first["heal"], "utilities": list(first["utilities"]), "elite": first["elite"],
+                "legends": legends}
 
     def items(self, ids: Iterable[int]) -> dict[int, dict[str, Any]]:
         """The items named, read from the items file once (74,283 rows, half a second)."""
@@ -174,6 +201,14 @@ class Reference:
             on_bar[utility] = f"utility{index + 1}"
         if bar.get("elite"):
             on_bar[int(bar["elite"])] = "elite"
+        # A revenant's two legends (block 43, section 3): each one's heal, utilities and elite in the same keys.
+        for legend in bar.get("legends") or ():
+            if not isinstance(legend, Mapping):
+                continue
+            on_bar.setdefault(int(legend["heal"]), "heal")
+            for index, utility in enumerate(list(legend.get("utilities") or ())[:3]):
+                on_bar.setdefault(int(utility), f"utility{index + 1}")
+            on_bar.setdefault(int(legend["elite"]), "elite")
         if skill_id in on_bar:
             return on_bar[skill_id], ""
         for held, slot in on_bar.items():

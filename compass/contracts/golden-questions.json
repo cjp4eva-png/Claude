@@ -587,14 +587,14 @@
   },
   {
    "id": "every-character-has-its-build-or-its-sentence",
-   "asks": "Has every character of the newest characters record its pick list of Snow Crows builds - the build its bar matches first - or the sentence that none exists to pick, and is every build read timed by its own benchmark log?",
-   "answer": "yes: every character answered with its ordered pick list or the sentence, the likeliest build of each read, each loop timed by its own log",
-   "source": "reference/rotations/builds.json and the build files (rotation 1; block 42, section 2(b))",
+   "asks": "Has every character of the newest characters record its pick list of Snow Crows builds - the build its bar matches first - or the sentence that none exists to pick, is every build of every pick list read or refused with its reason, and is every build read timed by its own benchmark log?",
+   "answer": "yes: every character answered with its ordered pick list or the sentence; rotations: every build of the pick lists counted, read or cannot be read; each build read timed by its own log, every other with its reason",
+   "source": "reference/rotations/builds.json and the build files (rotation 1; block 42, section 2(b); block 43, section 3)",
    "needs": [
     "snowcrows-rotations"
    ],
    "after_adoption": false,
-   "note": "His pick decides a character's build, never the match (his 167 of 1 October): the match only orders the list. A count of characters can hold while a list lost its order, the likeliest build's file is missing or a loop lost its times; this asks the files themselves. It waits until the refresh job has read the rotations on this PC."
+   "note": "His pick decides a character's build, never the match (his 167 of 1 October): the match only orders the list. Since block 43 (his 241: every build of every pick list read at a game update, so no pick ever says 'not read yet') a build of a list is read, or refused with the reader's reason ('Compass cannot read this build's page: ...'). A count of characters can hold while a list lost its order, a build was skipped without a word, or a loop lost its times; this asks the files themselves. It waits until the refresh job has read the rotations on this PC, and while builds.json is older code's (no counts)."
   }
  ]
 }
