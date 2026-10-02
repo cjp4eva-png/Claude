@@ -104,10 +104,32 @@ class ARowsOwnVerbTests(unittest.TestCase):
                   "salvaged"), ("used: it went into the Mystic Forge", "used", "used"),
                  ("bought 100 on the trading post · 1g each", "purchase", "bought"), ("sold to a vendor", "sale", "sold"),
                  ("spent 1,250 Ursus Oblige", "spent", "spent"),
-                 ("the feed does not say where it came from", "currency", "currency"),
+                 ("the feed does not say where it came from", "currency", "currency changes"),
+                 ("the feed does not say where it came from", "coin", "coin changes"),
+                 ("not a drop · moved", "move", "moves"),
+                 ("taken out of your bags", "taken out", "taken out"),
                  ("opened: Bava Nisos: Commander's Choice Chest", "currency", "opened")]
         for says, kind, verb in cases:
             self.assertEqual(verb, own_verb(SimpleNamespace(get={"from": says, "section": kind}.get)), says)
+
+
+class TheKindsWithNoVerbAreSaidInWordsTests(unittest.TestCase):
+    """Block 43, section 1(a) (his 202): the drop answer said "971 currency, 103 used, 93 coin" for 20 September -
+    the bare kinds of the rows whose words carry no verb.  They are "currency changes" and "coin changes" now."""
+
+    def test_the_currency_and_coin_lines_are_changes(self) -> None:
+        rows = ([a_row("Karma", "currency", "the feed does not say where it came from")] * 5
+                + [a_row("Box of Lab Equipment", "used", "opened: it gave Coin")] * 2
+                + [a_row("Coin", "coin", "the feed does not say where it came from")] * 3)
+        spoken, _ = asked(TheTab(rows), day="2026-09-20")
+        self.assertIn("It also has 10 other lines: 5 currency changes, 3 coin changes, 2 opened.", spoken)
+        self.assertNotIn("5 currency,", spoken)
+        self.assertEqual([], words.problems(spoken))
+
+    def test_one_change_is_still_counted_by_its_words(self) -> None:
+        spoken, _ = asked(TheTab([a_row("Karma", "currency", "the feed does not say where it came from")]),
+                          day="2026-09-20")
+        self.assertIn("It also has 1 other line: 1 currency change.", spoken)
 
 
 if __name__ == "__main__":

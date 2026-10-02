@@ -1577,11 +1577,18 @@ class LookUps:
 _FIRST_WORD_VERBS = frozenset({"bought", "sold", "spent", "moved", "dropped", "swapped", "salvaged", "forged",
                                "crafted", "made", "listed", "collected", "opened", "used"})
 
+#: What a row whose own words carry no verb is counted as, by its kind (block 43, section 1(a); his 202): "971
+#: currency changes" and "93 coin changes", never the bare kind ("971 currency", "93 coin").  A move row's words are
+#: "not a drop · moved", so it is counted as one of the "moves".  A kind not named here is said as it is.
+KIND_WORDS: dict[str, str] = {"currency": "currency changes", "coin": "coin changes", "move": "moves"}
+#: ...and one of them: "1 currency change".
+_ONE_OF: dict[str, str] = {"currency changes": "currency change", "coin changes": "coin change", "moves": "move"}
+
 
 def own_verb(row: Mapping[str, Any]) -> str:
     """The verb a row of the Drops tab says itself with (block 40, section 1d): "opened" of "opened: it gave Ursus
-    Oblige", "used" of "used: it went into the Mystic Forge", "bought" of "bought 100 on the trading post"; the row's
-    kind where its words carry no verb ("the feed does not say where it came from")."""
+    Oblige", "used" of "used: it went into the Mystic Forge", "bought" of "bought 100 on the trading post"; where its
+    words carry no verb ("the feed does not say where it came from"), its kind's words: "currency changes"."""
     said = str(row.get("from") or "").strip()
     head, colon, _ = said.partition(": ")
     if colon and head.isalpha():
@@ -1589,7 +1596,8 @@ def own_verb(row: Mapping[str, Any]) -> str:
     first = said.split(" ", 1)[0] if said else ""
     if first in _FIRST_WORD_VERBS:
         return first
-    return str(row.get("section") or row.get("kind") or "other")
+    kind = str(row.get("section") or row.get("kind") or "other")
+    return KIND_WORDS.get(kind, kind)
 
 
 def _by_their_own_verbs(rows: Iterable[Mapping[str, Any]]) -> str:
@@ -1600,7 +1608,8 @@ def _by_their_own_verbs(rows: Iterable[Mapping[str, Any]]) -> str:
     for row in rows:
         verb = own_verb(row)
         counts[verb] = counts.get(verb, 0) + 1
-    said = [f"{n:,} {verb}" for verb, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    said = [f"{n:,} {_ONE_OF.get(verb, verb) if n == 1 else verb}"
+            for verb, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
     shown, rest = said[:words.MOST_LISTED], len(said) - words.MOST_LISTED
     return ", ".join(shown) + (f" and {rest:,} more" if rest > 0 else "")
 
