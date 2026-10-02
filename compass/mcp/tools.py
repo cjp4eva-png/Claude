@@ -57,6 +57,10 @@ QUESTION = {"type": "string",
 #: The tools that ask the game's own servers - the world beyond Compass.
 ASK_THE_GAME = frozenset({"account", "item", "trades", "market", "unlock", "story", "game_api"})
 
+#: Every tool's description ends with how to get every row (block 42, section 3): one sentence, the same for all.
+EVERY_ROW = ("An answer with more rows than one page says 'Rows N to M of T' (and rows_shown) - ask again with "
+             "start=M+1 until every row is read; a total it says is always over every row, never the page.")
+
 
 def with_question(schema: Mapping[str, Any]) -> dict[str, Any]:
     """A tool's arguments with the optional ``question`` beside its own."""
@@ -204,13 +208,29 @@ class Questions:
     # -- the list ------------------------------------------------------------
 
     def tools(self) -> list[Tool]:
-        """Every tool, each taking the optional question in his own words."""
+        """Every tool, each taking the optional question in his own words - and the two arguments of paging, in the
+        one shared place every tool goes through (block 42, section 3: compass.mcp.paging): each tool answers with
+        every row it found, and the page is cut here."""
+        from .paging import paging, with_paging
+
         found = self._nine() + self._broad()
+        size = self.rows_per_answer
         for tool in found:
-            tool.input_schema = with_question(tool.input_schema)
+            tool.input_schema = with_paging(with_question(tool.input_schema), size)
+            tool.handler = paging(tool.handler, lambda: size)
+            tool.description = f"{tool.description.rstrip()} {EVERY_ROW}"
             # The look-ups that ask the game's own servers say so (openWorldHint).
             tool.open_world = tool.name in ASK_THE_GAME
         return found
+
+    @property
+    def rows_per_answer(self) -> int:
+        """The page: door.rows_per_answer of his settings (gw2api.settings, its default measured to fit)."""
+        from gw2api.settings import DEFAULT_ROWS_PER_ANSWER
+
+        settings = self.health_settings if self.health_settings is not None else getattr(self.world, "his", None)
+        door = getattr(settings, "door", None)
+        return max(1, int(getattr(door, "rows_per_answer", DEFAULT_ROWS_PER_ANSWER) or DEFAULT_ROWS_PER_ANSWER))
 
     def _broad(self) -> list[Tool]:
         """The broad look-ups of phone 1: few tools, each able to reach a whole part of his account."""

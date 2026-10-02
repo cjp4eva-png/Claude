@@ -35,7 +35,8 @@ LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 SERVER_NAME = "compass"
 SERVER_TITLE = "GW2 Compass"
-SERVER_VERSION = "11"
+#: Raised when the tools a client sees change: "12" with block 42 (section 3: start and rows on every tool).
+SERVER_VERSION = "12"
 
 INSTRUCTIONS = (
     "GW2 Compass knows the owner's Guild Wars 2 account: everything the game's servers say about it "
@@ -46,7 +47,9 @@ INSTRUCTIONS = (
     "whole, 'unlock' for what a thing still needs, 'story' for story progress, 'game_api' for any other "
     "address. Every answer has 'spoken', plain words to say aloud, and 'rows', the lines behind them; "
     "read the spoken part to him first, and say where it came from and how old it is. Always pass his "
-    "question word for word in 'question'. Every tool only reads; nothing here changes his account, "
+    "question word for word in 'question'. An answer that leaves rows out says 'Rows N to M of T' and carries "
+    "rows_shown: ask again with start=M+1 to read on, and never add up a page as if it were the whole - a "
+    "total an answer says is always over every row. Every tool only reads; nothing here changes his account, "
     "his projects or his files.")
 
 #: The caching hints the current revision requires on a list's result (the
@@ -155,19 +158,25 @@ def tool_result(answer: Mapping[str, Any], *, failed: bool = False) -> dict[str,
 
 
 def fitted(answer: Mapping[str, Any], most: int = MOST_ANSWER_CHARACTERS) -> dict[str, Any]:
-    """The answer, with rows left off the end until it fits what the client takes; says how many."""
+    """The answer, with rows left off the end until it fits what the client takes; says how many - in
+    ``rows_left_out``, in ``rows_shown`` and in the spoken part (compass.mcp.paging.refitted; block 42, section 3).
+    The last guard: the page size (door.rows_per_answer) is measured to fit, so this cuts only what that missed."""
     said = dict(answer)
     text = json.dumps(said, ensure_ascii=False, default=str)
     rows = list(said.get("rows") or [])
     if len(text) <= most or not rows:
         return said
+    from .paging import refitted
+
     left_out = 0
     while rows and len(text) > most:
         drop = max(1, len(rows) // 4) if len(text) > 2 * most else 1
         rows = rows[:-drop]
         left_out += drop
+        said = dict(answer)
         said["rows"] = rows
         said["rows_left_out"] = int(answer.get("rows_left_out") or 0) + left_out
+        said = refitted(said, left_out)
         text = json.dumps(said, ensure_ascii=False, default=str)
     return said
 

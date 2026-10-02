@@ -201,6 +201,9 @@
     "arcdps_ini": null,
     "add_new_creatures": null
   },
+  "door": {
+    "rows_per_answer": 500
+  },
   "graph": {
     "currency_values": {}
   }

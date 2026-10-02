@@ -76,6 +76,15 @@ DEFAULT_RAW_DAYS = 14
 BOOK_LEVELS_MEASURED = ("Measured 2026-09-24 on his own books with tools/measure_book_walk.py: the deepest walk "
                         "was 265 levels, buying 935 Reclaimed Torch for Astralaria; twice that is 530, past the "
                         "cap of 200 - so 200.")
+#: How many rows one answer of the phone's door carries - a page (block 42, section 3; THE list item 190): the most
+#: trade rows that fit one answer with room, measured on his own trades by tools/measure_rows_per_answer.py; its words
+#: say when and what set it.  door.rows_per_answer overrides it.
+DEFAULT_ROWS_PER_ANSWER = 500
+ROWS_PER_ANSWER_MEASURED = ("Measured 2026-10-02 on a copy of his own trades with tools/measure_rows_per_answer.py: "
+                            "28,647 buys over 730 days, every page of the walk serialised as the protocol does - a "
+                            "page of 500 rows is at most 52,244 characters a copy (the first page 43,254, about 81 "
+                            "a row), under 54,000, the protocol's 60,000 a copy less 10% room; 550 rows came to "
+                            "55,111 - so 500.  Twice over, as an answer travels: 104,488 of the client's 150,000.")
 #: Where the hand-obtained files (Mystic Crafting DB, wardrobe JSON, event
 #: schedule) live.  The operator keeps them on the NAS; note the space.
 DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
@@ -549,6 +558,13 @@ OPTIONS: tuple[Option, ...] = (
            "closes - never while it runs, a backup kept (the newest two), the file read back after the "
            "write. Leave it empty: on where you play (a PC that views), off on DEDICATED-PC. false turns "
            "it off; true turns it on."),
+    Option("door.rows_per_answer", WHOLE, DEFAULT_ROWS_PER_ANSWER,
+           "How many rows one answer of the phone's door carries at most - a page. Every question takes "
+           "'start' and 'rows' to read the rest page by page, and an answer that leaves rows out always says "
+           "so: 'Rows 1 to 500 of 28,645; ask again with start=501 for the next.' Totals are always worked "
+           "out over every row, never a page. The default is the most trade rows that fit one answer the "
+           "phone's assistant takes, measured on your own trades; a smaller number gives shorter answers, a "
+           "larger one is still cut to fit (and the answer says so)."),
     Option("graph.currency_values", CURRENCY_NUMBER_MAP, {},
            "Manual gold values for wallet currencies, in copper per unit, by currency name "
            "(for example {\"Karma\": 0.02}). Overrides the rate the program derives from the "
@@ -1045,6 +1061,13 @@ class KarmaSettings:
     add_new_creatures: bool | None = None
 
 
+@dataclass(frozen=True)
+class DoorSettings:
+    """The phone's door (block 42, section 3): how many rows one answer carries - a page."""
+
+    rows_per_answer: int = DEFAULT_ROWS_PER_ANSWER
+
+
 def _inside_by_text(path: str, folder: str) -> bool:
     """By the paths as written, never a look at the disk: a share that does not
     answer must not hang reading a settings file."""
@@ -1077,6 +1100,7 @@ class Settings:
     window: WindowSettings = field(default_factory=WindowSettings)
     viewer: ViewerSettings = field(default_factory=ViewerSettings)
     karma: KarmaSettings = field(default_factory=KarmaSettings)
+    door: DoorSettings = field(default_factory=DoorSettings)
     #: Never logged, never printed, never included in an error message.
     api_key: str | None = None
     #: Where the key came from, for the status line.  Not the key itself.
@@ -1288,11 +1312,21 @@ def settings_from_values(
                             arcdps_ini=expand_path(str(values["karma.arcdps_ini"]), env)
                             if values["karma.arcdps_ini"] else "",
                             add_new_creatures=values["karma.add_new_creatures"]),
+        door=DoorSettings(rows_per_answer=_rows_per_answer(values["door.rows_per_answer"], source)),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,
     )
     return settings
+
+
+def _rows_per_answer(value: Any, source: str) -> int:
+    """door.rows_per_answer: a page of at least one row."""
+    if int(value) < 1:
+        raise SettingsError(f"{source}: door.rows_per_answer is {value}; a page holds at least 1 row.",
+                            f"Set it to a whole number of 1 or more, or leave it out for {DEFAULT_ROWS_PER_ANSWER}.",
+                            path=source)
+    return int(value)
 
 
 #: While this names a folder, every path a settings file resolves to must lie inside it,

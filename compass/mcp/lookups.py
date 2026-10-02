@@ -34,11 +34,9 @@ from . import words
 from .live import GameServers, Reading
 from .names import Names, SEARCHED, plain_key
 
-#: The most rows one answer carries.  Claude's connector takes about 150,000
-#: characters a result (claude.com/docs/connectors/building, read 27 September);
-#: the answer travels twice (as text and as structured content), and the protocol
-#: layer trims it to fit whatever this says.
-MOST_ROWS = 300
+#: Every look-up answers with ALL its rows; the page is cut in the one shared place every tool goes through
+#: (compass.mcp.paging, block 42 section 3: "start" and "rows", "rows_shown" from/to/of, the page size the setting
+#: door.rows_per_answer) - the 300-row cut that stood here (MOST_ROWS) went, and protocol.fitted stays the last guard.
 
 
 def _now() -> _dt.datetime:
@@ -101,6 +99,27 @@ def _counted(n: int, noun: str, plural: str = "") -> str:
     return f"{n:,} {noun if n == 1 else (plural or noun + 's')}"
 
 
+#: Where a trade row comes from, said once per answer rather than on every row (block 42, section 3).
+ROWS_FROM = ("a row marked from=servers is one the game's servers listed (their newest 200 trades a side, within "
+             "their 90 days); every other row is Compass's own record of your trades")
+
+
+def _zulu(moment: _dt.datetime) -> str:
+    """A trade's moment as an ISO time in UTC, "2026-09-30T14:22:31Z": the same moment, fewer characters."""
+    taken = moment if moment.tzinfo else moment.replace(tzinfo=_dt.timezone.utc)
+    return taken.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _kinds_of(side: str) -> tuple[str, ...]:
+    """The sides a trades question asks: "bought", "sold" or both, in the words he may use."""
+    side = (side or "both").strip().lower()
+    if side in ("bought", "buys", "buy", "purchases", "purchased"):
+        return ("bought",)
+    if side in ("sold", "sells", "sell", "sales"):
+        return ("sold",)
+    return ("bought", "sold")
+
+
 def _answer(spoken: list[str], rows: list[dict[str, Any]], readings: Sequence[Reading] = (),
             read: Mapping[str, Any] | None = None, **more: Any) -> dict[str, Any]:
     """Words first, rows second, where it came from last - through the shared rules for listening."""
@@ -113,10 +132,8 @@ def _answer(spoken: list[str], rows: list[dict[str, Any]], readings: Sequence[Re
     stamp = dict(read or {})
     if readings:
         stamp["from"] = [r.stamp() for r in readings if r is not None]
-    shown = rows[:MOST_ROWS]
-    if len(rows) > MOST_ROWS:
-        more.setdefault("rows_not_shown", len(rows) - MOST_ROWS)
-    return answer(parts[:6], shown, stamp, **more)
+    # Every row: the shared paging (compass.mcp.paging) cuts the page and says what it left out.
+    return answer(parts[:6], rows, stamp, **more)
 
 
 # ------------------------------------------------------------------- areas --
@@ -1049,6 +1066,62 @@ class LookUps:
 
     # -- (d) his trades ----------------------------------------------------------------------
 
+    def _trades_of(self, kinds: Sequence[str], since: _dt.datetime, until: _dt.datetime | None,
+                   wanted: Any = None) -> tuple[list[dict[str, Any]], list[Reading]]:
+        """EVERY finished trade of his in the range, of the sides asked (block 42, sections 3 to 5): the game's
+        servers for their newest page (200 a side, within its 90 days), Compass's own record of his trades (the
+        ledger the recorder keeps, every trade it ever saw) for the rest - each trade once, the record's copy of a
+        trade the servers listed left out by its transaction id (which never leaves this function).  Without his key
+        the record answers the whole history itself.  ``wanted``: an item filter (``item_id -> bool``) or None.
+
+        Each trade: {"section": "bought"|"sold", "item_id", "quantity", "each", "when"} - "from": "servers" only on a
+        trade the game's servers listed; "when" ISO in UTC ("...Z")."""
+        ledger = None
+        rows: list[dict[str, Any]] = []
+        readings: list[Reading] = []
+        for kind, address in (("bought", "commerce/transactions/history/buys"),
+                              ("sold", "commerce/transactions/history/sells")):
+            if kind not in kinds:
+                continue
+            reading = self.read(address, {"page_size": "200"})
+            readings.append(reading)
+            seen_ids: set[str] = set()
+            seen_keys: set[tuple[Any, ...]] = set()
+            live = reading.source == "servers"
+            for t in reading.value or []:
+                if not isinstance(t, Mapping):
+                    continue
+                if wanted is not None and not wanted(t.get("item_id")):
+                    continue
+                when = _parse(t.get("purchased") or t.get("created"))
+                if when is None or when < since or (until is not None and when > until):
+                    continue
+                if t.get("id") is not None:
+                    seen_ids.add(str(t["id"]))
+                seen_keys.add((t.get("item_id"), t.get("price"), t.get("quantity"), when))
+                row = {"section": kind, "item_id": t.get("item_id"), "quantity": t.get("quantity"),
+                       "each": t.get("price"), "when": _zulu(when)}
+                if live:
+                    row["from"] = "servers"
+                rows.append(row)
+            if live:
+                # Older than the servers' first page, and older than the game's 90 days: Compass's own record.
+                ledger = ledger or self.state.snapshot()[1]
+                for trades in ledger.history.values():
+                    for t in trades:
+                        if t.source != "api" or t.kind != ("history_buy" if kind == "bought" else "history_sell"):
+                            continue
+                        if t.at is None or t.at < since or (until is not None and t.at > until):
+                            continue
+                        if wanted is not None and not wanted(t.item_id):
+                            continue
+                        if (t.key and str(t.key) in seen_ids) or (t.item_id, t.unit_price, t.quantity, t.at) in seen_keys:
+                            continue
+                        rows.append({"section": kind, "item_id": t.item_id, "quantity": t.quantity,
+                                     "each": t.unit_price, "when": _zulu(t.at)})
+        rows.sort(key=lambda r: str(r["when"]), reverse=True)
+        return rows, readings
+
     def trades(self, item: str = "", side: str = "both", days: int = 30) -> dict[str, Any]:
         side = (side or "both").lower()
         item_id = None
@@ -1058,59 +1131,35 @@ class LookUps:
                 return problem
             item_id = found.id
         since = _now() - _dt.timedelta(days=max(1, int(days or 30)))
-        readings, rows = [], []
-        for kind, address in (("bought", "commerce/transactions/history/buys"),
-                              ("sold", "commerce/transactions/history/sells")):
-            if side not in ("both", kind, "buys" if kind == "bought" else "sells",
-                            "buy" if kind == "bought" else "sell"):
-                continue
-            reading = self.read(address, {"page_size": "200"})
-            readings.append(reading)
-            seen = set()
-            for t in reading.value or []:
-                if not isinstance(t, Mapping):
-                    continue
-                if item_id is not None and t.get("item_id") != item_id:
-                    continue
-                when = _parse(t.get("purchased") or t.get("created"))
-                if when is None or when < since:
-                    continue
-                key = (t.get("item_id"), t.get("price"), t.get("quantity"), t.get("purchased"))
-                seen.add(key)
-                rows.append({"section": kind, "item_id": t.get("item_id"), "item": self.item_name(t.get("item_id")),
-                             "quantity": t.get("quantity"), "each": t.get("price"),
-                             "when": (t.get("purchased") or t.get("created"))})
-            if reading.source == "servers":
-                # Older than the first page, and older than the game's 90 days: Compass's own record.
-                ledger = self.state.snapshot()[1]
-                for trades in ([ledger.transactions(item_id)] if item_id is not None else ledger.history.values()):
-                    for t in trades:
-                        if t.source != "api" or (t.kind != ("history_buy" if kind == "bought" else "history_sell")):
-                            continue
-                        if t.at is None or t.at < since:
-                            continue
-                        key = (t.item_id, t.unit_price, t.quantity, t.at.isoformat())
-                        if any(k[:3] == key[:3] and _parse(k[3]) == t.at for k in seen):
-                            continue
-                        rows.append({"section": kind, "item_id": t.item_id, "item": self.item_name(t.item_id),
-                                     "quantity": t.quantity, "each": t.unit_price, "when": t.at.isoformat(),
-                                     "from": "Compass's record"})
-        rows.sort(key=lambda r: str(r["when"]), reverse=True)
+        kinds = _kinds_of(side)
+        rows, readings = self._trades_of(kinds, since, None, None if item_id is None else (lambda i: i == item_id))
         spoken = []
         for kind in ("bought", "sold"):
             mine = [r for r in rows if r["section"] == kind]
             if not mine:
                 continue
+            # Summed over EVERY trade of the range, before any page is cut (block 42, section 3).
             units = sum(int(r["quantity"] or 0) for r in mine)
             spent = sum(int(r["quantity"] or 0) * int(r["each"] or 0) for r in mine)
             if item_id is not None:
-                what = f"{units:,} {mine[0]['item']}"
+                what = f"{units:,} {self.item_name(item_id)}"
             else:
                 what = f"{units:,} of {_counted(len({r['item_id'] for r in mine}), 'different item')}"
             spoken.append(f"In the last {days} days you {kind} {what} for {words.gold(spent)} in all")
         if not spoken:
             spoken = [f"No trades{' of ' + item if item else ''} in the last {days} days"]
-        return _answer(spoken, rows, readings, trades=len(rows))
+        return self._trade_rows_answer(spoken, rows, readings, kinds)
+
+    def _trade_rows_answer(self, spoken: list[str], rows: list[dict[str, Any]], readings: Sequence[Reading],
+                           kinds: Sequence[str], **more: Any) -> dict[str, Any]:
+        """The trades' rows, lean (block 42, section 3): the side said once when one is asked, the item's name once
+        per page in the answer's "items" (compass.mcp.paging), and "from": "servers" only where the servers listed it
+        - every other row is Compass's own record, said once in "rows_from"."""
+        if len(kinds) == 1:
+            rows = [{k: v for k, v in r.items() if k != "section"} for r in rows]
+            more["side"] = kinds[0]
+        names = {i: self.item_name(i) for i in {r.get("item_id") for r in rows} if i is not None}
+        return _answer(spoken, rows, readings, trades=len(rows), rows_from=ROWS_FROM, _names=names, **more)
 
     # -- (e) the market ----------------------------------------------------------------------
 
@@ -1627,4 +1676,4 @@ def _plain_sentence(area: str, rows: list[dict[str, Any]], readings: Sequence[Re
     return f"Your {area}: {_counted(len(rows), 'line')}"
 
 
-__all__ = ["LookUps", "AREA_WORDS", "area_of", "said_from", "achievement_row", "achievement_sentence", "MOST_ROWS"]
+__all__ = ["LookUps", "AREA_WORDS", "area_of", "said_from", "achievement_row", "achievement_sentence"]
