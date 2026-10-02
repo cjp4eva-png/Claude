@@ -214,6 +214,31 @@ class TheWarmingTests(unittest.TestCase):
         self.assertEqual({"done": 0, "days": 3}, world.drops_warming(), "said at once, never after the flips")
         state.go.set()
 
+    def test_the_data_is_not_in_until_the_warming_is_said(self) -> None:
+        """The state's own flag is up while the days to warm are still being named: the door is not loaded then, so a
+        question waits (or hears "still loading") and never slips through to judge every day itself."""
+        kept = a_folder(self) / "door" / "judged"
+        world, state = self.a_world(kept)
+        naming, named = threading.Event(), threading.Event()
+        days = state.recorded_drop_days
+
+        def slowly() -> list[str]:
+            naming.set()
+            named.wait(10)
+            return days()
+
+        state.recorded_drop_days = slowly
+        world.start()
+        self.assertTrue(naming.wait(10))
+        self.assertTrue(state.loaded, "the state's own flag is up")
+        self.assertFalse(world.loaded, "...but the door has not said its data is in")
+        self.assertIsNone(world.drops_warming())
+        named.set()
+        self.assertTrue(world.wait_ready(10))
+        self.assertTrue(world.loaded)
+        self.assertEqual({"done": 0, "days": 3}, world.drops_warming())
+        state.go.set()
+
     def test_a_start_that_finds_the_days_kept_by_this_code_warms_nothing(self) -> None:
         kept = a_folder(self) / "door" / "judged"
         self.assertEqual("made", keep_for_this_code(kept))       # an earlier start of this code made it

@@ -495,7 +495,9 @@ class World:
 
     @property
     def loaded(self) -> bool:
-        return bool(self.state is not None and getattr(self.state, "loaded", False))
+        """The data is in AND said to be in: the state's own flag goes up inside its load, a moment before the door
+        has said what it warms (block 43, section 4) - a question let through in that moment saw no warming."""
+        return bool(self._ready.is_set() and self.state is not None and getattr(self.state, "loaded", False))
 
     def plans_when_ready(self, seconds: float) -> Any:
         """The built plans, waiting up to ``seconds`` for a build that is running."""
