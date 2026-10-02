@@ -386,6 +386,67 @@ class TheNasStopsAnsweringTests(ACopyFixture):
         self.assertRegex(value, r"^Local copy: \d.* · refreshed from the NAS at \d\d:\d\d$")
 
 
+class TheMirrorFolderIsNeverMadeAgainTests(ACopyFixture):
+    """Block 43, section 1(c) (his 242; the block-42 check's Finding 3): with the mirror folder gone, opening the health
+    page made it again - holding only this PC's heartbeat - and a minute later the band's "the mirror folder is not
+    there" went quiet over a mirror nothing was published to.  The heartbeat now writes only into a mirror folder that
+    is there, and the health page's Local copy line says the band's words."""
+
+    def heartbeat_now(self) -> None:
+        from compass.health import peer_beat
+
+        peer_beat(self.settings, local_copy._utc_now(), force=True)
+        ends = time.monotonic() + 15
+        while time.monotonic() < ends and any(t.name == "compass-peer-file" and t.is_alive()
+                                              for t in threading.enumerate()):
+            time.sleep(0.05)
+
+    def test_the_heartbeat_does_not_make_the_mirror_folder_again(self) -> None:
+        from compass import records
+
+        self.refresh()
+        self.heartbeat_now()
+        mine = self.mirror / "peers" / records.machine_now() / "health.json"
+        self.assertTrue(mine.is_file(), "with the folder there, the heartbeat is written as before")
+        away = self.base / "mirror-away"
+        self.mirror.rename(away)
+        self.refresh()
+        self.heartbeat_now()
+        self.assertFalse(self.mirror.exists(), "the mirror folder is not made again by a viewing PC")
+        self.assertIn("the mirror folder is not there", band_words(self.settings))
+        away.rename(self.mirror)
+        self.assertTrue(self.refresh()["landed"])
+        self.assertEqual("", band_words(self.settings))
+
+    def test_the_health_pages_local_copy_line_says_the_bands_words(self) -> None:
+        self.refresh()
+        self.mirror.rename(self.base / "mirror-away")
+        self.refresh()
+        from compass.archive import human_bytes
+
+        value, detail, problem = health_words(self.settings)
+        record = read_record(self.settings)
+        self.assertEqual(f"Local copy: {human_bytes(local_copy.copy_bytes(record))} · "
+                         f"{local_copy.mirror_missing_words(self.settings, record)}", value)
+        self.assertRegex(value, r"^Local copy: .+ · showing the copy from \d\d:\d\d; the mirror folder is not there "
+                                r"\(.+\)$")
+        self.assertEqual((str(self.copy), True), (detail, problem))
+        (self.base / "mirror-away").rename(self.mirror)
+        self.assertTrue(self.refresh()["landed"])
+        value, _, problem = health_words(self.settings)
+        self.assertRegex(value, r"^Local copy: \d.* · refreshed from the NAS at \d\d:\d\d$")
+        self.assertFalse(problem)
+
+    def test_a_folder_under_a_mirror_that_is_there_is_made_and_the_mirror_itself_never(self) -> None:
+        gone = self.base / "no-mirror"
+        with self.assertRaises(FileNotFoundError):
+            nas.folder_under(gone, "peers", "CHINO-DESKTOP")
+        self.assertFalse(gone.exists())
+        made = nas.folder_under(self.mirror, "peers", "CHINO-DESKTOP", "positions")
+        self.assertEqual(self.mirror / "peers" / "CHINO-DESKTOP" / "positions", made)
+        self.assertTrue(made.is_dir())
+
+
 class TheWindowOnACopyTests(AMirror):
     """A window that really loads, from a copy of the test world's mirror."""
 

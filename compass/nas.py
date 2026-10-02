@@ -83,6 +83,25 @@ def is_remote(path: str | os.PathLike[str]) -> bool:
         return False
 
 
+def folder_under(root: str | os.PathLike[str], *names: str) -> Path:
+    """``root/names...``, made where it is missing - but never ``root`` itself.
+
+    A viewing PC writes under the mirror (its heartbeat, its journal, its track),
+    and a mirror folder that is not there is not made again by it (block 43,
+    section 1(c); the block-42 check's Finding 3): opening the health page while
+    the folder was gone made it again, holding that PC's heartbeat alone, and a
+    minute later the band's "the mirror folder is not there" went quiet over a
+    mirror nothing was published to.  Raises FileNotFoundError - an OSError, so
+    every writer that copes with a share it cannot reach copes with this too -
+    when ``root`` is not a folder."""
+    base = Path(root)
+    if not base.is_dir():
+        raise FileNotFoundError(2, "the mirror folder is not there", str(base))
+    folder = base.joinpath(*names)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def _clock(stamp: float | None) -> str:
     return _dt.datetime.fromtimestamp(stamp).strftime("%H:%M") if stamp else ""
 
@@ -192,5 +211,5 @@ def forget() -> None:
         _SHARES.clear()
 
 
-__all__ = ["look", "exists", "words", "answering", "share_of", "is_remote", "NasNotAnswering",
+__all__ = ["look", "exists", "words", "answering", "share_of", "is_remote", "NasNotAnswering", "folder_under",
            "LOOK_SECONDS", "REMEMBER_SECONDS", "forget"]

@@ -421,6 +421,9 @@ def health_words(settings: Any) -> tuple[str, str, bool]:
         return (f"Local copy: copying from the NAS: {int(fill.get('done') or 0):,} of {int(fill['total']):,} files",
                 root, False)
     size = human_bytes(copy_bytes(record))
+    if record.get("mirror_missing_since"):
+        # The band's own words, on the health page too (block 43, section 1(c); the block-42 check's Finding 3).
+        return f"Local copy: {size} · {mirror_missing_words(settings, record)}", root, True
     if record.get("refreshed_at"):
         return f"Local copy: {size} · refreshed from the NAS at {_hm(record['refreshed_at'])}", root, False
     if record.get("nas_down_since"):
@@ -830,7 +833,7 @@ class LocalCopy:
             target = self.mirror / PEERS_DIRNAME / machine / records.JOURNAL_FILENAME
 
             def put(_: str) -> None:
-                target.parent.mkdir(parents=True, exist_ok=True)
+                self._folder_in_the_mirror(target.parent)
                 landing = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}{COPYING}")
                 landing.write_bytes(raw)
                 replace_patiently(landing, target, tries=4, seconds=2.0, log=self.log)
@@ -998,6 +1001,16 @@ class LocalCopy:
         except OSError as exc:
             self.log.debug("the old karma lines could not be tidied %s", fields(error=str(exc)))
 
+    def _folder_in_the_mirror(self, folder: Path) -> Path:
+        """A folder under the mirror, made where missing - never the mirror folder itself (block 43, section 1(c)):
+        nas.folder_under.  A folder outside the mirror is made as it always was."""
+        try:
+            parts = folder.relative_to(self.mirror).parts
+        except ValueError:
+            folder.mkdir(parents=True, exist_ok=True)
+            return folder
+        return nas.folder_under(self.mirror, *parts)
+
     def _append_what_is_new(self, day: Path, target: Path, what: str) -> int:
         """The source's new whole lines appended to its copy on the NAS, byte for byte.
 
@@ -1009,7 +1022,7 @@ class LocalCopy:
         NAS a second time - and none of its lines the copy holds is sent again."""
         from .follow import as_copied, follow, replaced_words
 
-        target.parent.mkdir(parents=True, exist_ok=True)
+        self._folder_in_the_mirror(target.parent)
         _, taken = follow(day, as_copied(target))
         if taken.replaced and (taken.lines or not taken.matched):
             self.log.info("%s", replaced_words(f"{what} {day.name}", taken))

@@ -1836,7 +1836,8 @@ def _write_peer_file(settings: Settings, now: _dt.datetime, *, window_open: bool
     def put(_: str) -> None:
         from gw2api.storage import write_json_atomically
 
-        folder.mkdir(parents=True, exist_ok=True)
+        # Only into a mirror folder that is there (block 43, section 1(c)): never the mirror made again by a viewer.
+        nas.folder_under(root, PEERS_DIRNAME, machine_name().upper())
         write_json_atomically(folder / PEER_FILENAME, said)
 
     def write() -> None:
