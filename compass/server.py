@@ -5128,7 +5128,7 @@ class AppState:
         # each was offered on its own.  Each of ArenaNet's entries is paired with
         # the schedule's entry for the same thing, and offered once, with both.
         from .schedule import for_api
-        from .screens.command import when_words
+        from .screens.command import _the_entry_s_clock as the_entry_s_clock
 
         pairing = self._schedule_pairing(reference)
         metas, names_by_id = pairing["metas"], pairing["map_names"]
@@ -5172,7 +5172,8 @@ class AppState:
 
         for kind, prefix, key, said, pair in theirs:
             texts = [said, key.replace("_", " ")] + ([pair[0]] if pair else [])
-            when = when_words(pair[1], now) if pair else ""
+            # The box's own words for its row - "on now, every 2 hours" while the run is on (block 41, section 1d).
+            when = the_entry_s_clock(pair[1], now) if pair else ""
             if not pair and kind == "map chest" and key in metas:
                 # No schedule on disk has its map: the meta the wiki names, and
                 # "no time on record" or "no timer: players start it" - never a

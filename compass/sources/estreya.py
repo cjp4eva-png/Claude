@@ -203,18 +203,31 @@ def _anchor(event: Mapping[str, Any]) -> _dt.datetime | None:
 #: 01:35."): the start of its run that is on, or of its next one; a day or more away, the day too.
 NEXT_AT = "Next at {clock}."
 NEXT_ON = "Next on {day} at {clock}."
+#: A thing whose run is on as the pin search is asked (block 41, section 1d).
+ON_NOW = "On now."
 
 
 def next_said(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.datetime | None, str]:
     """(the start the note names, the note): "Next at 01:35.", "Next on Monday at 03:30." - a thing that is always
     on (the weekly key: a week long, every week) named by its next start; (None, "") where the schedule puts no
-    clock on it."""
+    clock on it.
+
+    While a run is on - from its start to its start plus the schedule's duration - "On now.", and the start that
+    run's: the very clock the Appointments box and the overlay's "Next" count from (``compass.overlay.run_or_next``;
+    block 41, section 1d - the block-40 check's Finding 15: the search said "Night in Castora | Next at 23:40." at
+    23:53, during the run, while the box said "on now")."""
     window = next_window(event, now)
     if window is None:
         return None, ""
     start = window[0]
     repeat = minutes_of(event.get("repeat"))
     always_on = repeat > 0 and int(str(event.get("duration") or 0) or 0) >= repeat
+    if not always_on:
+        from ..overlay import run_or_next
+
+        clock = run_or_next(event, now)
+        if clock is not None and clock[1]:
+            return clock[0], ON_NOW
     if (always_on and start <= now) or (repeat > 0 and start <= now - _dt.timedelta(days=1)):
         start += _dt.timedelta(minutes=repeat)
     local = start.astimezone()
@@ -327,4 +340,4 @@ class EstreyaEventsSource(HttpFileSource):
 
 __all__ = ["EstreyaEventsSource", "walk_events", "load_events", "minutes_of",
            "next_window", "how_often", "when_words", "where_words", "NO_TIME", "additions", "renamed", "next_said",
-           "NEXT_AT", "NEXT_ON", "ADDITIONS"]
+           "NEXT_AT", "NEXT_ON", "ON_NOW", "ADDITIONS"]

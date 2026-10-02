@@ -201,7 +201,9 @@ class ThePictureSearch(unittest.TestCase):
                          self.search("wvw"))
 
     def test_castora(self) -> None:
-        self.assertEqual([("Dusk in Castora", f"Next at {local(utc(5, 35))}."),
+        # Dusk's 05:35 run (5 minutes) is on at the picture's 05:37: "On now." since block 41 (section 1d; the
+        # block-40 check's Finding 15) - the picture's "Next at 01:35." named a start already past.
+        self.assertEqual([("Dusk in Castora", "On now."),
                           ("Night in Castora", f"Next at {local(utc(5, 40))}."),
                           ("Dawn in Castora", f"Next at {local(utc(6, 35))}."),
                           ("Day in Castora", f"Next at {local(utc(6, 40))}.")], self.search("castora"))
