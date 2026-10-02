@@ -138,8 +138,9 @@ class Names:
                         "note": "" if row else f"not in Compass's copy of the game's {LISTS[kind][2]} list"})
         return out
 
-    def matching(self, kind: str, text: str, *, limit: int = 20) -> list[dict[str, Any]]:
-        """Records of one list whose name carries the text: exact first, then starting with it."""
+    def matching(self, kind: str, text: str, *, limit: int | None = 20) -> list[dict[str, Any]]:
+        """Records of one list whose name carries the text: exact first, then starting with it; ``limit`` None is
+        every one (the find tool, block 43, section 1(f))."""
         wanted = plain_key(text)
         if not wanted:
             return []

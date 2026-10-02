@@ -104,6 +104,11 @@ def _counted(n: int, noun: str, plural: str = "") -> str:
 ROWS_FROM = ("a row marked from=servers is one the game's servers listed (their newest 200 trades a side, within "
              "their 90 days); every other row is Compass's own record of your trades")
 
+#: The item answer's summaries - each says how much it holds in its first row (block 43, section 1(f); his 246):
+#: his newest trades of the item (the trades tool has every one), the ways to get it, the recipes it goes into; the
+#: market's order book levels a side and its last day's points.
+SUMMARY_TRADES, SUMMARY_WAYS, SUMMARY_USES, SUMMARY_LEVELS, SUMMARY_POINTS = 10, 12, 12, 10, 48
+
 
 def _zulu(moment: _dt.datetime) -> str:
     """A trade's moment as an ISO time in UTC, "2026-09-30T14:22:31Z": the same moment, fewer characters."""
@@ -818,25 +823,28 @@ class LookUps:
     # -- (b) find anything by name ------------------------------------------------------
 
     def find(self, name: str, kind: str = "") -> dict[str, Any]:
+        """Every record of the game's lists whose name carries the text - no kind cut at 20 items, 8 currencies or 10
+        of the rest any more (block 43, section 1(f); his 246): the rows go through the shared page, which says "Rows
+        N to M of T" when a page leaves rows out."""
         from ..server import search, wallet_search
 
         graph = self.graph()
         rows: list[dict[str, Any]] = []
         wanted_kind = plain_key(kind)
         if not wanted_kind or wanted_kind in ("item", "items"):
-            for match in search(graph, name, limit=20):
+            for match in search(graph, name, limit=None):
                 rows.append({"kind": "item", "id": match["id"], "name": match["name"], "rarity": match["rarity"],
                              "type": match["type"], "held": match.get("held"), "exact": match["exact"]})
         if not wanted_kind or wanted_kind in ("currency", "currencies"):
-            for match in wallet_search(graph, name, limit=8):
+            for match in wallet_search(graph, name, limit=None):
                 rows.append({"kind": "currency", "id": match["id"], "name": match["name"], "held": match["held"],
                              "exact": plain_key(match["name"]) == plain_key(name)})
         for listed in SEARCHED:
             if wanted_kind and wanted_kind not in (listed, listed + "s", listed.rstrip("y") + "ies"):
                 continue
-            rows.extend(self.names.matching(listed, name, limit=10))
+            rows.extend(self.names.matching(listed, name, limit=None))
         if not wanted_kind or "mastery" in wanted_kind:
-            rows.extend(self.names.mastery_levels(name)[:10])
+            rows.extend(self.names.mastery_levels(name))
         rows.sort(key=lambda r: (not r.get("exact"), r["kind"] != "item", str(r["name"])))
         if not rows:
             return _answer([f"Nothing in the game's lists is called {name}"], [], [], matches=0)
@@ -1062,18 +1070,27 @@ class LookUps:
         rows.append({"section": "what you paid", "average_cost": round(basis.average) if basis.average else None,
                      "priced_units": basis.priced, "bought_units": basis.bought_units, "sold_units": basis.sold_units,
                      "trades_on_record": len(trades), "recorded": ledger.since_text()})
+        # The summaries stay summaries and say how much of each they hold (block 43, section 1(f); his 246): a first
+        # row "shown": "the 10 newest of 4,012 trades" - the trades tool gives every one.
+        if trades:
+            rows.append({"section": "your trades", "shown": words.shown_of(SUMMARY_TRADES, len(trades), "trade",
+                                                                           "trades", "newest")})
         for trade in sorted(trades, key=lambda t: t.at or _dt.datetime.min.replace(tzinfo=_dt.timezone.utc),
-                            reverse=True)[:10]:
+                            reverse=True)[:SUMMARY_TRADES]:
             rows.append({"section": "your trades", "kind": "bought" if trade.is_buy else "sold",
                          "quantity": trade.quantity, "each": trade.unit_price,
                          "when": trade.at.isoformat() if trade.at else ""})
         everywhere = self.state.everywhere(graph)
         ways = list(everywhere.ways(item_id=item.id, name=item.name))
-        for way in ways[:12]:
+        if ways:
+            rows.append({"section": "how to get it", "shown": words.shown_of(SUMMARY_WAYS, len(ways), "way", "ways")})
+        for way in ways[:SUMMARY_WAYS]:
             rows.append({"section": "how to get it", "kind": way.kind, "words": way.words, "place": way.place,
                          "chance": way.chance})
         uses = graph.reference.recipes_by_ingredient.get(item.id) or []
-        for recipe in uses[:12]:
+        if uses:
+            rows.append({"section": "used in", "shown": words.shown_of(SUMMARY_USES, len(uses), "recipe", "recipes")})
+        for recipe in uses[:SUMMARY_USES]:
             output = getattr(recipe, "output_item_id", None) or getattr(recipe, "output", None)
             rows.append({"section": "used in", "makes": self.item_name(output) if output else "",
                          "item_id": output, "how": getattr(recipe, "kind", "") or getattr(recipe, "type", "")})
@@ -1411,8 +1428,13 @@ class LookUps:
         readings.append(book)
         if book.source == "servers" and isinstance(book.value, list) and book.value:
             for side in ("buys", "sells"):
-                for level in (book.value[0].get(side) or [])[:10]:
-                    rows.append({"section": f"order book, {'buy orders' if side == 'buys' else 'sell listings'}",
+                levels = list(book.value[0].get(side) or [])
+                section = f"order book, {'buy orders' if side == 'buys' else 'sell listings'}"
+                if levels:
+                    rows.append({"section": section, "shown": words.shown_of(SUMMARY_LEVELS, len(levels), "level",
+                                                                             "levels", "best")})
+                for level in levels[:SUMMARY_LEVELS]:
+                    rows.append({"section": section,
                                  "each": level.get("unit_price"), "quantity": level.get("quantity"),
                                  "listings": level.get("listings"), "from": book.words})
         else:
@@ -1423,8 +1445,14 @@ class LookUps:
                 taken = _parse(recorded.observed_at)
                 age = (_now() - taken).total_seconds() / 60 if taken else None
                 said = f"from Compass's record of {clock_words(recorded.observed_at)}, {age_words(age)}"
-                for side, tiers in (("buy orders", recorded.buys), ("sell listings", recorded.sells)):
-                    for tier in tiers[:10]:
+                for side, tiers, beyond in (("buy orders", recorded.buys, recorded.buys_beyond),
+                                            ("sell listings", recorded.sells, recorded.sells_beyond)):
+                    every = len(tiers) + int(getattr(beyond, "levels", 0) or 0)
+                    if every:
+                        rows.append({"section": f"order book, {side}",
+                                     "shown": words.shown_of(min(SUMMARY_LEVELS, len(tiers)), every, "level",
+                                                             "levels", "best")})
+                    for tier in tiers[:SUMMARY_LEVELS]:
                         rows.append({"section": f"order book, {side}", "each": tier.unit_price,
                                      "quantity": tier.quantity, "listings": getattr(tier, "listings", None),
                                      "from": said})
@@ -1439,7 +1467,10 @@ class LookUps:
             points = self.over_time(item.id, now - _dt.timedelta(days=1), now).points
         except Exception:                                        # noqa: BLE001
             points = []
-        for p in points[-48:]:
+        if points:
+            rows.append({"section": "history", "shown": words.shown_of(SUMMARY_POINTS, len(points), "point of the last "
+                                                                       "day", "points of the last day", "newest")})
+        for p in points[-SUMMARY_POINTS:]:
             rows.append({"section": "history", "at": p["t"].isoformat(), "buy": p["buy"], "sell": p["sell"],
                          "wanted": p["wanted"], "listed": p["listed"]})
         spoken = []

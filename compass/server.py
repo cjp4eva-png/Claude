@@ -6856,12 +6856,13 @@ def search(graph: Graph, text: str, limit: int | None = 30) -> list[dict[str, An
     return out
 
 
-def wallet_search(graph: Graph, text: str, limit: int = 8) -> list[dict[str, Any]]:
+def wallet_search(graph: Graph, text: str, limit: int | None = 8) -> list[dict[str, Any]]:
     """Wallet currencies whose name carries the text, and how much of each he has.
 
     The recipe form's ingredient list offers these beside the items, because a
     recipe can cost karma (block 11, section 10).  Only the search says
-    "currency": nothing else on the Item screen reads this list.
+    "currency": nothing else on the Item screen reads this list.  ``limit``
+    None is every one (the phone's find, block 43, section 1(f)).
     """
     wanted = text.strip().lower()
     if not wanted:

@@ -44,6 +44,9 @@ WAIT_FOR_PLANS = 25.0
 PLAN_GOAL_SECONDS = 30.0
 #: How long a worked-out goal plan is answered before a newer one is started.
 GOAL_PLAN_KEPT_MINUTES = 15.0
+#: The summaries that stay summaries and say how much they hold in their first row (block 43, section 1(f); his
+#: 246): about_item's first ways to get more and its newest drops; where_am_i's newest game sessions.
+ABOUT_WAYS, ABOUT_DROPS, NEWEST_SESSIONS = 3, 10, 10
 
 NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
 
@@ -932,7 +935,8 @@ class Questions:
         return said
 
     def _sessions_rows(self) -> list[dict[str, Any]]:
-        """The game's sessions on each PC (opened, closed, changed character), newest first, from Compass's own file."""
+        """The game's sessions on each PC (opened, closed, changed character), newest first, from Compass's own file:
+        the newest ten, the first row saying so - "the 10 newest of 68 game sessions" (block 43, section 1(f))."""
         from ..records import KINDS, read_payload, records_in
 
         state_dir = getattr(getattr(getattr(self.world, "settings", None), "storage", None), "state_directory", "")
@@ -941,9 +945,14 @@ class Questions:
             return []
         lines = sorted(records_in(read_payload(path, "game-sessions"), "game-sessions").values(),
                        key=lambda r: str(r.get("at") or ""), reverse=True)
-        return [{"section": "game session", "kind": r.get("kind"), "machine": r.get("machine"), "at": r.get("at"),
-                 "character": r.get("character"), "map_id": r.get("map_id"), "because": r.get("because") or ""}
-                for r in lines[:10]]
+        if not lines:
+            return []
+        shown = [{"section": "game session", "shown": words.shown_of(NEWEST_SESSIONS, len(lines), "game session",
+                                                                     "game sessions", "newest")}]
+        return shown + [{"section": "game session", "kind": r.get("kind"), "machine": r.get("machine"),
+                         "at": r.get("at"), "character": r.get("character"), "map_id": r.get("map_id"),
+                         "because": r.get("because") or ""}
+                        for r in lines[:NEWEST_SESSIONS]]
 
     def _last_seen_rows(self, only: str = "") -> list[dict[str, Any]]:
         from .names import plain_key
@@ -1155,11 +1164,17 @@ class Questions:
             time.sleep(0.5)
             more = state.getmore(item.id, quantity)
         ways = _ways(more)
-        for way in ways[:3]:
+        # Summaries that say how much they hold (block 43, section 1(f); his 246): "3 of 12 ways".
+        if ways:
+            rows.append({"section": "get more", "shown": words.shown_of(ABOUT_WAYS, len(ways), "way", "ways")})
+        for way in ways[:ABOUT_WAYS]:
             rows.append({"section": "get more", **way})
         got = found.get("where_you_got_it") or {}
         drops = list(got.get("rows") or [])
-        for row in drops[:10]:
+        if drops:
+            rows.append({"section": "where you got it", "shown": words.shown_of(ABOUT_DROPS, len(drops), "drop",
+                                                                                "drops", "newest")})
+        for row in drops[:ABOUT_DROPS]:
             rows.append({"section": "where you got it", **{k: row.get(k) for k in (
                 "when", "character", "map", "from", "quantity", "worth")}})
         spoken = []
@@ -1180,7 +1195,9 @@ class Questions:
         if more.get("working"):
             spoken.append("The ways to get more are still being worked out; ask again in a minute")
         elif ways:
-            spoken.append("To get more: " + words.listed([w["words"] for w in ways[:3]]))
+            spoken.append("To get more" + (f", {words.shown_of(ABOUT_WAYS, len(ways), 'way', 'ways')}"
+                                           if len(ways) > ABOUT_WAYS else "")
+                          + ": " + words.listed([w["words"] for w in ways[:ABOUT_WAYS]]))
         else:
             spoken.append("Compass has no way on record to get more")
         if drops:

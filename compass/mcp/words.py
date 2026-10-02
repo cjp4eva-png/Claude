@@ -95,6 +95,14 @@ def exact_gold(copper: int | float | None) -> str:
     return sign + (parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}")
 
 
+def shown_of(shown: int, total: int, one: str, many: str, which: str = "") -> str:
+    """How much of a list a summary holds, said (block 43, section 1(f); his 246): "the 10 newest of 4,012 trades",
+    "3 of 12 ways", "all 5 ways", "the only trade" - a summary that stays a summary, never one that looks whole."""
+    if total <= shown:
+        return f"the only {one}" if total == 1 else f"all {total:,} {many}"
+    return f"the {shown:,} {which} of {total:,} {many}" if which else f"{shown:,} of {total:,} {many}"
+
+
 def chapter_words(name: str) -> str:
     """A story chapter as it is said: "9. The Departing" is "chapter 9, The Departing".
 
@@ -235,5 +243,5 @@ def speak(parts: Iterable[str]) -> str:
 
 
 __all__ = ["speak", "fit", "chapter_words", "time_said", "sentence", "sentences", "plain", "listed", "gold",
-           "exact_gold", "coin_words", "problems",
+           "exact_gold", "coin_words", "problems", "shown_of",
            "NotSayable", "MOST_SENTENCES", "MOST_LISTED", "ENGINE_WORDS"]
