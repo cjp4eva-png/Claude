@@ -104,7 +104,7 @@ KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-metas", "wiki-unlocks", "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "gw2efficiency-blacklist", "peu-research",
-    "map-icons", "maps-without-tiles",
+    "map-icons", "maps-without-tiles", "snowcrows-rotations",
 )
 #: Sources Compass no longer loads: the refresh job's weekly gw2app-psna pull went in block 40 (section 5; the
 #: agents come from the wiki's own table on disk and the game's map data).  A settings file that still names one -
@@ -120,6 +120,7 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "gw2efficiency-blacklist", "peu-research", "map-icons", "maps-without-tiles",
+    "snowcrows-rotations",
 )
 #: Black Box's combined drop archive, as it is published to the NAS.  Compass
 #: reads it and never writes it; see compass/blackbox.py for why this copy and

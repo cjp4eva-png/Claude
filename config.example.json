@@ -101,7 +101,8 @@
       "gw2efficiency-blacklist",
       "peu-research",
       "map-icons",
-      "maps-without-tiles"
+      "maps-without-tiles",
+      "snowcrows-rotations"
     ],
     "urls": {
       "estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",

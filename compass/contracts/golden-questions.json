@@ -183,7 +183,7 @@
   },
   {
    "id": "no-developer-text-on-any-line",
-   "asks": "Does any line of any plan carry developer text, or say \u201cnot priced\u201d without saying why?",
+   "asks": "Does any line of any plan carry developer text, or say “not priced” without saying why?",
    "answer": "none, on either acceptance plan; and every unpriced cell says why",
    "source": "api",
    "needs": [
@@ -584,6 +584,17 @@
    ],
    "after_adoption": false,
    "note": "Asked through compass.history.read, the door the charts will use: the first day of Ectoplasm's trading-post life from DataWars2 with the prices it gave (one reading, 1,464 and 1,499 copper), and GW2EI's last day, 23 Sep 2026, with a priced line from each source side by side. A count of lines can hold while the lines are filed under the wrong day or the wrong source; this asks the days themselves. It waits while the store is not filled on a PC, or while a tool has not reached Ectoplasm yet."
+  },
+  {
+   "id": "every-character-has-its-build-or-its-sentence",
+   "asks": "Has every character of the newest characters record a Snow Crows build its bar matches, or the sentence that says none does - and is every build read timed by its own benchmark log?",
+   "answer": "yes: every character answered, every matched build read, each loop timed by its own log",
+   "source": "reference/rotations/builds.json and the build files (rotation 1)",
+   "needs": [
+    "snowcrows-rotations"
+   ],
+   "after_adoption": false,
+   "note": "A count of characters can hold while a matched build's file is missing or a loop lost its times; this asks the files themselves. It waits until the refresh job has read the rotations on this PC."
   }
  ]
 }

@@ -1,0 +1,18 @@
+{
+  "dataset": "snowcrows-rotations",
+  "what": "The rotation helper's builds: every character of the newest characters record matched to a Snow Crows benchmark build, and the builds read once per game build. A pass that loses the characters or reads a list that changed shape would leave the overlay's strip with nothing to draw.",
+  "unit": "field",
+  "measured_at": "2026-10-01",
+  "requires": [
+    {
+      "name": "characters",
+      "minimum": 1,
+      "note": "28 characters in his newest record on 2026-10-01; one is the floor, because a new account has one."
+    },
+    {
+      "name": "benchmark_list",
+      "minimum": 50,
+      "note": "188 rows on Snow Crows' benchmarks list on 2026-09-29 (the survey); the list reader refuses fewer than 50 itself."
+    }
+  ]
+}

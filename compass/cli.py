@@ -2643,6 +2643,17 @@ def cmd_karma_import_arcdps(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rotations_status(args: argparse.Namespace) -> int:
+    """The rotations read once per game build (rotation 1, section 1): which builds, when, at which game build,
+    and every character's match - from builds.json and the build files, no request."""
+    from .rotations.status import lines
+
+    settings = load_settings(args.config)
+    for line in lines(settings.reference.directory):
+        print(line)
+    return 0
+
+
 def cmd_history_status(args: argparse.Namespace) -> int:
     """The price history store on one page (history 1, section 1): items per kind and source,
     the earliest and latest day, the store's bytes, what is missing against the item list."""
@@ -3147,6 +3158,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--site", default="https://api.datawars2.ie",
                    help="the site's address (default https://api.datawars2.ie; another only for a test stand-in)")
     p.set_defaults(func=cmd_history_pull_datawars2)
+    rotations = sub.add_parser("rotations", help="the rotation helper's builds, read once per game build "
+                                                 "(rotation 1)").add_subparsers(dest="rotations_command")
+    p = rotations.add_parser("status", help="the builds read, when and at which game build, and each character's match")
+    p.set_defaults(func=cmd_rotations_status)
     p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
                                              "the three it replaces; --remove removes it")
     which = p.add_mutually_exclusive_group(required=True)

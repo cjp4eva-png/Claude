@@ -1519,6 +1519,49 @@ def _ectoplasm_has_its_whole_history(ctx: Mapping[str, Any]) -> tuple[bool, str,
                   f"GW2EI (buy {sources['gw2ei']['buy']:,}, sell {sources['gw2ei']['sell']:,})"), ""
 
 
+def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """Every character of builds.json has the build its bar matched - whose file was read, or whose refusal is
+    written down - or the sentence that says none does; and every build read times its loop by its own benchmark
+    log (rotation 1).  It waits while the rotations are not read on this PC yet."""
+    from ..rotations import build_path, builds_path
+
+    settings = ctx.get("settings")
+    reference = getattr(getattr(settings, "reference", None), "directory", "") if settings is not None else ""
+    if not reference:
+        return False, "nobody said where the reference folder is", ""
+    try:
+        said = json.loads(builds_path(reference).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True, "", "the rotations are not read on this PC yet (the refresh job reads them)"
+    builds = said.get("builds") or {}
+    characters = said.get("characters") or []
+    # A pass a test or a truth limited to some builds (the source's ``only``) never asked for the others.
+    limited = said.get("limited_to")
+    for character in characters:
+        matched = character.get("matched")
+        if matched is None and not str(character.get("sentence") or "").startswith("no benchmark build matches"):
+            return False, f"{character.get('character')} has neither a build nor the sentence", ""
+        if matched is not None and matched.get("slug") not in builds and (limited is None or matched.get("slug") in limited):
+            return False, f"{character.get('character')}'s build {matched.get('name')} is not in the builds read", ""
+    timed = 0
+    for slug, build in builds.items():
+        if not build.get("file"):
+            continue
+        try:
+            made = json.loads(build_path(reference, build["profession"], slug).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False, f"{build.get('name')}'s file does not read", ""
+        if not (made.get("loop_in_the_log") or {}).get("matched") or not (made.get("log") or {}).get("dps"):
+            return False, f"{build.get('name')}'s loop is not timed by its log", ""
+        timed += 1
+    from ..words import counted
+
+    return True, (f"yes: {counted(len(characters), 'character')} answered, "
+                  f"{sum(1 for c in characters if c.get('matched'))} matched; {counted(timed, 'build')} read, each loop "
+                  f"timed by its own log"
+                  + (f" (a pass limited to {len(limited)} of them: a test's or a truth's)" if limited is not None else "")), ""
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
     "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
@@ -1576,6 +1619,8 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "gemstore-history-bag-slot-expansion": _history_bag_slot_expansion,
     # History 1, section 4: the price history store, asked through the charts' own door.
     "ectoplasm-has-its-whole-history": _ectoplasm_has_its_whole_history,
+    # Rotation 1: the builds that matter to him, asked of builds.json and the build files.
+    "every-character-has-its-build-or-its-sentence": _every_character_has_its_build_or_its_sentence,
 }
 
 

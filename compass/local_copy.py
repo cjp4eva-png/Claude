@@ -648,6 +648,13 @@ class LocalCopy:
             except OSError as exc:
                 # Nor are the karma add-on's lines (block DR1, section 1).
                 self.log.warning("the karma add-on's lines could not be published %s", fields(error=str(exc)))
+            try:
+                said["places"] = self._publish_the_places()
+            except nas.NasNotAnswering:
+                raise
+            except OSError as exc:
+                # Nor is the overlay's places file (overlay 3, section 6).
+                self.log.warning("the overlay's places could not be published %s", fields(error=str(exc)))
         except nas.NasNotAnswering as exc:
             self._nas_down(exc)
             said["problem"] = nas_down_words(self.record)
@@ -948,6 +955,30 @@ class LocalCopy:
                                            if name in {path.name for path in files}}
         self._forget_the_old_karma(target_dir)
         self.record["karma_sent"] = int(self.record.get("karma_sent") or 0) + sent
+        return sent
+
+    def _publish_the_places(self) -> int:
+        """The overlay's places file on this PC (overlay 3, section 6: "Compass: mark this place") to
+        peers/<MACHINE>/places/places.jsonl on the NAS: the karma lines' road - the same pass, the same prefix
+        rule, whole lines only, a cut pass finished by the next. Kept there for ever, nobody merges it (as the raw
+        DRF file): the keeper on DEDICATED-PC keeps it in its archive. No file (no game here, no place marked yet):
+        nothing. Returns how many lines were sent."""
+        from . import records
+        from .overlay_places import DIRNAME, places_file
+        from .publish import PEERS_DIRNAME
+
+        path, _ = places_file()
+        if path is None or not path.is_file():
+            return 0
+        machine = records.machine_now()
+        target_dir = self.mirror / PEERS_DIRNAME / machine / DIRNAME
+        target = target_dir / path.name
+
+        def put(_: str) -> int:
+            return self._append_what_is_new(path, target, "the overlay's places file")
+
+        sent = int(nas.look(target_dir, put, seconds=LIST_SECONDS, again=True) or 0)
+        self.record["places_sent"] = int(self.record.get("places_sent") or 0) + sent
         return sent
 
     def _forget_the_old_karma(self, target_dir: Path) -> None:

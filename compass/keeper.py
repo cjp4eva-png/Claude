@@ -61,8 +61,10 @@ MANIFEST = "keeper.json"
 #: Its own record on this PC, in the recorder's state folder: what it has kept, and what it refused.
 RECORD = "keeper.json"
 #: The kinds it keeps, by the first part of their name on the archive - what the manifest must hold.
+#: places: the overlay's places files of the PCs he plays on, kept from the NAS where their windows send them
+#: (overlay 3, section 6: a file kept, not a record kind - compass.overlay_places).
 KINDS = ("positions", "positions/own", "positions/game-sessions", "drops", "karma", "own", "market/account",
-         "market/holdings", "market/exchange", "market/transactions")
+         "market/holdings", "market/exchange", "market/transactions", "places")
 #: The kinds kept as dated copies, one new file per change, never refused, never overwritten (block 35,
 #: section 2): his own three files, which get shorter by design.
 DATED_KINDS = ("own",)

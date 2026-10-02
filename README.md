@@ -832,6 +832,17 @@ every item and every answer.
 python -m compass history pull-datawars2 --all --into "C:\Users\Alvar\GW2Compass\state\market\history" --nas "N:\GW2 Compass\archive\history"
 ```
 
+**The rotations read once per game build** (rotation 1) - which Snow Crows benchmark
+build each character's active bar matches (or the sentence that says none does), which
+builds the refresh job read, when and at which game build, and how many requests it made.
+The refresh job reads them itself, inside its hourly pass, only when the game build
+changes or a build that matters has no file yet; this prints what it read and asks
+nothing.
+
+```
+python -m compass rotations status
+```
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed
