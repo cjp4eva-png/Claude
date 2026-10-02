@@ -110,6 +110,15 @@ def _zulu(moment: _dt.datetime) -> str:
     return taken.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _local_day(text: str, name: str) -> _dt.datetime:
+    """A day as he says one, YYYY-MM-DD, at its midnight in his own time."""
+    try:
+        day = _dt.date.fromisoformat(str(text).strip())
+    except ValueError:
+        raise ValueError(f"{name} must be a date like 2026-09-01, not {text!r}") from None
+    return _dt.datetime(day.year, day.month, day.day).astimezone()
+
+
 def _kinds_of(side: str) -> tuple[str, ...]:
     """The sides a trades question asks: "bought", "sold" or both, in the words he may use."""
     side = (side or "both").strip().lower()
@@ -1122,7 +1131,41 @@ class LookUps:
         rows.sort(key=lambda r: str(r["when"]), reverse=True)
         return rows, readings
 
-    def trades(self, item: str = "", side: str = "both", days: int = 30) -> dict[str, Any]:
+    def _trade_span(self, days: Any = None, since: str = "", until: str = "") -> dict[str, Any]:
+        """The range a trades question asks (block 42, section 4): ``days`` back (30 when nothing is said), OR
+        ``since`` and ``until`` dates, YYYY-MM-DD, his own days - never both ways at once.  {"since", "until" (a moment
+        or None: up to now), "words" ("in the last 730 days", "from 1 September 2026 to 30 September 2026"), "said"
+        (the range as asked)}.  A range asked wrongly is the asker's to fix (ValueError)."""
+        since, until = str(since or "").strip(), str(until or "").strip()
+        if (since or until) and days not in (None, ""):
+            raise ValueError("say the range one way: days back, or from and to dates - not both")
+        if since or until:
+            first = _local_day(since, "from") if since else None
+            last = _local_day(until, "to") if until else _now().astimezone().replace(hour=0, minute=0, second=0,
+                                                                                    microsecond=0)
+            if first is not None and first > last:
+                raise ValueError(f"from ({since}) comes after to ({until})")
+            start = first.astimezone(_dt.timezone.utc) if first is not None else _dt.datetime(2000, 1, 1,
+                                                                                              tzinfo=_dt.timezone.utc)
+            end = (last + _dt.timedelta(days=1)).astimezone(_dt.timezone.utc) - _dt.timedelta(microseconds=1)
+            said_last = until or f"{last:%Y-%m-%d}"
+            words_ = (f"from {_day_words(first, year=True)} to {_day_words(last, year=True)}" if first is not None
+                      else f"up to {_day_words(last, year=True)}")
+            return {"since": start, "until": end, "words": words_,
+                    "said": {"from": since or None, "to": said_last} if since else {"to": said_last}}
+        if isinstance(days, bool):
+            raise ValueError("days must be a whole number")
+        try:
+            count = 30 if days in (None, "") else int(days)
+        except (TypeError, ValueError):
+            raise ValueError(f"days must be a whole number, not {days!r}") from None
+        if not 1 <= count <= 3650:
+            raise ValueError("days must be between 1 and 3,650")
+        return {"since": _now() - _dt.timedelta(days=count), "until": None, "words": f"in the last {count} days",
+                "said": {"days": count}}
+
+    def trades(self, item: str = "", side: str = "both", days: Any = None, since: str = "",
+               until: str = "") -> dict[str, Any]:
         side = (side or "both").lower()
         item_id = None
         if item:
@@ -1130,25 +1173,90 @@ class LookUps:
             if problem:
                 return problem
             item_id = found.id
-        since = _now() - _dt.timedelta(days=max(1, int(days or 30)))
+        span = self._trade_span(days, since, until)
         kinds = _kinds_of(side)
-        rows, readings = self._trades_of(kinds, since, None, None if item_id is None else (lambda i: i == item_id))
+        rows, readings = self._trades_of(kinds, span["since"], span["until"],
+                                         None if item_id is None else (lambda i: i == item_id))
+        said_span = span["words"][:1].upper() + span["words"][1:]
         spoken = []
         for kind in ("bought", "sold"):
             mine = [r for r in rows if r["section"] == kind]
             if not mine:
                 continue
-            # Summed over EVERY trade of the range, before any page is cut (block 42, section 3).
+            # Summed over EVERY trade of the range, before any page is cut (block 42, section 3) - the very sum
+            # trades_totals' grand total says for the same range and side (section 4).
             units = sum(int(r["quantity"] or 0) for r in mine)
             spent = sum(int(r["quantity"] or 0) * int(r["each"] or 0) for r in mine)
             if item_id is not None:
                 what = f"{units:,} {self.item_name(item_id)}"
             else:
                 what = f"{units:,} of {_counted(len({r['item_id'] for r in mine}), 'different item')}"
-            spoken.append(f"In the last {days} days you {kind} {what} for {words.gold(spent)} in all")
+            spoken.append(f"{said_span} you {kind} {what} for {words.gold(spent)} in all")
         if not spoken:
-            spoken = [f"No trades{' of ' + item if item else ''} in the last {days} days"]
-        return self._trade_rows_answer(spoken, rows, readings, kinds)
+            spoken = [f"No trades{' of ' + item if item else ''} {span['words']}"]
+        return self._trade_rows_answer(spoken, rows, readings, kinds, range=span["said"])
+
+    def trades_totals(self, side: str = "bought", days: Any = None, since: str = "", until: str = "") -> dict[str, Any]:
+        """His trades ADDED UP, ONE LINE PER ITEM, over EVERY trade of the range and the side - never a page (block
+        42, section 4; his 157, the write-up's "BUILD THIS FIRST"): the item's name and id, how many trades, the
+        quantity, the coins in all and the average each (the money sentence and the number), largest coins first;
+        the grand total over every item, never paged and always the same sum the trades tool's summary says for the
+        same range and side; the range the trades really cover and where they came from.  The item lines are paged
+        by the shared rule (compass.mcp.paging)."""
+        kinds = _kinds_of(side)
+        span = self._trade_span(days, since, until)
+        rows, readings = self._trades_of(kinds, span["since"], span["until"], None)
+        return self._totals_answer(rows, readings, kinds, span, "")
+
+    def _totals_answer(self, rows: list[dict[str, Any]], readings: Sequence[Reading], kinds: Sequence[str],
+                       span: Mapping[str, Any], filtered: str) -> dict[str, Any]:
+        lines: dict[tuple[str, Any], dict[str, Any]] = {}
+        for r in rows:
+            key = (r["section"], r["item_id"])
+            line = lines.get(key)
+            if line is None:
+                line = lines[key] = {"section": r["section"], "item_id": r["item_id"],
+                                     "item": self.item_name(r["item_id"]), "trades": 0, "quantity": 0, "coins": 0}
+            line["trades"] += 1
+            line["quantity"] += int(r["quantity"] or 0)
+            line["coins"] += int(r["quantity"] or 0) * int(r["each"] or 0)
+        made = []
+        for line in lines.values():
+            line["coins_words"] = words.exact_gold(line["coins"])
+            line["each"] = round(line["coins"] / line["quantity"]) if line["quantity"] else None
+            line["each_words"] = words.exact_gold(line["each"]) if line["each"] is not None else ""
+            made.append(line)
+        made.sort(key=lambda l: (-l["coins"], l["section"], str(l["item"])))
+        if len(kinds) == 1:
+            made = [{k: v for k, v in l.items() if k != "section"} for l in made]
+        totals: dict[str, dict[str, Any]] = {}
+        for kind in kinds:
+            mine = [r for r in rows if r["section"] == kind]
+            coins = sum(int(r["quantity"] or 0) * int(r["each"] or 0) for r in mine)
+            totals[kind] = {"trades": len(mine), "items": len({r["item_id"] for r in mine}),
+                            "quantity": sum(int(r["quantity"] or 0) for r in mine), "coins": coins,
+                            "coins_words": words.exact_gold(coins)}
+        moments = [r["when"] for r in rows]
+        covers = {"first": min(moments) if moments else None, "last": max(moments) if moments else None}
+        sources = [w for w, here in (("the game's servers", any(r.get("from") == "servers" for r in rows)),
+                                     ("Compass's own record", any(r.get("from") != "servers" for r in rows))) if here]
+        said_span = span["words"][:1].upper() + span["words"][1:]
+        spoken = []
+        for kind in kinds:
+            t = totals[kind]
+            if t["trades"]:
+                spoken.append(f"{said_span} you {kind} {t['quantity']:,} of {_counted(t['items'], 'different item')}"
+                              f"{filtered} for {words.gold(t['coins'])} in all, in {_counted(t['trades'], 'trade')}")
+        if made:
+            top = made[0]
+            spoken.append(f"The most coins {'went to' if top.get('section', kinds[0]) == 'bought' else 'came from'} "
+                          f"{top['item']}: {words.gold(top['coins'])}")
+        if not spoken:
+            side_words = f" {kinds[0]}" if len(kinds) == 1 else ""
+            spoken = [f"No trades{side_words}{filtered} {span['words']}"]
+        return _answer(spoken, made, readings, totals=totals, covers=covers, range=span["said"],
+                       rows_from=" and ".join(sources) if sources else "no trades to say where from",
+                       lines=len(made), **({"side": kinds[0]} if len(kinds) == 1 else {}))
 
     def _trade_rows_answer(self, spoken: list[str], rows: list[dict[str, Any]], readings: Sequence[Reading],
                            kinds: Sequence[str], **more: Any) -> dict[str, Any]:

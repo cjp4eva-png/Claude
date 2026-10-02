@@ -50,7 +50,8 @@ def a_tool(name: str = "echo") -> Tool:
 #: Phone 1 (27 September): the broad look-ups beside the nine, so any question about
 #: his account can be answered - his words: "IT ALSO CANNOT BE LIMITED TO JUST THOSE
 #: FEW QUESTIONS YOU HAVE ON THE LIST".
-BROAD = ["account", "find", "item", "trades", "market", "drops", "unlock", "story", "game_api"]
+#: ...and trades_totals beside trades since block 42 (section 4): his trades added up by item.
+BROAD = ["account", "find", "item", "trades", "trades_totals", "market", "drops", "unlock", "story", "game_api"]
 
 
 class TheToolsAreTheNine(unittest.TestCase):

@@ -107,9 +107,10 @@ def a_world(root, settings=None):  # noqa: ANN001, ANN201
 
 
 class EveryToolTakesStartAndRows(unittest.TestCase):
-    def test_eighteen_tools_each_documents_both(self) -> None:
+    def test_every_tool_documents_both(self) -> None:
         tools = Questions(a_world(temp_root())).tools()
-        self.assertEqual(18, len(tools))
+        # 18 tools when block 42 began; trades_totals (section 4) the nineteenth.
+        self.assertEqual(19, len(tools))
         for tool in tools:
             props = tool.input_schema["properties"]
             self.assertEqual(("integer", 1), (props["start"]["type"], props["start"]["minimum"]), tool.name)

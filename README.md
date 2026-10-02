@@ -1483,7 +1483,7 @@ python -m compass mcp
 
 answers questions for the Claude app: a Model Context Protocol server over
 standard input and output, started by the app itself from `.mcp.json` in the
-chat's folder, never by hand. 18 tools, each answering in plain words to be
+chat's folder, never by hand. 19 tools, each answering in plain words to be
 read aloud and then in rows:
 
 - `whats_next_today` - What do I do today
@@ -1499,6 +1499,7 @@ read aloud and then in rows:
 - `find` - Find anything by name
 - `item` - Everything about one item
 - `trades` - My trading post trades
+- `trades_totals` - My trading post trades added up by item
 - `market` - The market for an item
 - `drops` - My drops
 - `unlock` - What do I need to unlock this
@@ -1518,7 +1519,7 @@ python -m compass door status
 python -m compass door run
 ```
 
-**The door** is the same 18 questions over HTTP, for the claude.ai site and
+**The door** is the same 19 questions over HTTP, for the claude.ai site and
 its phone app, on this computer only: it listens on 127.0.0.1:8800 and
 nowhere else, and nothing in Compass writes, installs or starts a tunnel to
 it. `door setup` turns it on in its own file, `state\door\door.json` - nothing

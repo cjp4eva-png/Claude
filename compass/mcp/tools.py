@@ -55,7 +55,7 @@ QUESTION = {"type": "string",
 
 
 #: The tools that ask the game's own servers - the world beyond Compass.
-ASK_THE_GAME = frozenset({"account", "item", "trades", "market", "unlock", "story", "game_api"})
+ASK_THE_GAME = frozenset({"account", "item", "trades", "trades_totals", "market", "unlock", "story", "game_api"})
 
 #: Every tool's description ends with how to get every row (block 42, section 3): one sentence, the same for all.
 EVERY_ROW = ("An answer with more rows than one page says 'Rows N to M of T' (and rows_shown) - ask again with "
@@ -275,15 +275,32 @@ class Questions:
                  lambda a: self.look.item(_text(a, "item"))),
             Tool("trades", "My trading post trades",
                  "His trading post buys and sells: the game's servers for its last 90 days, Compass's own record "
-                 "for anything older. Optional: one item, one side, how many days back.",
+                 "for anything older. Optional: one item, one side, how many days back - or from and to dates.",
                  {"type": "object", "properties": {
                      **text("item", "optional: one item's name"),
                      "side": {"type": "string", "enum": ["both", "bought", "sold"], "default": "both"},
                      "days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 30,
-                              "description": "how many days back"}},
+                              "description": "how many days back (leave out when from and to are given)"},
+                     **text("from", "optional: the first day, YYYY-MM-DD, instead of days"),
+                     **text("to", "optional: the last day, YYYY-MM-DD; today when left out")},
                   "additionalProperties": False},
-                 lambda a: self.look.trades(str(a.get("item") or ""), str(a.get("side") or "both"),
-                                            _count(a, "days", 30, 3650))),
+                 lambda a: self.look.trades(str(a.get("item") or ""), str(a.get("side") or "both"), a.get("days"),
+                                            str(a.get("from") or ""), str(a.get("to") or ""))),
+            Tool("trades_totals", "My trading post trades added up by item",
+                 "His finished trading post buys or sells ADDED UP, one line per item - its name and id, how many "
+                 "trades, the quantity, the coins in all and the average each - largest coins first, over EVERY trade "
+                 "of the range, with the grand total over every item, which is never paged and is the same sum the "
+                 "trades tool's summary says for the same range and side; it says the dates the trades really cover "
+                 "and where they came from. Use it for 'how much did I spend on X' and for anything that adds up.",
+                 {"type": "object", "properties": {
+                     "side": {"type": "string", "enum": ["bought", "sold", "both"], "default": "bought"},
+                     "days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 30,
+                              "description": "how many days back (leave out when from and to are given)"},
+                     **text("from", "optional: the first day, YYYY-MM-DD, instead of days"),
+                     **text("to", "optional: the last day, YYYY-MM-DD; today when left out")},
+                  "additionalProperties": False},
+                 lambda a: self.look.trades_totals(str(a.get("side") or "bought"), a.get("days"),
+                                                   str(a.get("from") or ""), str(a.get("to") or ""))),
             Tool("market", "The market for an item",
                  "An item's market: the price now, the order book (buy orders and sell listings), its average over a "
                  "day, a week, a month and a year, and Compass's recent price history.",
