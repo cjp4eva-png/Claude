@@ -325,13 +325,20 @@ FAKE = """
   window.addEventListener("error", function (e) {
     window.__errors.push(String(e.message || (e.target && e.target.src) || e.type));
   }, true);
+  // A landing is handed out only once the drive below has let it land (window.__land): until then every ask
+  // of the page's own poll is answered "nothing new", so no look ever races a landing (block 41, section 1c -
+  // the block-40 check's Finding 14: under a loaded whole suite the page's first look, 300 ms after its click,
+  // already held the row that "lands" two seconds later).
+  var allowed = 0, handed = 0;
+  window.__land = function () { allowed += 1; };
   window.fetch = function (url) {
     var path = String(url).split("?")[0];
     var body = {};
     if (path === "/api/status") body = { loaded: true, stage: "", error: "", loaded_at: "", load_seconds: 1 };
     else if (path === "/api/drops") body = STAGES.first;
     else if (path === "/api/drops/since") {
-      body = STAGES.landings[Math.min(asked, STAGES.landings.length - 1)];
+      if (handed < allowed && handed < STAGES.landings.length) { body = STAGES.landings[handed]; handed += 1; }
+      else body = STAGES.quiet[Math.min(handed, STAGES.quiet.length - 1)];
       asked += 1;
     }
     return new Promise(function (go) {
@@ -367,18 +374,33 @@ LOOK = """
 DRIVE = """
 <script>
   function after(ms) { return new Promise(function (go) { setTimeout(go, ms); }); }
+  // The page's own signals - the screen it settled on, its rows drawn - never a count at a moment (block 41,
+  // section 1c): wait until the test holds, up to most milliseconds.
+  async function until(test, most) {
+    for (var waited = 0; waited < most; waited += 50) {
+      if (test()) return;
+      await after(50);
+    }
+  }
+  function drawn(rows, most) {
+    return until(function () { return document.querySelectorAll("#drops-rows .drow").length >= rows; }, most);
+  }
   (async function () {
     try {
-      // After the window has settled on the screen it opens on: boot() shows
-      // the Command Center a moment after the page loads, and a click before
-      // that is a click it would undo.
-      await after(400);
+      // After the window has settled on the screen it opens on: boot() shows the Command Center once the page's
+      // scripts are in, and a click before that is a click it would undo - so the click waits for that screen
+      // (a fixed 400 ms was too soon for eight pages loading at once).
+      await until(function () {
+        return window.compassScreens && window.compassScreens.showing() === "command";
+      }, 5000);
       document.getElementById("nav-drops").click();
-      await after(300);
+      await drawn(1, 3000);
       window.__look("the tab, with the day it had");
-      await after(2600);
+      window.__land();
+      await drawn(2, 6000);
       window.__look("one landed while he was reading");
-      await after(2600);
+      window.__land();
+      await drawn(3, 6000);
       window.__look("and another");
       window.compassScreens.show("command");
       var was = window.__asked();
@@ -431,10 +453,12 @@ def the_stages() -> dict:
                 "heading": screen.day_heading(day, shown=counted, read=counted,
                                               recorded=counted, drops=counted, read_at="23:31")}
 
-    return {"first": first,
-            "landings": [landing("landed-1", 1, 2), landing("landed-2", 0, 3),
-                         {"day": day, "live": True, "newest": "", "counted": 3,
-                          "read_at": "23:31", "rows": []}]}
+    def quiet(counted: int) -> dict:
+        """The page's poll answered "nothing new": the day's count as the page already shows it."""
+        return {"day": day, "live": True, "newest": "", "counted": counted, "read_at": "23:31", "rows": []}
+
+    return {"first": first, "landings": [landing("landed-1", 1, 2), landing("landed-2", 0, 3)],
+            "quiet": [quiet(1), quiet(2), quiet(3)]}
 
 
 def a_page(folder: Path) -> None:
