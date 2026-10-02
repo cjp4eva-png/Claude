@@ -469,12 +469,7 @@ class Questions:
                                                                           if isinstance(v, (str, int, float, bool))}})
         # The Appointments box's rows, as the box says them (block 40, section 3): the game's tasks and his own
         # rows are there now, "all in one place".
-        box = screen.get("appointments") or {}
-        from ..screens.command import rows_in_order
-
-        for row in rows_in_order(box) + [{**r, "part": "yours"} for r in box.get("yours") or []]:
-            rows.append({"section": "appointments", "part": row.get("part"), "what": row.get("what"),
-                         "when": row.get("when"), "said": _appointment_words(row)})
+        rows.extend(_appointment_rows(screen.get("appointments") or {}))
         account_age = self._account_age(now)
         # The plans' prices age, as the Command Center gives it (block 34, section 10c): while the plans are
         # read, or a currency they pay in is being worked out, the words that say so - never a stamp that is
@@ -1165,6 +1160,19 @@ def _counted(n: int, noun: str) -> str:
 def _prices_sentence(said: str) -> str:
     """"prices from 09:16, 5 min ago" said as its own sentence."""
     return said[0].upper() + said[1:] if said else ""
+
+
+def _appointment_rows(box: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The Appointments box's rows as the phone says them, in the box's own order (block 41, section 1a): his pins,
+    what he listed himself, then what his plans need (``compass.screens.command.rows_in_order``)."""
+    from ..screens.command import rows_in_order
+
+    ordered = rows_in_order(box)
+    yours = [{**r, "part": "yours"} for r in box.get("yours") or []]
+    return [{"section": "appointments", "part": row.get("part"), "what": row.get("what"), "when": row.get("when"),
+             "said": _appointment_words(row)}
+            for row in ([r for r in ordered if r["part"] == "pinned"] + yours
+                        + [r for r in ordered if r["part"] == "needed"])]
 
 
 def _appointment_words(row: Mapping[str, Any]) -> str:

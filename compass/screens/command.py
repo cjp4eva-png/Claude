@@ -785,6 +785,19 @@ def _the_entry_s_clock(event: Mapping[str, Any], now: _dt.datetime) -> str:
     return f"{said}, {often}" if often else said
 
 
+def _by_its_start(event: Mapping[str, Any] | None, now: _dt.datetime, order: int) -> tuple[int, float, int]:
+    """A pinned row's place among his pins (block 41, section 1a; his "my pin first obviously" of 1 Oct 22:08): a run
+    that is on first, then the soonest start - the very clock the row's words come from (``overlay.run_or_next``,
+    through ``_the_entry_s_clock``) - then a pin the schedule puts no time on; within each, the order he pinned."""
+    from ..overlay import run_or_next
+
+    clock = run_or_next(event, now) if event else None
+    if clock is None:
+        return (2, 0.0, order)
+    start, on = clock
+    return (0 if on else 1, start.timestamp(), order)
+
+
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  now: _dt.datetime | None = None, reading: bool = False,
@@ -793,7 +806,12 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  judged: Mapping[str, Any] | None = None,
                  reference_dir: str | Path | None = None,
                  names: Mapping[int, Any] | None = None) -> dict[str, Any]:
-    """What today asks of him at a set time: his plans' needs, and his pins.
+    """What today asks of him at a set time: his pins, and his plans' needs.
+
+    His pins first, since block 41 (section 1a; his "my pin first obviously" of 1 Oct 22:08): a pin is his own word
+    about where he is going, a plan's need is Compass's suggestion.  Among his pins, the ones the schedule clocks
+    come by their run or their next start (``_by_its_start``: a run that is on first), then the game's clocked
+    tasks in the order he pinned them, then the ticked ones; ``rows_in_order`` gives the box's order.
 
     A pinned world boss or map chest carries both halves: the time from the
     schedule's entry for the same thing, and the game's own tick for today -
@@ -860,12 +878,14 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                            "where": "", "waypoint": line.meta_waypoint or "",
                            "why": f"{project.name} needs {line.step}", "schedule": timed_by})
     seen = Seen(reference_dir, account, judged, names or {}, now)
-    pinned, ticked_rows = [], []
-    for pin in getattr(mine, "pins", ()):
+    # His pins in the order he goes to them (block 41, section 1a): a pin the schedule clocks by its run or its next
+    # start (``_by_its_start``), then the game's clocked tasks in the order he pinned them, then the ticked ones.
+    clocked, task_rows, ticked_rows = [], [], []
+    for order, pin in enumerate(getattr(mine, "pins", ())):
         if pin.kind == TASK:
             made = pinned_row(pin.key, seen, pin.id)
             if made is not None:
-                (ticked_rows if made["shape"] == TICKED_ROW else pinned).append(made)
+                (ticked_rows if made["shape"] == TICKED_ROW else task_rows).append(made)
                 continue
         event = events.get(pin.what, {})
         timed_by = pin.what if event else ""
@@ -898,11 +918,12 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             read = list_read_words(account, _AREA_OF_KIND.get(str(pin.key or "").partition(":")[0], ""))
             if read:
                 row["tick"] = f"{row['tick']} · {read}"
-        pinned.append(row)
+        clocked.append((_by_its_start(event, now, order), row))
+    pinned = [row for _, row in sorted(clocked, key=lambda pair: pair[0])]
     yours = [_listed_by_him(activity, seen, lists, judged) for activity in getattr(mine, "activities", ())
              if activity.kind != PARKING_KIND]
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
-            "needed": needed, "pinned": pinned + ticked_rows, "yours": yours,
+            "needed": needed, "pinned": pinned + task_rows + ticked_rows, "yours": yours,
             "none_needed": NO_TIMED_META_UNREAD if reading else NO_TIMED_META,
             "none_pinned": NO_PINS, "pin_box": PIN_BOX,
             # The add row, moved here from the checklist with his own rows (block 40, section 3).
@@ -949,13 +970,15 @@ def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any) -> dict[st
 
 
 def rows_in_order(box: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The Appointments box's rows in the order the box shows them: what his plans need, then what he pinned
-    (command.js draws them so, the sentence for none between), each with the part it is in ("needed", "pinned").
+    """The Appointments box's rows in the order the box shows them: what he pinned, then what his plans need (block
+    41, section 1a; his "my pin first obviously" of 1 Oct 22:08 - command.js draws them so, the sentence for none
+    in each part's place), each with the part it is in ("pinned", "needed").
 
-    The in-game overlay's "Next" is the first of these the schedule puts a clock on (block 38, section 4; his 104
-    and 107): this function, so the overlay never keeps a copy of the box's order."""
-    return ([{**row, "part": "needed"} for row in box.get("needed") or ()]
-            + [{**row, "part": "pinned"} for row in box.get("pinned") or ()])
+    The in-game overlay's "Next" is the first of these the schedule puts a clock on (block 38, section 4): this
+    function, so the overlay never keeps a copy of the box's order - and whenever he has a pin with a clock, the
+    overlay's "Next" is his pin."""
+    return ([{**row, "part": "pinned"} for row in box.get("pinned") or ()]
+            + [{**row, "part": "needed"} for row in box.get("needed") or ()])
 
 
 # ------------------------------------------------------ what is shut -----

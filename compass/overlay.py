@@ -331,9 +331,10 @@ def next_appointment(events: Mapping[str, Mapping[str, Any]], now: _dt.datetime
 
 def box_appointment(rows: Iterable[Mapping[str, Any]], events: Mapping[str, Mapping[str, Any]],
                     now: _dt.datetime) -> tuple[Mapping[str, Any], Mapping[str, Any], _dt.datetime] | None:
-    """The Command Center's first appointment row that the schedule puts a clock on (block 38, section 4; his 104
-    and 107): ``rows`` are the Appointments box's own rows in the order it shows them - what his plans need, then
-    his pins (``compass.screens.command.rows_in_order``).
+    """The Command Center's first appointment row that the schedule puts a clock on (block 38, section 4): ``rows``
+    are the Appointments box's own rows in the order it shows them - his pins, then what his plans need (block 41,
+    section 1a; his "my pin first obviously"; ``compass.screens.command.rows_in_order``) - so with a pin of his that
+    has a clock, this is his pin.
 
     A row names its schedule entry - "schedule", the entry the box worked its time out from, else the schedule's
     own name - or the meta a daily chest pays, by the wiki's name ("The Defense of Amnytas" for the schedule's
@@ -931,10 +932,10 @@ class Feed:
     NEEDS_KEPT_WHILE_READING = 5.0
 
     def _box(self, now: _dt.datetime) -> tuple[list[Mapping[str, Any]], str]:
-        """The Command Center's Appointments box: its rows in the order it shows them - what his plans need,
-        then his pins (``compass.screens.command.rows_in_order``), by its own join, its own name matching and
-        its own pairing of a pin with the schedule (``compass.screens.command.appointments``) - and its
-        sentence for no need.  From the plans already worked out, never a plan build started here: while they
+        """The Command Center's Appointments box: its rows in the order it shows them - his pins, then what his
+        plans need (``compass.screens.command.rows_in_order``, block 41 section 1a), by its own join, its own name
+        matching and its own pairing of a pin with the schedule (``compass.screens.command.appointments``) - and
+        its sentence for no need.  From the plans already worked out, never a plan build started here: while they
         are being read the box has his pins and its own "Plans being read" words."""
         from .screens import command as command_screen
 

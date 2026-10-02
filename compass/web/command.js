@@ -369,16 +369,20 @@
       if (row.waypoint) where.appendChild(chip(row.waypoint, row));
       return where;
     }
-    if (!a.needed.length) mount.appendChild(el("div", "empty", a.none_needed));
-    a.needed.forEach(function (row) {
-      var line = el("div", "check");
-      line.appendChild(el("span", "name", row.what));
-      line.appendChild(el("span", "state", row.when));
-      var detail = whereCell(row);
-      detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.why));
-      line.appendChild(detail);
-      mount.appendChild(line);
-    });
+    // His pins first, then what his plans need (block 41, section 1a; his "my pin first obviously"): the order of
+    // compass.screens.command.rows_in_order, which the overlay's "Next" follows too.
+    function drawNeeded() {
+      if (!a.needed.length) mount.appendChild(el("div", "empty", a.none_needed));
+      a.needed.forEach(function (row) {
+        var line = el("div", "check");
+        line.appendChild(el("span", "name", row.what));
+        line.appendChild(el("span", "state", row.when));
+        var detail = whereCell(row);
+        detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.why));
+        line.appendChild(detail);
+        mount.appendChild(line);
+      });
+    }
     // A row of the picture's own shapes (block 40, section 3): plain sentences drawn from pieces - an item's icon
     // before its name, a waypoint as the code chip - the tick first on a task row (the game's words in the
     // checklist's ok / not-yet colours, or his own tick chip), then "unpin".
@@ -435,6 +439,8 @@
     (a.yours || []).forEach(function (row) {
       mount.appendChild(shapedRow(row, function () { post("/api/command/remove", { id: row.id }).then(reload); }));
     });
+    // Then what his plans need: Compass's suggestion after his own word.
+    drawNeeded();
     // What he watches in the gem store: the very lines the store's own "What
     // Appointments will say" shows, made by one function (block 13, 5d).  The
     // part is there only when it has lines.

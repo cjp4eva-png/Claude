@@ -610,7 +610,7 @@ class TheFeed(unittest.TestCase):
         fire = self.a_feed(window).keep()["appointment"]
         self.assertEqual("Fire Elemental", fire["name"], "no pin either: the schedule's first to start")
 
-    def test_his_pin_stands_while_the_plans_are_read_and_a_need_comes_before_it(self) -> None:
+    def test_his_pin_stands_while_the_plans_are_read_and_stays_first_when_a_need_comes(self) -> None:
         window = AWindow(self.root)
         window.pins = (self.CONVERGENCE,)
         reading = self.a_feed(window).keep()["appointment"]
@@ -618,8 +618,8 @@ class TheFeed(unittest.TestCase):
                          (reading["name"], reading["project_words"]), "the box while the plans are read: his pin")
         window.plans_need(("Obsidian Light Pants", a_meta_row("Pouch of Stardust", "The Defense of Amnytas",
                                                               "[&BDQOAAA=]")))
-        self.assertEqual("The Defense of Amnytas", self.a_feed(window).keep()["appointment"]["name"],
-                         "a plan's need before his pin, as the box orders them")
+        self.assertEqual("Convergence", self.a_feed(window).keep()["appointment"]["name"],
+                         "his pin before a plan's need, as the box orders them since block 41 (his 185)")
 
     def test_the_command_centers_box_names_each_place_as_the_overlay_does(self) -> None:
         """Block 38, section 5 (his 106): the box said "Mount Balrior" for his pinned Convergence and would say
@@ -640,10 +640,12 @@ class TheFeed(unittest.TestCase):
                          [(row["what"], row["where"]) for row in box["needed"]])
         pin = box["pinned"][0]
         self.assertEqual(("Convergence", "Lowland Shore", "[&BK4OAAA=]"), (pin["what"], pin["where"], pin["waypoint"]))
-        self.assertEqual("Mount Maelstrom", self.a_feed(window).keep()["appointment"]["map"], "the overlay: the same")
-        window.plans_need(("Nothing Timed", a_named_row("Gift of Nothing", "buy it from the vendor")))
         feed = self.a_feed(window).keep()["appointment"]
-        self.assertEqual(("Convergence", "Lowland Shore"), (feed["name"], feed["map"]), "and for his pin")
+        self.assertEqual(("Convergence", "Lowland Shore"), (feed["name"], feed["map"]), "the overlay: his pin, first")
+        window.pins = ()
+        self.assertEqual("Mount Maelstrom", self.a_feed(window).keep()["appointment"]["map"],
+                         "with no pin, the plan's need: the overlay names its map the same way")
+        window.pins = (self.CONVERGENCE,)
         self.assertEqual("Mount Balrior", command_screen.appointments(
             built["store"], built["plans"], window.mine(), events=window.events(), now=MOMENT)["pinned"][0]["where"],
             "a box given no map data keeps the schedule's words")
