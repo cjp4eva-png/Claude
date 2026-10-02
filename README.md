@@ -1605,9 +1605,11 @@ goes through this one background program**:
     python -m compass gw2app        what has arrived, the request rate, errors, the backoff
 
 The graph uses whatever has arrived and treats the rest as "not pulled yet":
-the Black Lion Chest's Guaranteed Rotating Item is the item gw2.app names
-today (its page is refreshed daily); statuettes and claim tickets redeem
-through the merchant's full catalogue; a vendor's own waypoint is preferred
+the Black Lion Chest's Guaranteed Rotating Item is the item the chest's
+gw2.app page named when the puller last read it - that page is read like
+every other item page, once and again after each game update, so the item
+can be days old, and the chest's line says when the page was fetched;
+statuettes and claim tickets redeem through the merchant's full catalogue; a vendor's own waypoint is preferred
 over the nearest-by-coordinates guess, with the difference logged; guaranteed
 container contents are deterministic edges; a Mystic Forge expectation that
 disagrees with the wiki research is logged, never adopted; Wizard's Vault
