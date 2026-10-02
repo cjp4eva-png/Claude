@@ -232,6 +232,9 @@ class TheCopiesTests(unittest.TestCase):
 
         keeper = LocalCopy.__new__(LocalCopy)
         keeper.log = mock.MagicMock()
+        # The mirror the copies live under, as a real one knows it (block 43, section 1(c): a folder under the
+        # mirror is made where missing, never the mirror folder itself).
+        keeper.mirror = root
         return keeper
 
     def test_a_source_written_anew_larger_is_not_copied_twice(self) -> None:
