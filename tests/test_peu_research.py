@@ -18,10 +18,13 @@ from typing import Any
 from unittest import mock
 
 from compass import sources
+from compass.http import HttpClient, HttpError
 from compass.pipeline import ReferenceStore, RefreshError, write_last_build
 from compass.sources import peu
 from compass.sources.peu import (CURRENCIES, EXCHANGEABLES, GLYPHS, PROVENANCE, PeuReader,
                                  PeuResearchSource, load_peu, pages)
+
+from gw2api.errors import TransportError
 
 from tests.compass_support import FakeClock, make_settings, temp_root
 
@@ -158,6 +161,78 @@ class TheReaderTests(unittest.TestCase):
         page = pages()[0]
         self.assertFalse(self.reader.fetch_one(page, 207970))
         self.assertFalse(self.reader.path_of(page).is_file())
+
+    # -- block 42, section 1(b) (question 226): a site that does not answer costs a pass three pages, not 33 -------
+
+    def test_a_pass_gives_up_after_three_pages_in_a_row_that_do_not_answer(self) -> None:
+        def silent(url: str) -> Answer:
+            self.asked.append(url)
+            raise HttpError(f"could not download {url}: gave up after 5 attempts: timed out", url=url, status=None,
+                            attempts=5)
+
+        self.http.get.side_effect = silent
+        missed = self.reader.read_all(207970)
+        self.assertEqual(3, peu.SILENT_PAGES_GIVE_UP)
+        self.assertEqual([p.url for p in pages()[:3]], self.asked, "the fourth page is never asked")
+        self.assertEqual(33, len(missed))
+        self.assertEqual("gave up after three pages did not answer; tried again at the next pass", self.reader.gave_up)
+        self.assertEqual(peu.GAVE_UP, self.reader.gave_up)
+        self.assertTrue(any(line.startswith("peu giving up") for line in self.logged()), self.logged())
+
+    def test_a_page_that_answers_starts_the_count_again(self) -> None:
+        def every_third_answers(url: str) -> Answer:
+            self.asked.append(url)
+            if len(self.asked) % 3:
+                raise HttpError(f"could not download {url}: connection refused", url=url, status=None)
+            return Answer({"benchmarks": [{"name": "Rich Orichalcum Vein", "value": 2341.0}]})
+
+        self.http.get.side_effect = every_third_answers
+        missed = self.reader.read_all(207970)
+        self.assertEqual(33, len(self.asked), "two silent pages, then one that answers: never three in a row")
+        self.assertEqual(22, len(missed))
+        self.assertEqual("", self.reader.gave_up)
+
+    def test_a_site_that_answers_with_a_refusal_is_not_silence(self) -> None:
+        def not_found(url: str) -> Answer:
+            self.asked.append(url)
+            raise HttpError(f"could not download {url}: not found", url=url, status=404)
+
+        self.http.get.side_effect = not_found
+        self.assertEqual(33, len(self.reader.read_all(207970)))
+        self.assertEqual(33, len(self.asked), "a 404 is an answer: every page is asked")
+        self.assertEqual("", self.reader.gave_up)
+
+    def test_through_the_real_downloader_a_refused_site_costs_fifteen_tries(self) -> None:
+        """Five tries a page (settings.client.retry), three pages: 15 - where block 41's sealed pass made 165."""
+        tried: list[str] = []
+
+        class Refused:
+            def request(self, method, url, *, headers=None, timeout=None):  # noqa: ANN001, ANN201
+                tried.append(url)
+                raise TransportError("No connection could be made because the target machine actively refused it",
+                                     url=url)
+
+        http = HttpClient.from_settings(self.settings, throttle_seconds=PeuReader.SECONDS_BETWEEN,
+                                        transport=Refused(), clock=FakeClock())
+        reader = PeuReader(self.settings, http=http, logger=self.logger)
+        missed = reader.read_all(207970)
+        self.assertEqual(5, self.settings.client.retry.max_attempts)
+        self.assertEqual(15, len(tried), "three pages of five tries each")
+        self.assertEqual({p.url for p in pages()[:3]}, set(tried))
+        self.assertEqual((33, peu.GAVE_UP), (len(missed), reader.gave_up))
+
+    def test_the_failure_the_refresh_job_writes_down_says_it_gave_up(self) -> None:
+        root = temp_root()
+        settings = make_settings(root)
+        write_last_build(settings, 207970, "2026-10-01T00:00:00+00:00")
+        source = PeuResearchSource(http=mock.Mock())
+        source.http.get.side_effect = lambda url: (_ for _ in ()).throw(
+            HttpError(f"could not download {url}: timed out", url=url, status=None))
+        with self.assertRaises(RefreshError) as said:
+            source.fetch(root / "staging", settings)
+        self.assertIn("33 pages of 33 could not be read from Peu Research Center (gave up after three pages did not "
+                      "answer; tried again at the next pass): ", str(said.exception))
+        self.assertEqual(3, source.http.get.call_count)
 
 
 class TheDatasetTests(unittest.TestCase):

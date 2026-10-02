@@ -31,6 +31,13 @@ update and 33 a day for the seven days after it.  The puller's weekly lane went.
 **How politely.**  One request every two seconds, and a stand-off the moment the
 site says 429 or 5xx: the rest of that pass waits for the next.
 
+**And when it does not answer at all** (block 42, section 1(b); question 226): a
+pass gives up after three pages in a row that do not answer - refused or timed out,
+each after its five tries - and says so; the next pass starts over.  A site that
+refuses at once cost a pass 709 s of 165 tries, and one that takes the connection
+and never answers would have held the refresh job about 2.8 hours; now 15 tries.
+A page that answers, whatever it answers, starts the count again.
+
 **And provably politely.**  Every request writes a line in the refresh job's log
 - url, status, bytes, seconds, and which page it was for - so the pacing is
 read off the clock in the log rather than taken on trust.  The first pull, on
@@ -48,7 +55,7 @@ or published as new (its manifest entry still takes the build it was read under)
 
 from __future__ import annotations
 
-from ..words import counted
+from ..words import counted, number_words
 
 import datetime as _dt
 import json
@@ -84,6 +91,12 @@ TAX = "0.85"
 #: The glyph set the node-farms page asks with by default.
 GLYPHS = ["Scavenger", "Unbound", "Volatility", "Watchknight", "Forester", "Herbalist",
           "Leatherworker", "Prospector", "Tailor", "Bounty"]
+
+#: A pass gives up after this many pages in a row that do not answer - refused or timed out, each after its tries
+#: (block 42, section 1(b); question 226).  Not a setting: what a site that is down costs the refresh job's pass.
+SILENT_PAGES_GIVE_UP = 3
+#: ...and says so in its status words; the next pass starts over.
+GAVE_UP = f"gave up after {number_words(SILENT_PAGES_GIVE_UP)} pages did not answer; tried again at the next pass"
 
 
 @dataclass(frozen=True)
@@ -190,6 +203,10 @@ class PeuReader:
         self.last_error: str | None = None
         #: Why the rest of the pass was not asked: the site said 429 or 5xx.
         self.stood_off = ""
+        #: Pages in a row that got no answer at all - refused or timed out (block 42, section 1(b)).
+        self.silent_in_a_row = 0
+        #: Why the rest of the pass was not asked: SILENT_PAGES_GIVE_UP pages in a row did not answer (GAVE_UP).
+        self.gave_up = ""
 
     def path_of(self, page: Page) -> Path:
         return self.root / page.section / page.filename
@@ -212,7 +229,14 @@ class PeuReader:
                 self.stood_off = str(exc)[:160]
                 self.log.warning("peu standing off %s", fields(reason=str(exc)[:120],
                                                                note="the rest of this pass waits for the next"))
+            elif getattr(exc, "status", None) is None:
+                # No answer at all - refused or timed out, after the downloader's own tries.
+                self.silent_in_a_row += 1
+            else:
+                # The site answered (a refusal, a page it does not have): it is there.
+                self.silent_in_a_row = 0
             return False
+        self.silent_in_a_row = 0
         self.requests += 1
         self._log_request(page, started, status=getattr(response, "status", None),
                           size=len(response.body or b""))
@@ -235,12 +259,20 @@ class PeuReader:
         return True
 
     def read_all(self, build: int | None) -> list[str]:
-        """Every page, in order; the ones not read ("section/key"), or none."""
+        """Every page, in order; the ones not read ("section/key"), or none.  The rest of the pass is not asked once
+        the site stood us off, or once SILENT_PAGES_GIVE_UP pages in a row did not answer at all."""
         missed: list[str] = []
         self.log.info("peu reading %s", fields(pages=len(pages()), every=f"{self.SECONDS_BETWEEN:g}s", build=build))
         for page in pages():
-            if self.stood_off or not self.fetch_one(page, build):
+            if self.stood_off or self.gave_up:
                 missed.append(f"{page.section}/{page.key}")
+                continue
+            if not self.fetch_one(page, build):
+                missed.append(f"{page.section}/{page.key}")
+                if self.silent_in_a_row >= SILENT_PAGES_GIVE_UP:
+                    self.gave_up = GAVE_UP
+                    self.log.warning("peu giving up %s", fields(pages=self.silent_in_a_row, note=GAVE_UP,
+                                                                last=(self.last_error or "")[:120]))
         return missed
 
     def _log_request(self, page: Page, started: float, *, status: Any = None,
@@ -288,7 +320,8 @@ class PeuResearchSource(ReferenceSource):
         reader = PeuReader(settings, http=self.http)
         missed = reader.read_all(build)
         if missed:
-            why = f"standing off: {reader.stood_off}" if reader.stood_off else (reader.last_error or "no answer")
+            why = (f"standing off: {reader.stood_off}" if reader.stood_off
+                   else reader.gave_up or reader.last_error or "no answer")
             raise RefreshError(f"{counted(len(missed), 'page')} of {len(pages())} could not be read from Peu Research "
                                f"Center ({why}): " + ", ".join(missed[:6]) + ("..." if len(missed) > 6 else ""))
         return self.assemble(staging, settings)
