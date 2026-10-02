@@ -35,7 +35,8 @@ LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 SERVER_NAME = "compass"
 SERVER_TITLE = "GW2 Compass"
-#: Raised when the tools a client sees change: "12" with block 42 (section 3: start and rows on every tool).
+#: Raised when the tools a client sees change: "12" with block 42 (section 3: start and rows on every tool; section 4:
+#: trades_totals; section 5: the trades' filters) - one number for the block, installed at once.
 SERVER_VERSION = "12"
 
 INSTRUCTIONS = (

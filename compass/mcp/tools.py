@@ -57,6 +57,20 @@ QUESTION = {"type": "string",
 #: The tools that ask the game's own servers - the world beyond Compass.
 ASK_THE_GAME = frozenset({"account", "item", "trades", "trades_totals", "market", "unlock", "story", "game_api"})
 
+#: The filters of the trades and their totals (block 42, section 5; his 158), the same for both, combined when
+#: several are given: one item, a list of items, the game's item type and its rarity.
+TRADE_FILTERS = {
+    "item": {"type": "string", "description": "optional: one item's name or its id, e.g. Glob of Ectoplasm or 19721"},
+    "items": {"type": "array", "items": {"type": "integer"},
+              "description": "optional: a list of item ids, e.g. [19721, 83008]"},
+    "type": {"type": "string",
+             "description": ("optional: the game's item type, in the API's own words: Weapon, Armor, Trinket, Back, "
+                             "Consumable, CraftingMaterial, Container, UpgradeComponent, Gizmo, Trophy, MiniPet, Bag, "
+                             "Gathering, Tool, Relic, PowerCore, JadeTechModule, Key")},
+    "rarity": {"type": "string",
+               "description": "optional: Junk, Basic, Fine, Masterwork, Rare, Exotic, Ascended or Legendary"},
+}
+
 #: Every tool's description ends with how to get every row (block 42, section 3): one sentence, the same for all.
 EVERY_ROW = ("An answer with more rows than one page says 'Rows N to M of T' (and rows_shown) - ask again with "
              "start=M+1 until every row is read; a total it says is always over every row, never the page.")
@@ -275,32 +289,39 @@ class Questions:
                  lambda a: self.look.item(_text(a, "item"))),
             Tool("trades", "My trading post trades",
                  "His trading post buys and sells: the game's servers for its last 90 days, Compass's own record "
-                 "for anything older. Optional: one item, one side, how many days back - or from and to dates.",
+                 "for anything older. Optional: one item, a list of items, the item type and rarity (combined: type "
+                 "Weapon with rarity Exotic is every exotic weapon), one side, how many days back - or from and to "
+                 "dates.",
                  {"type": "object", "properties": {
-                     **text("item", "optional: one item's name"),
                      "side": {"type": "string", "enum": ["both", "bought", "sold"], "default": "both"},
                      "days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 30,
                               "description": "how many days back (leave out when from and to are given)"},
                      **text("from", "optional: the first day, YYYY-MM-DD, instead of days"),
-                     **text("to", "optional: the last day, YYYY-MM-DD; today when left out")},
+                     **text("to", "optional: the last day, YYYY-MM-DD; today when left out"),
+                     **TRADE_FILTERS},
                   "additionalProperties": False},
-                 lambda a: self.look.trades(str(a.get("item") or ""), str(a.get("side") or "both"), a.get("days"),
-                                            str(a.get("from") or ""), str(a.get("to") or ""))),
+                 lambda a: self.look.trades(a.get("item") or "", str(a.get("side") or "both"), a.get("days"),
+                                            str(a.get("from") or ""), str(a.get("to") or ""), a.get("items"),
+                                            str(a.get("type") or ""), str(a.get("rarity") or ""))),
             Tool("trades_totals", "My trading post trades added up by item",
                  "His finished trading post buys or sells ADDED UP, one line per item - its name and id, how many "
                  "trades, the quantity, the coins in all and the average each - largest coins first, over EVERY trade "
                  "of the range, with the grand total over every item, which is never paged and is the same sum the "
-                 "trades tool's summary says for the same range and side; it says the dates the trades really cover "
-                 "and where they came from. Use it for 'how much did I spend on X' and for anything that adds up.",
+                 "trades tool's summary says for the same range, side and filters; it says the dates the trades really "
+                 "cover and where they came from. The filters are the trades tool's: one item, a list of items, the "
+                 "item type and rarity, combined. Use it for 'how much did I spend on X' and for anything that adds up.",
                  {"type": "object", "properties": {
                      "side": {"type": "string", "enum": ["bought", "sold", "both"], "default": "bought"},
                      "days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 30,
                               "description": "how many days back (leave out when from and to are given)"},
                      **text("from", "optional: the first day, YYYY-MM-DD, instead of days"),
-                     **text("to", "optional: the last day, YYYY-MM-DD; today when left out")},
+                     **text("to", "optional: the last day, YYYY-MM-DD; today when left out"),
+                     **TRADE_FILTERS},
                   "additionalProperties": False},
                  lambda a: self.look.trades_totals(str(a.get("side") or "bought"), a.get("days"),
-                                                   str(a.get("from") or ""), str(a.get("to") or ""))),
+                                                   str(a.get("from") or ""), str(a.get("to") or ""),
+                                                   a.get("item") or "", a.get("items"), str(a.get("type") or ""),
+                                                   str(a.get("rarity") or ""))),
             Tool("market", "The market for an item",
                  "An item's market: the price now, the order book (buy orders and sell listings), its average over a "
                  "day, a week, a month and a year, and Compass's recent price history.",

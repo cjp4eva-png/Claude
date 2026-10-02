@@ -27,6 +27,7 @@ how old it is.  Nothing here writes anything.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 import time
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -108,6 +109,25 @@ def _zulu(moment: _dt.datetime) -> str:
     """A trade's moment as an ISO time in UTC, "2026-09-30T14:22:31Z": the same moment, fewer characters."""
     taken = moment if moment.tzinfo else moment.replace(tzinfo=_dt.timezone.utc)
     return taken.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+#: The game's item rarities, in its own order and words (the API's /v2/items "rarity"; block 42, section 5).
+RARITIES = ("Junk", "Basic", "Fine", "Masterwork", "Rare", "Exotic", "Ascended", "Legendary")
+#: The game's item types in the API's own words (/v2/items "type"; the eighteen his reference's items carried on 2
+#: October 2026) - for a reference with no types; with them, the types its items carry.
+ITEM_TYPES = ("Armor", "Back", "Bag", "Consumable", "Container", "CraftingMaterial", "Gathering", "Gizmo",
+              "JadeTechModule", "Key", "MiniPet", "PowerCore", "Relic", "Tool", "Trinket", "Trophy",
+              "UpgradeComponent", "Weapon")
+
+
+def _type_words(kind: str) -> str:
+    """"weapons", "crafting materials": the game's item type said in a sentence."""
+    said = {"Armor": "armor", "Back": "back items", "Gathering": "gathering tools", "Trophy": "trophies",
+            "JadeTechModule": "jade bot modules", "MiniPet": "minis", "Key": "keys"}.get(kind)
+    if said:
+        return said
+    spaced = re.sub(r"(?<!^)(?=[A-Z])", " ", kind).lower()
+    return spaced if spaced.endswith("s") else spaced + "s"
 
 
 def _local_day(text: str, name: str) -> _dt.datetime:
@@ -1164,52 +1184,134 @@ class LookUps:
         return {"since": _now() - _dt.timedelta(days=count), "until": None, "words": f"in the last {count} days",
                 "said": {"days": count}}
 
-    def trades(self, item: str = "", side: str = "both", days: Any = None, since: str = "",
-               until: str = "") -> dict[str, Any]:
-        side = (side or "both").lower()
-        item_id = None
-        if item:
-            found, problem = self.item_named(item)
+    def _trade_filter(self, item: Any = "", items: Any = None, kind: str = "",
+                      rarity: str = "") -> tuple[Any, str, str, dict[str, Any] | None]:
+        """Which items a trades question keeps (block 42, section 5; his 158) - for the rows and the totals alike:
+        ``item`` (a name or an id), ``items`` (a list of ids), ``kind`` (the game's item type, the API's words: Weapon,
+        Armor, Trinket ...) and ``rarity`` (Junk ... Legendary), combined - type Weapon with rarity Exotic is every
+        exotic weapon.  An unknown type or rarity is refused with the list of the known ones; a name that matches
+        several items asks which (the nine questions' own search).  Returns (keeps(item_id), or None for every item;
+        the words that say the filter; the one item's name when one item alone is asked; the refusal, or None)."""
+        given = [v not in (None, "", []) for v in (item, items, kind, rarity)]
+        if not any(given):
+            return None, "", "", None
+        if given[0] or given[2] or given[3]:
+            # A name, a type and a rarity are read from the item reference: while it is still loading the answer says
+            # so - never "no trades" over a reference not read yet.
+            waiting = self._not_loaded()
+            if waiting:
+                return None, "", "", waiting
+        chosen: set[int] | None = None
+        said: list[str] = []
+        alone = ""
+        if given[0]:
+            found, problem = self.item_named(str(item))
             if problem:
-                return problem
-            item_id = found.id
+                return None, "", "", problem
+            chosen = {int(found.id)}
+            said.append(found.name)
+            alone = found.name
+        if given[1]:
+            try:
+                listed = {int(i) for i in (items if isinstance(items, (list, tuple)) else str(items).split(","))}
+            except (TypeError, ValueError):
+                raise ValueError("items must be a list of item ids, e.g. [19721, 83008]") from None
+            chosen = listed if chosen is None else chosen & listed
+            said.append(_counted(len(listed), "listed item"))
+            alone = ""
+        reference = self.graph().reference.items if given[2] or given[3] else {}
+        want_type = want_rarity = ""
+        if given[2]:
+            known = sorted({str(i.type) for i in reference.values()
+                            if getattr(i, "type", "") not in ("", "unknown")}) or list(ITEM_TYPES)
+            want_type = next((t for t in known if t.lower() == str(kind).strip().lower()), "")
+            if not want_type:
+                return None, "", "", _answer([f"There is no item type called {kind}",
+                                              f"The game's item types are {words.listed(known)}",
+                                              "All of them are in known_types"],
+                                             [], known_types=known)
+        if given[3]:
+            want_rarity = next((r for r in RARITIES if r.lower() == str(rarity).strip().lower()), "")
+            if not want_rarity:
+                return None, "", "", _answer([f"There is no rarity called {rarity}",
+                                              f"The game's rarities are {words.listed(list(RARITIES))}",
+                                              "All of them are in known_rarities"],
+                                             [], known_rarities=list(RARITIES))
+        if want_type or want_rarity:
+            said.append(" ".join(w for w in (want_rarity.lower(), _type_words(want_type) if want_type else "items")
+                                 if w))
+            alone = ""
+
+        def keeps(item_id: Any) -> bool:
+            try:
+                ident = int(item_id)
+            except (TypeError, ValueError):
+                return False
+            if chosen is not None and ident not in chosen:
+                return False
+            if want_type or want_rarity:
+                known_item = reference.get(ident)
+                if known_item is None:
+                    return False
+                if want_type and str(known_item.type) != want_type:
+                    return False
+                if want_rarity and str(known_item.rarity) != want_rarity:
+                    return False
+            return True
+
+        return keeps, "; ".join(said), alone, None
+
+    def trades(self, item: Any = "", side: str = "both", days: Any = None, since: str = "", until: str = "",
+               items: Any = None, kind: str = "", rarity: str = "") -> dict[str, Any]:
+        side = (side or "both").lower()
         span = self._trade_span(days, since, until)
+        keeps, filtered, alone, problem = self._trade_filter(item, items, kind, rarity)
+        if problem:
+            return problem
         kinds = _kinds_of(side)
-        rows, readings = self._trades_of(kinds, span["since"], span["until"],
-                                         None if item_id is None else (lambda i: i == item_id))
+        rows, readings = self._trades_of(kinds, span["since"], span["until"], keeps)
         said_span = span["words"][:1].upper() + span["words"][1:]
         spoken = []
-        for kind in ("bought", "sold"):
-            mine = [r for r in rows if r["section"] == kind]
+        for side_ in ("bought", "sold"):
+            mine = [r for r in rows if r["section"] == side_]
             if not mine:
                 continue
             # Summed over EVERY trade of the range, before any page is cut (block 42, section 3) - the very sum
-            # trades_totals' grand total says for the same range and side (section 4).
+            # trades_totals' grand total says for the same range, side and filter (section 4).
             units = sum(int(r["quantity"] or 0) for r in mine)
             spent = sum(int(r["quantity"] or 0) * int(r["each"] or 0) for r in mine)
-            if item_id is not None:
-                what = f"{units:,} {self.item_name(item_id)}"
+            if alone:
+                what = f"{units:,} {alone}"
             else:
-                what = f"{units:,} of {_counted(len({r['item_id'] for r in mine}), 'different item')}"
-            spoken.append(f"{said_span} you {kind} {what} for {words.gold(spent)} in all")
+                what = (f"{units:,} of {_counted(len({r['item_id'] for r in mine}), 'different item')}"
+                        + (f" ({filtered})" if filtered else ""))
+            spoken.append(f"{said_span} you {side_} {what} for {words.gold(spent)} in all")
         if not spoken:
-            spoken = [f"No trades{' of ' + item if item else ''} {span['words']}"]
-        return self._trade_rows_answer(spoken, rows, readings, kinds, range=span["said"])
+            spoken = [f"No trades{' of ' + filtered if filtered else ''} {span['words']}"]
+        return self._trade_rows_answer(spoken, rows, readings, kinds, range=span["said"],
+                                       **({"filter": filtered} if filtered else {}))
 
-    def trades_totals(self, side: str = "bought", days: Any = None, since: str = "", until: str = "") -> dict[str, Any]:
+    def trades_totals(self, side: str = "bought", days: Any = None, since: str = "", until: str = "",
+                      item: Any = "", items: Any = None, kind: str = "", rarity: str = "") -> dict[str, Any]:
         """His trades ADDED UP, ONE LINE PER ITEM, over EVERY trade of the range and the side - never a page (block
         42, section 4; his 157, the write-up's "BUILD THIS FIRST"): the item's name and id, how many trades, the
         quantity, the coins in all and the average each (the money sentence and the number), largest coins first;
         the grand total over every item, never paged and always the same sum the trades tool's summary says for the
-        same range and side; the range the trades really cover and where they came from.  The item lines are paged
-        by the shared rule (compass.mcp.paging)."""
+        same range, side and filter; the range the trades really cover and where they came from.  The item lines are
+        paged by the shared rule (compass.mcp.paging).  The filters are the trades tool's (section 5)."""
         kinds = _kinds_of(side)
         span = self._trade_span(days, since, until)
-        rows, readings = self._trades_of(kinds, span["since"], span["until"], None)
-        return self._totals_answer(rows, readings, kinds, span, "")
+        keeps, filtered, _, problem = self._trade_filter(item, items, kind, rarity)
+        if problem:
+            return problem
+        rows, readings = self._trades_of(kinds, span["since"], span["until"], keeps)
+        return self._totals_answer(rows, readings, kinds, span, f" ({filtered})" if filtered else "",
+                                   filtered=filtered)
 
     def _totals_answer(self, rows: list[dict[str, Any]], readings: Sequence[Reading], kinds: Sequence[str],
-                       span: Mapping[str, Any], filtered: str) -> dict[str, Any]:
+                       span: Mapping[str, Any], within: str, filtered: str = "") -> dict[str, Any]:
+        """``within``: the filter as the summary says it after "different items" (" (exotic weapons)"), or "";
+        ``filtered``: the filter's own words for the answer and the sentence with no trades."""
         lines: dict[tuple[str, Any], dict[str, Any]] = {}
         for r in rows:
             key = (r["section"], r["item_id"])
@@ -1246,17 +1348,20 @@ class LookUps:
             t = totals[kind]
             if t["trades"]:
                 spoken.append(f"{said_span} you {kind} {t['quantity']:,} of {_counted(t['items'], 'different item')}"
-                              f"{filtered} for {words.gold(t['coins'])} in all, in {_counted(t['trades'], 'trade')}")
+                              f"{within} for {words.gold(t['coins'])} in all, in {_counted(t['trades'], 'trade')}")
         if made:
             top = made[0]
             spoken.append(f"The most coins {'went to' if top.get('section', kinds[0]) == 'bought' else 'came from'} "
                           f"{top['item']}: {words.gold(top['coins'])}")
         if not spoken:
             side_words = f" {kinds[0]}" if len(kinds) == 1 else ""
-            spoken = [f"No trades{side_words}{filtered} {span['words']}"]
+            spoken = [f"No trades{side_words}{' of ' + filtered if filtered else ''} {span['words']}"]
+        more: dict[str, Any] = {"side": kinds[0]} if len(kinds) == 1 else {}
+        if filtered:
+            more["filter"] = filtered
         return _answer(spoken, made, readings, totals=totals, covers=covers, range=span["said"],
                        rows_from=" and ".join(sources) if sources else "no trades to say where from",
-                       lines=len(made), **({"side": kinds[0]} if len(kinds) == 1 else {}))
+                       lines=len(made), **more)
 
     def _trade_rows_answer(self, spoken: list[str], rows: list[dict[str, Any]], readings: Sequence[Reading],
                            kinds: Sequence[str], **more: Any) -> dict[str, Any]:
