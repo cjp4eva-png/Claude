@@ -518,13 +518,44 @@ PEU_READ = "Peu Research Center: read with the reference data at a game update"
 
 def _peu_words(settings: Settings) -> str:
     """"Peu Research Center: read with the reference data at a game update; last read 27 September, build 207318"."""
+    return _read_at_an_update(settings, "peu-research", PEU_READ)
+
+
+#: The rotations source on the same row, named the Peu way (block 43, section 1(j); his 258 "name it": the install of 2
+#: October found it counted only among "70 of 71 current").
+ROTATIONS_READ = "rotations: read with the reference data at a game update"
+
+
+def _rotations_words(settings: Settings) -> str:
+    """"rotations: read with the reference data at a game update; last read 2 October, build 208039"."""
+    from .rotations import SOURCE_NAME
+
+    return _read_at_an_update(settings, SOURCE_NAME, ROTATIONS_READ)
+
+
+def _read_at_an_update(settings: Settings, source: str, said: str) -> str:
     manifest, _ = _read_json(Path(settings.reference.directory) / MANIFEST_FILENAME)
-    entry = ((manifest or {}).get("sources") or {}).get("peu-research") or {}
+    entry = ((manifest or {}).get("sources") or {}).get(source) or {}
     checked = entry.get("last_verified") or entry.get("adopted_at") or entry.get("fetched_at")
     if not checked:
-        return f"{PEU_READ}; not read yet"
+        return f"{said}; not read yet"
     build = entry.get("game_build")
-    return f"{PEU_READ}; last read {day_and_month(checked)}" + (f", build {build}" if build else "")
+    return f"{said}; last read {day_and_month(checked)}" + (f", build {build}" if build else "")
+
+
+#: A known web source his settings file's own reference.web_sources list leaves out (block 43, section 1(j); his 252):
+#: such a list pins the set, and a source added to the code later is skipped without a word - the rotations source
+#: would never have been read.  Named on the refresh job's row.
+LEFT_OUT = "left out by your settings: {names}"
+
+
+def _left_out_words(settings: Settings) -> str:
+    """"left out by your settings: snowcrows-rotations", or "" when his settings load every known web source."""
+    from gw2api.settings import WEB_REFERENCE_SOURCES
+
+    pinned = set(getattr(settings.reference, "web_sources", WEB_REFERENCE_SOURCES) or ())
+    left = [name for name in WEB_REFERENCE_SOURCES if name not in pinned]
+    return LEFT_OUT.format(names=", ".join(left)) if left else ""
 
 
 def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
@@ -554,8 +585,13 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     routes = routes_words(health.get("currency_routes"))
     if routes:
         notes.append(routes)
-    # The one place Compass reads Peu Research Center (block 41, section 6).
+    # The one place Compass reads Peu Research Center (block 41, section 6), and the rotations (block 43, section 1(j)).
     notes.append(_peu_words(settings))
+    notes.append(_rotations_words(settings))
+    # A known source his settings leave out, named - never skipped without a word (block 43, section 1(j)).
+    left_out = _left_out_words(settings)
+    if left_out:
+        notes.append(left_out)
     # A manifest read from its last good copy, and datasets put back at start.
     if health.get("manifest_problem"):
         notes.insert(0, str(health["manifest_problem"]))
