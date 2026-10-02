@@ -81,10 +81,10 @@ class TheFeedsRotation(unittest.TestCase):
         self.assertTrue(said["build"]["picked"])
         self.assertEqual("", said["reason"])
         self.assertEqual(SLUG, said["choices"][0]["slug"], "the list rides along, in its order")
-        self.assertEqual(40694, said["build"]["dps"])
+        self.assertEqual(12345, said["build"]["dps"])
         self.assertEqual(10, len(said["loop"]))
         self.assertEqual({"skill_id": 73041, "name": "Mantis Sting", "slot": "weapon2", "set": "A", "ms": 0,
-                          "duration": 401, "note": ""}, said["loop"][0])
+                          "duration": 400, "note": ""}, said["loop"][0])
         self.assertEqual(6, len(said["precast"]))
         self.assertEqual(("you hold 25", "in the shared inventory slots"), (said["food"]["words"], said["food"]["where"]))
         self.assertEqual((0, NONE_HELD), (said["utility"]["held"], said["utility"]["words"]))

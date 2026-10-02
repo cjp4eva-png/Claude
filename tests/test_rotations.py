@@ -1,17 +1,20 @@
 """The rotation helper's reference data and its part of the overlay's feed (rotation 1, sections 1 and 2).
 
-On the saved samples of the survey of 29 Sep (prompts/rotations/sites/, kept here gzipped under
-tests/fixtures/rotations/): Snow Crows' benchmarks list and the build page of Condition Antiquary - Spear, and
-its benchmark log's JSON from dps.report - never the network.  The Combat Simulator's preset is a MADE one in
-the same shape (its own files are kept on his PC alone and never enter this repository).  Compass's reference
-is a slice of his (the thief's and the necromancer's skills, the two professions, their specialisations, the
-page's items).
+On MADE samples in the shape the readers read (block 42, section 2(d); his 170 "swap for made up pages"),
+gzipped under tests/fixtures/rotations/: a made benchmarks list of 52 builds, the made build page of "Condition
+Antiquary - Spear" (slug made-spear) and its made benchmark log - never the network, and nothing of Snow Crows'
+pages or of a real log in this repository (the survey's copies live on his PC alone).  They carry the game's own
+skill, item, trait and specialisation numbers, which the reference slice holds.  The Combat Simulator's preset is
+a MADE one in the same shape too (its own files are kept on his PC alone and never enter this repository).
+Compass's reference is a slice of his (the thief's and the necromancer's skills, the two professions, their
+specialisations, the page's items).
 """
 
 from __future__ import annotations
 
 import gzip
 import json
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -64,13 +67,13 @@ def parsed() -> tuple[dict, dict, dict, list]:
 
 
 class TheSamplesRead(unittest.TestCase):
-    def test_the_log_sample_is_its_186_casts(self) -> None:
+    def test_the_log_sample_is_its_42_casts(self) -> None:
         log = shapes.log(json.loads(LOG))
-        self.assertEqual(186, len(log["casts"]))
-        self.assertEqual(40694, log["dps"])
-        self.assertEqual(203989, log["game_build"])
+        self.assertEqual(42, len(log["casts"]))
+        self.assertEqual(12345, log["dps"])
+        self.assertEqual(205000, log["game_build"])
         self.assertEqual({57409, 9967, 9283}, {c["buff_id"] for c in log["consumables"]})
-        self.assertEqual({"id": 72927, "ms": -198, "duration": 362}, {k: log["casts"][0][k] for k in ("id", "ms", "duration")})
+        self.assertEqual({"id": 72927, "ms": -200, "duration": 360}, {k: log["casts"][0][k] for k in ("id", "ms", "duration")})
 
     def test_the_page_by_number(self) -> None:
         _, page, _, _ = parsed()
@@ -82,11 +85,11 @@ class TheSamplesRead(unittest.TestCase):
         self.assertEqual([[73041, 72896, 73076], [72927, 72896, 73076], [72927, 72896, 72904, 73005]], page["sequences"])
         self.assertEqual([28, 44, 77], [s["id"] for s in page["specializations"]])
 
-    def test_the_list_of_188_builds_in_its_own_order(self) -> None:
+    def test_the_list_of_52_builds_in_its_own_order(self) -> None:
         rows = shapes.benchmarks(LIST.decode())
-        self.assertEqual(188, len(rows))
+        self.assertEqual(52, len(rows))
         row = rows[2]
-        self.assertEqual((3, SLUG, "Antiquary", "Condition Antiquary", "Spear", 45559, PERMALINK),
+        self.assertEqual((3, SLUG, "Antiquary", "Condition Antiquary", "Spear", 23456, PERMALINK),
                          (row["rank"], row["slug"], row["specialisation"], row["name"], row["weapons"], row["best"],
                           row["log"]))
         self.assertEqual("Condition Antiquary - Spear", shapes.full_name(row))
@@ -143,8 +146,10 @@ class ShapeChecks(unittest.TestCase):
             shapes.log(said)
 
     def test_a_list_that_lost_its_rows_is_refused(self) -> None:
+        text = LIST.decode()
+        forty_first = [m.start() for m in re.finditer(r"x-bind:class=", text)][40]
         with self.assertRaisesRegex(shapes.ShapeChanged, "at least 50"):
-            shapes.benchmarks(LIST.decode()[:200_000])
+            shapes.benchmarks(text[:forty_first])
 
 
 class TheBuildFile(unittest.TestCase):
@@ -170,13 +175,13 @@ class TheBuildFile(unittest.TestCase):
         loop = document["loop"]
         self.assertEqual([73041, 72896, 73076, 72927, 72896, 73076, 72927, 72896, 72904, 73005],
                          [s["skill_id"] for s in loop])
-        self.assertEqual({"steps": 10, "matched": 10, "from_ms": 12082}, {k: document["loop_in_the_log"][k]
+        self.assertEqual({"steps": 10, "matched": 10, "from_ms": 10000}, {k: document["loop_in_the_log"][k]
                                                                          for k in ("steps", "matched", "from_ms")})
-        self.assertEqual([0, 1007, 1519, 2132, 2485, 3005, 4204, 4565, 14887, 15528], [s["ms"] for s in loop])
+        self.assertEqual([0, 1000, 1500, 2100, 2500, 3000, 4200, 4600, 5100, 5750], [s["ms"] for s in loop])
         self.assertEqual(["weapon2", "weapon2", "weapon2", "weapon4", "weapon2", "weapon2", "weapon4", "weapon2",
                           "weapon3", "weapon1"], [s["slot"] for s in loop])
         self.assertEqual(["Mantis Sting", "Entangling Asp"], [s["name"] for s in loop[:2]])
-        self.assertEqual(401, loop[0]["duration"])
+        self.assertEqual(400, loop[0]["duration"])
         self.assertTrue(all(s["note"] == "" for s in loop))
 
     def test_the_food_and_utility_from_the_page_with_the_logs_buffs_beside_them(self) -> None:
@@ -184,8 +189,8 @@ class TheBuildFile(unittest.TestCase):
         self.assertEqual({"item_id": 91878, "name": "Cilantro and Cured Meat Flatbread", "log_buff_id": 57409,
                           "log_buff_name": "Cilantro and Cured Meat Flatbread"}, document["food"])
         self.assertEqual((9476, 9967), (document["utility"]["item_id"], document["utility"]["log_buff_id"]))
-        self.assertEqual(40694, document["log"]["dps"])
-        self.assertIn("Snow Crows shows 45,559 beside the log; the log's own 40,694 is shown", document["disagreements"])
+        self.assertEqual(12345, document["log"]["dps"])
+        self.assertIn("Snow Crows shows 23,456 beside the log; the log's own 12,345 is shown", document["disagreements"])
         self.assertEqual("Superior Rune of the Trapper", document["gear"]["rune"]["name"])
         self.assertEqual(18, document["gear"]["infusions"]["count"])
 
@@ -213,7 +218,7 @@ class TheBuildFile(unittest.TestCase):
         rows = order["order"]
         self.assertEqual({"wait_ms": 30000}, rows[1])
         self.assertEqual({"combat_start": True}, rows[2])
-        self.assertEqual((72927, -198), (rows[3]["skill_id"], rows[3]["ms"]))
+        self.assertEqual((72927, -200), (rows[3]["skill_id"], rows[3]["ms"]))
         self.assertEqual(None, rows[-1]["ms"])          # Chak Shield: in the preset, not in the log
         self.assertEqual(1, order["counts"]["not_in_the_log"])
         self.assertNotIn("order", document)             # the preset's list stays on this PC
@@ -305,7 +310,7 @@ class ThePass(unittest.TestCase):
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         self.assertEqual(207970, said["game_build"])
         made = json.loads(build_path(self.reference, "thief", SLUG).read_text(encoding="utf-8"))
-        self.assertEqual(("Condition Antiquary - Spear", 207970, 40694), (made["name"], made["game_build"], made["log"]["dps"]))
+        self.assertEqual(("Condition Antiquary - Spear", 207970, 12345), (made["name"], made["game_build"], made["log"]["dps"]))
         self.assertTrue((self.reference / "rotations" / "rotation-sources" / "thief" / SLUG / "simulator-rotation.json").is_file())
         self.assertTrue((self.reference / "rotations" / "rotation-sources" / "thief" / SLUG / "order.json").is_file())
 
