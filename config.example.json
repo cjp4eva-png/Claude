@@ -99,7 +99,6 @@
       "gemstore-catalogue",
       "wiki-gemstore-history",
       "gw2efficiency-blacklist",
-      "gw2app-psna",
       "peu-research",
       "map-icons",
       "maps-without-tiles"
@@ -109,7 +108,6 @@
       "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
       "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds",
       "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest",
-      "gw2app-psna": "https://gw2.app/api/v1/daily-psna?lang=en",
       "gemstore-catalogue": "https://www.thatshaman.com/tools/gemstore/gemstore.json"
     },
     "wiki_api_url": "https://wiki.guildwars2.com/api.php",
@@ -146,6 +144,7 @@
       "api-wizardsvault-listings",
       "api-wizardsvault-objectives",
       "api-wizardsvault",
+      "api-worlds",
       "api-outfits",
       "api-gliders",
       "api-mailcarriers",

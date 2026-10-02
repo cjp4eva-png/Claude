@@ -1,6 +1,6 @@
 """The gw2.app puller: a background job that copies, slowly, what gw2.app knows
 and the reference store lacks - price history back to 2014, every item's
-acquisition and use lists, and a set of small daily feeds.
+acquisition and use lists (its small daily feeds went in block 40: the game's own data answers them).
 
 gw2.app is one person's project with its own rate limiting and no published
 terms, so everything goes through this one queue: about one to two requests
@@ -12,9 +12,8 @@ graph uses whatever has arrived and treats the rest as "not pulled yet".
 Order of work: items the account holds or watches first, then every tradable
 item, then every remaining item; within a group the price history, then the
 item page (and, for the first group only, a once-off hourly history of the
-last days to check against the recorder).  The small feeds are checked at
-the start of every cycle on their own cadence.  A full pass is sized to
-finish within about a day.
+last days to check against the recorder).  A full pass is sized to finish
+within about a day; after a game update every page is read again.
 
 Every record carries ``source: gw2app``, ``confidence: curated``,
 ``fetched_at`` and the request id.  Price history is a **third-party-derived
@@ -48,27 +47,18 @@ from .http import HttpClient, HttpError
 BASE_URL = "https://gw2.app/api/v1"
 HISTORY_START = 1388534400            # 2014-01-01: the earliest day gw2.app's history reaches
 HOURLY_DAYS = 4
-#: The small feeds: name -> (path, cadence in days).
-FEEDS: dict[str, tuple[str, float]] = {
-    "timers": ("/timers?lang=en", 1),
-    "wizards-vault-normal": ("/wizards-vault/listings?type=Normal", 1),
-    "wizards-vault-featured": ("/wizards-vault/listings?type=Featured", 1),
-    "wizards-vault-objectives": ("/wizards-vault/objectives", 1),
-    "daily-fractals": ("/daily-fractals", 1),
-    "daily-raid-bounties": ("/daily-raid-bounties", 1),
-    "daily-map-objectives": ("/daily-map-objectives", 1),
-    "daily-festival-objectives": ("/daily-festival-objectives", 1),
-    "weekly-rift-hunting": ("/weekly-rift-hunting", 1),
-    "daily-crafting": ("/daily-crafting", 1),
-    "daily-psna": ("/daily-psna?lang=en", 7),
-    "masteries": ("/masteries", 7),
-    "currencies": ("/currencies", 7),
-    "story": ("/story", 7),
-    "maps-browse": ("/maps/browse", 7),
-}
-#: Item pages refreshed every day regardless of the cache: the Black Lion Chest, whose
-#: ``usedIn`` names the current Guaranteed Rotating Item.
-DAILY_ITEMS: tuple[int, ...] = (20316,)
+#: The small feeds: name -> (path, cadence in days).  None since block 40 (section 5; THE list item 178, his "we
+#: need to keep things internal as much as possible WHERE possible"): the ten daily and five weekly feeds this table
+#: pulled each have the game's own answer on disk - the achievement categories (the fractals, the raid bounties, the
+#: map, festival and rift dailies), the Wizard's Vault listings and objectives, the daily crafts, the agents' table
+#: (the wiki on disk with the game's map data), the masteries, currencies, stories and maps - and the timers are
+#: Compass's schedule with its own additions.  The files the feeds left under reference\gw2app\feeds stay where they
+#: are, unread.
+FEEDS: dict[str, tuple[str, float]] = {}
+#: Item pages refreshed every day regardless of the cache: none since block 40 (section 5).  The Black Lion Chest's
+#: page was read every day for its rotating item; it is read like every other page now - once, and again at a game
+#: update.
+DAILY_ITEMS: tuple[int, ...] = ()
 BLACK_LION_STATUETTE = 86694
 BACKOFF_FIRST = 30.0
 BACKOFF_MAX = 1800.0
@@ -915,8 +905,7 @@ class Gw2AppPuller:
             "requests_per_second_last_5_min": round(rate, 3),
             "memory_mb": round(working_set_mb() or 0.0, 1) or None,
             "backoff_until": self.progress.backoff_until,
-            "cached": {"items": len(self._done["items"]), "prices": len(self._done["prices"]), "hourly": len(self._done["hourly"]),
-                       "feeds": sum(1 for name in FEEDS if self.feed_path(name).is_file())},
+            "cached": {"items": len(self._done["items"]), "prices": len(self._done["prices"]), "hourly": len(self._done["hourly"])},
             "missing": {k: len(set(v)) for k, v in self.progress.missing.items()},
             "queued": remaining,
             "re_read": self._reread_note(),

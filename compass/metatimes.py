@@ -1,5 +1,9 @@
 """When a meta next starts, out of the timers feed already on his disk.
 
+Not read since block 40 (section 5): the puller pulls the feed no more, and when a meta runs comes from
+the event schedule with Compass's own additions (``compass.everywhere.Everywhere.meta_window``).  What is
+kept here is ``Window``, the shape a meta's run is told in, and the rules below, read by no program.
+
 His words, 20 September: *"you should tell me WHAT TIME THE METAS HAPPEN AND HOW
 LONG I HAVE UNTIL THEY START ... this is where we use this information"*, and:
 *"we already have them somewhere but havent understood what the information

@@ -1,12 +1,14 @@
-"""The Pact Supply Network Agents as data (from ``gw2app-psna``): six agents, a
-seven-day location schedule with waypoints, and the recipe pool as item ids.
+"""The Pact Supply Network Agents as data: six agents, a seven-day location
+schedule with waypoints, and the recipe pool as item ids - from the wiki's own
+table on disk and the game's map data since block 40 (section 5; they were
+gw2.app's weekly ``gw2app-psna`` pull, gone with the rest of its feeds).
 
 Rules (the owner's, 2026-09-10): one item per agent per day; the recipe each
 agent sells is drawn at random from the pool daily, one per agent, six
 agents, and no source exists for today's draw, so a recipe route is valued at
 its expected availability; the locations rotate at 08:00 UTC.  The rotation
-day for any date is counted from the day the schedule was fetched, anchored
-on the rotation day the endpoint reported then.
+day for any date is the wiki's own count: whole days since 29 October 2015
+08:00 UTC, modulo seven.
 """
 
 from __future__ import annotations
@@ -66,13 +68,19 @@ class PactSupply:
     rotation_day_at_fetch: int | None = None
     fetched_at: _dt.datetime | None = None
     source: str = ""
+    #: The wiki table's own day 0 (block 40, section 5): the rotation day for any moment is counted from it.
+    epoch: _dt.datetime | None = None
 
     @property
     def loaded(self) -> bool:
         return bool(self.agents) or bool(self.pool_ids)
 
     def rotation_day_on(self, when: _dt.datetime | None = None) -> int | None:
-        """The rotation day for ``when``: counted from the fetch, day boundary 08:00 UTC."""
+        """The rotation day for ``when``: the wiki's own count from its day 0 - else, for a table read with a day
+        of its own, counted from that read - with the day boundary at 08:00 UTC."""
+        if self.epoch is not None:
+            when = (when or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone(_dt.timezone.utc)
+            return math.floor((when - self.epoch).total_seconds() / 86400) % 7
         if self.rotation_day_at_fetch is None or self.fetched_at is None:
             return None
         when = (when or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone(_dt.timezone.utc)
@@ -97,23 +105,30 @@ class PactSupply:
 
     @classmethod
     def load(cls, reference_dir: str | Path) -> "PactSupply":
-        path = Path(reference_dir) / "gw2app-psna" / "daily-psna.json"
+        """The six agents, their seven days and the recipe pool from the game's data and the wiki on disk (block 40,
+        section 5): the wiki's own table of where each stands each day, each place's map and chat code from the
+        game's map data, and the pool from the wiki's recipe unlocks page, each sheet named to its item.  Never a
+        gw2.app pull.  Empty when the wiki's read is not on disk."""
         data = cls()
-        if not path.is_file():
+        table = wiki_table(reference_dir)
+        if table is None:
             return data
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return data
-        payload = document.get("data") if isinstance(document, dict) else None
-        if not isinstance(payload, dict):
-            return data
-        data.agents = tuple(parse_schedule(payload.get("schedule") or {}))
-        data.pool_ids = tuple(int(i) for i in payload.get("recipe_item_ids") or [] if isinstance(i, int))
-        rotation = document.get("rotation_day_at_fetch", payload.get("rotation_day"))
-        data.rotation_day_at_fetch = int(rotation) if rotation is not None else None
-        data.fetched_at = parse_time(document.get("fetched_at"))
-        data.source = f"gw2.app ({str(document.get('fetched_at') or '')[:10]})"
+        keys = {name: key for key, name in AGENT_NAMES.items()}
+        agents = []
+        for region, name in zip(table.regions, table.agents):
+            days = table.places.get(region) or {}
+            schedule: list[Location | None] = []
+            for day in range(7):
+                place = days.get(day)
+                spot = located(reference_dir, place) if place else None
+                schedule.append(spot if spot is not None else (Location(place, "", "") if place else None))
+            agents.append(Agent(keys.get(name, name.lower().split()[-1]), name, region.title(), tuple(schedule)))
+        data.agents = tuple(agents)
+        data.epoch = table.epoch
+        data.pool_ids = recipe_pool(reference_dir)
+        read = _wiki_read_at(reference_dir)
+        data.fetched_at = read
+        data.source = f"the wiki ({read:%Y-%m-%d})" if read is not None else "the wiki"
         return data
 
 
@@ -252,6 +267,96 @@ def located(reference_dir: str | Path | None, name: str) -> Location | None:
         _PLACES_KEPT[id(maps)] = (maps, table)
         held = _PLACES_KEPT[id(maps)]
     return held[1].get(name.casefold())
+
+
+WIKI_RECIPES = "Pact Supply Network Agent/recipe unlocks"
+_RECIPE_SECTION = re.compile(r"==\s*(\w+) recipes\s*==\s*\{\{recipe sheet unlock table\|[^\n]*recipe sheets=\n(.*?)\}\}",
+                             re.S)
+_RARITY_SAID = re.compile(r"\s*\((fine|masterwork|rare|exotic|ascended)\)\s*$", re.I)
+_RECIPES_KEPT: dict[str, tuple[tuple[int, int], dict[str, list[tuple[int, str]]]]] = {}
+
+
+def _wiki_row(reference_dir: str | Path | None, title: str) -> Mapping[str, Any] | None:
+    """One page of the refresh job's one read of the wiki (reference\\wiki-pact-supply), by its title."""
+    if not reference_dir:
+        return None
+    path = Path(reference_dir) / WIKI_DATASET / WIKI_FILE
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if title not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("title") == title:
+                    return row
+    except OSError:
+        return None
+    return None
+
+
+def _wiki_read_at(reference_dir: str | Path | None) -> _dt.datetime | None:
+    row = _wiki_row(reference_dir, WIKI_TEMPLATE)
+    return parse_time(row.get("observed_at")) if row else None
+
+
+def _recipe_items(reference_dir: str | Path) -> dict[str, list[tuple[int, str]]]:
+    """Every recipe sheet of the item data by its name - (id, rarity) each - read once while the file is unchanged."""
+    path = Path(reference_dir) / "api-items" / "items.jsonl"
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    mark = (stat.st_mtime_ns, stat.st_size)
+    held = _RECIPES_KEPT.get(str(path))
+    if held is not None and held[0] == mark:
+        return held[1]
+    found: dict[str, list[tuple[int, str]]] = {}
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if '"Recipe: ' not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            name = str(row.get("name") or "")
+            if name.startswith("Recipe: ") and row.get("id") is not None:
+                found.setdefault(name, []).append((int(row["id"]), str(row.get("rarity") or "")))
+    _RECIPES_KEPT[str(path)] = (mark, found)
+    return found
+
+
+def recipe_pool(reference_dir: str | Path | None) -> tuple[int, ...]:
+    """The recipe sheets the agents draw from, as item ids: the wiki's recipe unlocks page, each sheet named to the
+    item of that name and of its section's rarity ("== Masterwork recipes ==", or the line's own "(rare)"), the
+    first by the game's id where two are one."""
+    row = _wiki_row(reference_dir, WIKI_RECIPES)
+    if not row or not reference_dir:
+        return ()
+    items = _recipe_items(reference_dir)
+    ids: set[int] = set()
+    for section, block in _RECIPE_SECTION.findall(str(row.get("wikitext") or "")):
+        for line in block.splitlines():
+            name = line.strip()
+            if not name:
+                continue
+            rarity = section
+            said = _RARITY_SAID.search(name)
+            if said is not None:
+                rarity, name = said.group(1), name[:said.start()].strip()
+            found = items.get(name)
+            if found is None and "�" in name:
+                # A letter the wiki's read could not keep (Carrot Souffl�): any one letter there.
+                pattern = re.compile("^" + re.escape(name).replace("�", ".") + "$")
+                found = next((v for k, v in items.items() if pattern.match(k)), None)
+            if not found:
+                continue
+            of_it = [i for i, r in found if r.lower() == rarity.lower()] or [i for i, _ in found]
+            ids.add(min(of_it))
+    return tuple(sorted(ids))
 
 
 def wiki_places(reference_dir: str | Path | None, when: _dt.datetime) -> list[tuple[str, Location]] | None:

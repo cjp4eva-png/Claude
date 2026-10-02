@@ -31,11 +31,11 @@ What it asks, for one thing, by id and by name:
 * the achievements whose own reward it is;
 * ArenaNet's map data: a name that is a waypoint, a point of interest, a sector
   or a map is a **place**, and a place is somewhere he can go;
-* the map chests and the timers feed;
+* the map chests and the event schedule with Compass's own additions;
 * the wallet: a currency the game describes in its own words.
 
-A viewer PC holds no item pages - its copy takes the packs, the one-file summary
-and the feeds instead (``compass.local_copy``) - so every read of a page goes
+A viewer PC holds no item pages - its copy takes the packs and the one-file summary
+instead (``compass.local_copy``) - so every read of a page goes
 through :class:`compass.graph.gw2app_data.Gw2AppData`, which reads a pack when
 the pages are not there.  Nothing here reads a page file directly.
 """
@@ -1111,23 +1111,15 @@ class Everywhere:
         return ""
 
     def meta_window(self, meta: str, now: Any, map_name: str = "") -> Any:
-        """When that meta next runs: the timers feed (block 11, section 6), and
-        then the event schedule, by the meta's name or - where the wiki's name
-        and the schedule's differ - by its map (block 12, section 6d).
+        """When that meta next runs: the event schedule with Compass's own additions, by the meta's name or - where
+        the wiki's name and the schedule's differ - by its map (block 12, section 6d).  The gw2.app timers feed was
+        asked first until block 40 (section 5): the box timed a plan's meta from the feed and a pin from the
+        schedule; one reader now.
 
-        "Night and the Enemy" is in the schedule under that very name and the
-        feed does not have it; the wiki's "Dragon's Stand (meta event)" is the
-        schedule's "Advancing on the Blighting Towers", on Dragon's Stand.
+        "Night and the Enemy" is in the schedule under that very name; the wiki's "Dragon's Stand (meta event)" is
+        the schedule's "Advancing on the Blighting Towers", on Dragon's Stand.
         """
-        from .metatimes import Window, for_meta
-
-        try:
-            feed = self.gw2app.feed("timers")
-        except Exception:                                # noqa: BLE001 - no feed is an answer
-            feed = None
-        found = for_meta(feed, meta, now) if feed is not None else None
-        if found is not None:
-            return found
+        from .metatimes import Window
         from .schedule import for_meta as in_the_schedule
         from .sources.estreya import minutes_of, next_window
 

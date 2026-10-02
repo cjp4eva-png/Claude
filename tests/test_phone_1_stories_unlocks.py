@@ -83,8 +83,9 @@ def a_reference(root: Path) -> Path:
                                   {"id": 32, "times": {"full": {"avg_mins": 30}}}]},
             {"id": 22, "quests": [{"id": 40, "times": {"full": {"avg_mins": 40}}}]}]},
     ]}
-    (ref / "gw2app" / "feeds").mkdir(parents=True, exist_ok=True)
-    (ref / "gw2app" / "feeds" / "story.json").write_text(json.dumps(feed), encoding="utf-8")
+    # The steps' times, kept once in the feed's own shape (compass/curated/story-times.json since block 40,
+    # section 5): here a made copy beside the reference.
+    (root / "story-times.json").write_text(json.dumps(feed), encoding="utf-8")
     return ref
 
 
@@ -94,7 +95,7 @@ def stories_of(root: Path) -> Stories:
     curated.write_text(json.dumps({"chapters": [{"chapter": "14. Deeper Revelations", "story_id": 14, "minutes": 27.0,
                                                   "videos": [{"id": "a"}, {"id": "b"}, {"id": "c"}]}]}),
                        encoding="utf-8")
-    return Stories(Names(ref), ref, curated=curated)
+    return Stories(Names(ref), ref, curated=curated, times=root / "story-times.json")
 
 
 class PerCharacter(unittest.TestCase):

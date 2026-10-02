@@ -65,6 +65,10 @@ class EndpointSpec:
     #: not guaranteed - ArenaNet extended the last one when a patch slipped.  A
     #: line that quotes that date has to be repeating what the API said today.
     cadence_days: float = 0
+    #: Read again after each daily reset (00:00 UTC) as well as at a game update (block 40, section 5): the
+    #: achievement categories carry the day's lists - the fractals, the raid bounties, the map, festival and rift
+    #: dailies - and their tomorrow, so a copy read before the reset describes yesterday.
+    after_the_daily_reset: bool = False
 
 
 ENDPOINTS: tuple[EndpointSpec, ...] = (
@@ -73,7 +77,8 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-skins", "skins", "chunks", 5000, "every skin"),
     EndpointSpec("api-minis", "minis", "chunks", 500, "every miniature and the item that gives it"),
     EndpointSpec("api-achievements", "achievements", "chunks", 5000, "achievements, incl. collections and their bits"),
-    EndpointSpec("api-achievement-categories", "achievements/categories", "all", 50, "achievement categories"),
+    EndpointSpec("api-achievement-categories", "achievements/categories", "all", 50, "achievement categories",
+                 after_the_daily_reset=True),
     EndpointSpec("api-achievement-groups", "achievements/groups", "all", 5, "achievement groups"),
     EndpointSpec("api-currencies", "currencies", "all", 50, "every wallet currency"),
     EndpointSpec("api-continents", "continents", "continents", 20, "continents and floors: waypoints, points of interest, hero challenges"),
@@ -101,6 +106,9 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-wizardsvault-objectives", "wizardsvault/objectives", "all", 10, "Wizard's Vault objectives", 1),
     EndpointSpec("api-wizardsvault", "wizardsvault", "one", 1,
                  "the Wizard's Vault season: what it is called and when it ends", 1),
+    # The worlds and their names (block 40, section 5): his account says which one is his by its id alone, and
+    # its WvW match is read by that id; the name is kept here, read once and at a game update.
+    EndpointSpec("api-worlds", "worlds", "all", 20, "the worlds and their names"),
     # What the newly recorded account lists are lists OF (block 11, section 12).
     # An account answer is a list of ids; without these, "outfit 87" is the most
     # Compass could ever say about an outfit he owns.  All small, all
@@ -177,6 +185,21 @@ def payload_of(row: Mapping[str, Any]) -> dict[str, Any]:
 # The source                                                                  #
 # --------------------------------------------------------------------------- #
 
+def _asked_before_the_reset(entry: SourceEntry, now: Any) -> bool:
+    """Whether the copy was last asked for before the daily reset that began ``now``'s day of the game - its own
+    read or its last check, whichever is later."""
+    import datetime as _dt
+
+    from ..manifest import parse_time
+    from ..resets import last_daily_reset
+
+    asked = [t for t in (parse_time(entry.fetched_at), parse_time(entry.last_checked)) if t is not None]
+    moment = now if isinstance(now, _dt.datetime) else parse_time(str(now)) if now else None
+    if moment is None:
+        moment = _dt.datetime.now(tz=_dt.timezone.utc)
+    return not asked or max(asked) < last_daily_reset(moment)
+
+
 class ArenaNetSource(ReferenceSource):
     kind = "arenanet"
     #: ``is_due`` compares the game build, which whoever is driving asked for.
@@ -212,6 +235,8 @@ class ArenaNetSource(ReferenceSource):
             return True, "cannot tell whether the game has updated - will try"
         if entry.game_build != build:
             return True, f"game build changed {entry.game_build} -> {build}"
+        if self.spec.after_the_daily_reset and _asked_before_the_reset(entry, now):
+            return True, "the game's daily lists turned over at the daily reset (00:00 UTC)"
         if store.cadence_days(self.name) > 0:
             return None            # a clock as well: let the ordinary rule decide
         return False, f"game build {build} unchanged"

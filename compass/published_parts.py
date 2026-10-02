@@ -289,8 +289,10 @@ def puller_parts(settings: Any, written: WrittenPages) -> list[Part]:
         # At start, one walk of the pages on this PC against what was published:
         # the first copy, or anything written after the last batch before a stop.
         # After that, only the pages written since.
+        # Never its old feeds folder: nothing reads a feed since block 40 (section 5), and its files stay where
+        # they are on this PC, unread.
         Part("gw2app", lambda: tree(reference / "gw2app", "reference/gw2app", skip_files=(SOURCES,),
-                                    skip_dirs=("packs",)),
+                                    skip_dirs=("packs", "feeds")),
              every=60.0, since=written.drain),
         # The same pages in 256 bundles, which a window on another PC reads: on a lane
         # of their own, so they never wait behind the first copy of the pages.

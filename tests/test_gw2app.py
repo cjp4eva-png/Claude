@@ -59,7 +59,10 @@ class PullerTests(unittest.TestCase):
         self.transport.handle("/items/", lambda c: Stub(body={"item": {"id": int(c.url.split("/items/")[1].split("?")[0])},
                                                               "acquisitionMethods": [], "usedIn": []}))
 
-    def test_feeds_first_then_held_items_prices_page_and_hourly_then_tradable_then_the_rest(self) -> None:
+    def test_held_items_prices_page_and_hourly_then_tradable_then_the_rest(self) -> None:
+        """No feed is pulled since block 40 (section 5; THE list item 178): the game's own data answers each of
+        them; the pages, their histories and their re-read at a game update stay."""
+        self.assertEqual({}, FEEDS)
         puller, clock = puller_for(self.root, self.transport, priority=[5], tradable=[5, 7], everything=[3, 5, 7])
         done = []
         while True:
@@ -67,10 +70,10 @@ class PullerTests(unittest.TestCase):
             if task is None:
                 break
             done.append((task.kind, task.key))
-        kinds = [k for k, _ in done]
-        self.assertEqual(len(FEEDS), kinds.index("prices"), "every feed comes first")
         self.assertEqual([("prices", "5"), ("hourly", "5"), ("item", "5"), ("prices", "7"), ("item", "7"), ("item", "3")],
-                         done[len(FEEDS):])
+                         done, "no feed first: the queue starts with what he holds")
+        self.assertEqual([], [call.url for call in self.transport.calls_to("gw2.app") if "/items/" not in call.url],
+                         "not one request to anything but the item pages and their histories")
         page = json.loads(puller.item_path(7).read_text(encoding="utf-8"))
         self.assertEqual(("gw2app", "curated"), (page["source"], page["confidence"]))
         self.assertTrue(page["request_id"] and page["fetched_at"])
@@ -79,9 +82,8 @@ class PullerTests(unittest.TestCase):
         self.assertIn("third-party-derived", history["table"])
         self.assertEqual(3, history["points"])
         self.assertEqual([100, 101, 102], history["columns"]["buy_price"])
-        self.assertEqual({"feed": "timers"}, json.loads(puller.feed_path("timers").read_text(encoding="utf-8"))["data"])
         health = puller.health_payload()
-        self.assertEqual({"items": 3, "prices": 2, "hourly": 1, "feeds": len(FEEDS)}, health["cached"])
+        self.assertEqual({"items": 3, "prices": 2, "hourly": 1}, health["cached"], "no feed is counted")
         self.assertEqual(0, health["errors"])
 
     def test_nothing_cached_is_fetched_twice_and_a_restart_resumes(self) -> None:

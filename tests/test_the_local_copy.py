@@ -61,7 +61,7 @@ def a_full_mirror(mirror: Path) -> None:
     put(mirror, "reference/gw2app/items/1.json", "{}")                    # a separate page
     put(mirror, "reference/gw2app/prices/1.json.gz", "page")                # a separate page
     put(mirror, "reference/gw2app/hourly/1.json.gz", "page")                # a separate page
-    put(mirror, "reference/gw2app/feeds/timers.json", '{"data": []}')
+    put(mirror, "reference/gw2app/feeds/timers.json", '{"data": []}')         # an old feed: never kept (block 40)
     put(mirror, "reference/gw2app/packs/001.jsonl.gz", "bundle")
     put(mirror, "reference/gw2app/sources.json", "{}")
     for minute in range(5):                                                 # five prices, a snapshot every 5 min
@@ -101,7 +101,7 @@ def a_full_mirror(mirror: Path) -> None:
 EXPECTED = {
     "published.json",
     "reference/manifest.json", "reference/api-items/items.jsonl",
-    "reference/gw2app/feeds/timers.json", "reference/gw2app/packs/001.jsonl.gz", "reference/gw2app/sources.json",
+    "reference/gw2app/packs/001.jsonl.gz", "reference/gw2app/sources.json",
     "archive/market/prices/2026-09-17/012000-p4.jsonl.gz", "archive/market/prices/2026-09-17/011500-p3.jsonl.gz",
     "archive/market/prices/2026-09-17/011000-p2.jsonl.gz",
     "archive/market/listings/2026-09-17/020200-l2.jsonl.gz", "archive/market/listings/2026-09-17/010200-l1.jsonl.gz",

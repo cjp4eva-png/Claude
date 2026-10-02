@@ -230,10 +230,12 @@ class HoldingsAndWatchlistTests(MarketBase):
         # each; an area row each for the six the checklist reads; and, since
         # block 11 section 12, an area row for every other address the key can
         # reach - which this little world answers for none of, so each is
-        # recorded as unread and none of them costs the others anything.
-        self.assertEqual(7 * 2 + 4 + 3 + 2 + 6 + 33, slow.records,
+        # recorded as unread and none of them costs the others anything; and,
+        # since block 40 (section 5), an area row for his world's WvW match,
+        # which this world's account names no world for.
+        self.assertEqual(7 * 2 + 4 + 3 + 2 + 6 + 33 + 1, slow.records,
                          "the old rows, plus one area row for each address added in block 11's "
-                         "section 12 (and the key's own record, which tokeninfo answers)")
+                         "section 12 (and the key's own record, which tokeninfo answers), and the WvW match's")
         from compass.account import EVERYTHING_ELSE
 
         import gzip

@@ -43,33 +43,36 @@ DUNGEONS = [
         {"id": "koptev", "type": "Explorable"}]},
 ]
 
-RIFT_FEED = {
-    "source": "gw2app", "feed": "weekly-rift-hunting",
-    "data": {
-        "next_reset": "2026-09-14T07:30:00Z", "rotation_week": 5,
-        "achievements": {
-            "7061": {"id": 7061, "name": "Mount Maelstrom Incursions",
-                     "flags": ["Weekly"], "tiers": [{"count": n} for n in range(1, 6)]},
-        },
-        "expansions": [{"name": "SOTO", "zones": [
-            {"map_id": 39, "achievement_id": 7061,
-             "location": {"name": "Crucible of Eternity Waypoint", "type": "Waypoint",
-                          "chat_link": "[&BDoBAAA=]", "map": {"id": 39, "name": "Mount Maelstrom"}}}]}],
-    },
-}
+#: The game's own lists of the rift maps, as the refresh job keeps them (block 40, section 5): category 365's moving
+#: list (today's and tomorrow's) and 423's fixed four; the achievements name them and count their tiers.
+RIFT_CATEGORIES = [
+    {"id": 365, "name": "Weekly Rift Hunting", "observed_at": "2026-09-30T23:20:02Z",
+     "achievements": [{"id": 7061}, {"id": 7040}], "tomorrow": [{"id": 7061}, {"id": 7663}]},
+    {"id": 423, "name": "Janthir Wilds Rift Hunting", "observed_at": "2026-09-30T23:20:02Z",
+     "achievements": [{"id": 8201}], "tomorrow": [{"id": 8201}]},
+]
+RIFT_ACHIEVEMENTS = [
+    {"id": 7061, "name": "Mount Maelstrom Incursions", "flags": ["Weekly"], "tiers": [{"count": n} for n in range(1, 6)]},
+    {"id": 7040, "name": "Southsun Cove Incursions", "flags": ["Weekly"], "tiers": [{"count": n} for n in range(1, 6)]},
+    {"id": 7663, "name": "Auric Basin Incursions", "flags": ["Weekly"], "tiers": [{"count": n} for n in range(1, 4)]},
+    {"id": 8201, "name": "Lowland Shore Incursions", "flags": ["Weekly"], "tiers": [{"count": n} for n in range(1, 6)]},
+]
 
 
 def a_reference(root: Path) -> Path:
     reference = root / "reference"
     (reference / "api-raids").mkdir(parents=True)
     (reference / "api-dungeons").mkdir(parents=True)
-    (reference / "gw2app" / "feeds").mkdir(parents=True)
+    (reference / "api-achievement-categories").mkdir(parents=True)
+    (reference / "api-achievements").mkdir(parents=True)
     (reference / "api-raids" / "raids.jsonl").write_text(
         "\n".join(json.dumps(r) for r in RAIDS), encoding="utf-8")
     (reference / "api-dungeons" / "dungeons.jsonl").write_text(
         "\n".join(json.dumps(d) for d in DUNGEONS), encoding="utf-8")
-    (reference / "gw2app" / "feeds" / "weekly-rift-hunting.json").write_text(
-        json.dumps(RIFT_FEED), encoding="utf-8")
+    (reference / "api-achievement-categories" / "achievements-categories.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in RIFT_CATEGORIES), encoding="utf-8")
+    (reference / "api-achievements" / "achievements.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in RIFT_ACHIEVEMENTS), encoding="utf-8")
     return reference
 
 
@@ -192,18 +195,26 @@ class TheRealChestsAndBossesTests(unittest.TestCase):
 
 
 class TheRiftMapsTests(unittest.TestCase):
-    def test_each_map_carries_its_place_and_its_waypoint(self) -> None:
-        root = temp_root()
-        rifts = gamelists.rifts(a_reference(root))
-        self.assertEqual(1, len(rifts))
-        rift = rifts[0]
-        self.assertEqual("Mount Maelstrom Incursions", rift.name)
-        self.assertEqual("Mount Maelstrom", rift.map)
-        self.assertEqual("[&BDoBAAA=]", rift.waypoint)
-        self.assertEqual("Crucible of Eternity Waypoint", rift.waypoint_name)
-        self.assertEqual(5, rift.tiers)
+    """From the game's own lists since block 40 (section 5), never gw2.app's weekly feed."""
 
-    def test_no_feed_is_no_rifts_rather_than_a_crash(self) -> None:
+    def test_every_map_the_games_lists_name_with_its_place_and_its_waypoint(self) -> None:
+        root = temp_root()
+        rifts = {r.achievement_id: r for r in gamelists.rifts(a_reference(root))}
+        self.assertEqual({7061, 7040, 7663, 8201}, set(rifts), "today's list and tomorrow's, of every rift category")
+        south = rifts[7040]
+        self.assertEqual(("Southsun Cove Incursions", "Southsun Cove", "[&BNAGAAA=]", "Lion Point Waypoint", 5),
+                         (south.name, south.map, south.waypoint, south.waypoint_name, south.tiers),
+                         "the kept table's waypoint, its code checked against the game's map data when it was kept")
+        maelstrom = rifts[7061]
+        self.assertEqual(("Mount Maelstrom", "", ""), (maelstrom.map, maelstrom.waypoint, maelstrom.waypoint_name),
+                         "a map the kept table lacks: its name, no waypoint guessed")
+        self.assertEqual(3, rifts[7663].tiers, "its tiers counted from the achievement")
+
+    def test_the_kept_table_is_the_programs_own(self) -> None:
+        self.assertEqual(14, len(gamelists._kept_waypoints()))
+        self.assertTrue(str(gamelists.RIFT_WAYPOINTS).endswith(str(Path("compass") / "curated" / "rift-waypoints.json")))
+
+    def test_no_lists_is_no_rifts_rather_than_a_crash(self) -> None:
         root = temp_root()
         self.assertEqual([], gamelists.rifts(root / "nothing"))
 

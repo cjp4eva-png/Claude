@@ -17,10 +17,12 @@ So this answers, for every story season:
   Compass's positions: the first time a character stands in one of that
   chapter's instance maps.
 
-How long: the times gw2.app carries from GW2 Story Times, which Compass already
-saves every seven days (reference/gw2app/feeds/story.json) - mission play only,
-with every cutscene watched, no travel, masteries or collections.  For Visions of
-Eternity 14 to 19, which no site has yet, the walkthrough estimates in
+How long: the GW2 Story Times averages gw2.app carried, kept once since block 40
+(section 5) in compass/curated/story-times.json - the game's API publishes no
+time, and the puller pulls no feed any more - mission play only, with every
+cutscene watched, no travel, masteries or collections.  The chapters and their
+steps are the game's own (api-stories, api-story-seasons, api-quests).  For
+Visions of Eternity 14 to 19, which no site has yet, the walkthrough estimates in
 compass/curated/voe_walkthrough_estimates.json, always said as "estimated from
 walkthrough videos".
 """
@@ -38,6 +40,8 @@ from . import words
 from .names import Names, plain_key
 
 CURATED = Path(__file__).resolve().parent.parent / "curated" / "voe_walkthrough_estimates.json"
+#: The story steps' times, kept once from gw2.app's weekly story feed (block 40, section 5).
+TIMES = Path(__file__).resolve().parent.parent / "curated" / "story-times.json"
 
 #: What the Story Times numbers count, said once wherever a time is said.
 WHAT_A_TIME_COUNTS = "That counts mission play with every cutscene; travel, masteries and collections come on top"
@@ -120,10 +124,12 @@ class Season:
 class Stories:
     """The seasons, their chapters, the steps, the times - read once, from disk."""
 
-    def __init__(self, names: Names, reference_directory: str | Path, *, curated: Path = CURATED) -> None:
+    def __init__(self, names: Names, reference_directory: str | Path, *, curated: Path = CURATED,
+                 times: Path = TIMES) -> None:
         self.names = names
         self.reference = Path(reference_directory)
         self.curated_path = curated
+        self.times_path = times
         self._seasons: list[Season] | None = None
         self._lock = threading.Lock()
         self.feed_at = ""
@@ -203,9 +209,9 @@ class Stories:
         return seasons
 
     def _feed(self) -> list[dict[str, Any]]:
-        path = self.reference / "gw2app" / "feeds" / "story.json"
+        """The steps' times and their order, from the copy kept once (``TIMES``) - in the shape the feed had."""
         try:
-            document = json.loads(path.read_text(encoding="utf-8"))
+            document = json.loads(self.times_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
         self.feed_at = str(document.get("fetched_at") or "")

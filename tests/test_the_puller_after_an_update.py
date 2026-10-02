@@ -179,16 +179,13 @@ class WorkingThroughTheQueueTests(unittest.TestCase):
         self.assertEqual("item", task.kind)
         self.assertEqual(str(sorted(PLAN)[0]), task.key)
 
-    def test_the_daily_feeds_still_come_first_of_all(self) -> None:
-        """They are unchanged: the block says so, and a feed is a day old at most."""
+    def test_no_feed_leads_a_re_read_any_more(self) -> None:
+        """The daily feeds led every re-read until block 40 (section 5): the puller pulls none now, so a re-read
+        starts with its pages, and an old feed file on disk is never due again."""
         from compass.gw2app import FEEDS
 
-        self.assertEqual("item", self.puller.next_task().kind, "no feed is due yet")
-        first = next(iter(FEEDS))
-        self.puller.feed_path(first).unlink()    # one feed never fetched
-        task = self.puller.next_task()
-        self.assertEqual("feed", task.kind, "a due feed still leads a re-read")
-        self.assertEqual(first, task.key)
+        self.assertEqual({}, FEEDS)
+        self.assertEqual("item", self.puller.next_task().kind)
 
     def test_each_page_done_leaves_the_queue_and_is_written_down(self) -> None:
         before = len(self.puller.progress.reread_left)

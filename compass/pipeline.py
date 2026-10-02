@@ -39,12 +39,17 @@ from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 
 #: Entries the manifest may still carry that no source module answers for any
 #: more.  "psna" and "wiki-pact-supply" were the first two attempts at the Pact
-#: Supply Network agents; gw2app-psna replaced them both, and
-#: compass/graph/pact.py reads that one.  Verified before retiring them: nothing
-#: in the code reads either name.  Their files stay on disk - dropping a row is
+#: Supply Network agents; gw2app-psna replaced them both, and itself went in
+#: block 40: compass/graph/pact.py reads wiki-pact-supply's one read of 10
+#: September again (the wiki's own table of the seven days, which nothing needs
+#: refreshed).  Their files stay on disk - dropping a row is
 #: not a reason to delete data - but with the refresh running by itself, a row
 #: nothing can ever refresh would sit on the screen for ever needing attention.
 RETIRED: frozenset[str] = frozenset({"psna", "wiki-pact-supply",
+                                     # gw2.app's weekly agents' feed, the refresh job's last gw2.app pull: the
+                                     # agents come from wiki-pact-supply's one read on disk and the game's map
+                                     # data since block 40 (section 5).  Its file stays, unread.
+                                     "gw2app-psna",
                                      # gw2efficiency stopped publishing its static data:
                                      # the repository is deleted and the npm package was
                                      # unpublished on 2026-09-14.  Compass builds the

@@ -1,6 +1,7 @@
 """What the gw2.app cache contributes: guaranteed contents and the rotating item, the
 statuette catalogue for redemption, vendor waypoints preferred and differences logged,
-forge-yield cross-checks, Wizard's Vault routes, timers compared."""
+forge-yield cross-checks; the Wizard's Vault routes from the game's own listings since block 40 (section 5: no feed
+is read, and the timers' comparison went with the timers feed)."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from compass.graph import DropResearch, Graph, MarketData, MysticCraftingData, Places, ReferenceData, net_after_fees
 from compass.graph.currencies import derive
-from compass.graph.gw2app_data import Gw2AppData, compare_timers
+from compass.graph.gw2app_data import Gw2AppData
 
 from tests.compass_support import temp_root
 from tests.test_graph import BOOKS, ITEMS, PRICES, RECIPES, build_world, write_jsonl
@@ -32,16 +33,15 @@ def page(item_id: int, acquisition=(), used=()):  # type: ignore[no-untyped-def]
                                                                  "usedIn": list(used)}}
 
 
-def write_cache(root: Path, pages: dict, feeds: dict | None = None) -> None:  # type: ignore[type-arg]
+def write_cache(root: Path, pages: dict, listings: list | None = None) -> None:  # type: ignore[type-arg]
     folder = root / "reference" / "gw2app" / "items"
     folder.mkdir(parents=True, exist_ok=True)
     for item_id, document in pages.items():
         (folder / f"{item_id}.json").write_text(json.dumps(document), encoding="utf-8")
-    if feeds:
-        feed_dir = root / "reference" / "gw2app" / "feeds"
-        feed_dir.mkdir(parents=True, exist_ok=True)
-        for name, data in feeds.items():
-            (feed_dir / f"{name}.json").write_text(json.dumps({"source": "gw2app", "fetched_at": "2026-09-10T17:00:00+00:00", "data": data}), encoding="utf-8")
+    if listings is not None:
+        # The game's own Wizard's Vault listings, as the refresh job keeps them (block 40, section 5).
+        write_jsonl(root / "reference" / "api-wizardsvault-listings" / "wizardsvault-listings.jsonl",
+                    "wizardsvault/listings", listings)
 
 
 def containeritem(container_item_id: int, output_id: int, count: int = 1, kind: str = "Guaranteed", notes: str = "") -> dict:  # type: ignore[type-arg]
@@ -69,9 +69,8 @@ class DataTests(unittest.TestCase):
                                                  waypoint={"id": "waypoint-1", "name": "Trader's Forum Waypoint", "map_id": 50, "chat_link": "[&BB0EAAA=]"}, count=10)]),
             22: page(22, acquisition=[{"mysticforgerecipe": {"id": 1, "output_item_id": 22, "output_item_count": 0.5,
                                                               "ingredients": [{"type": "Item", "id": 1, "count": 1}]}}]),
-        }, feeds={"wizards-vault-normal": [{"id": 1, "item_id": 90, "item_count": 2, "type": "Normal", "cost": 150}],
-                  "wizards-vault-featured": [],
-                  "timers": {"sections": [{"timers": [{"name": "World Bosses", "events": [{"phases": [{"name": "Megadestroyer"}, {"name": "Tequatl the Sunless"}]}]}]}]}})
+        }, listings=[{"id": 1, "item_id": 90, "item_count": 2, "type": "Normal", "cost": 150},
+                     {"id": 2, "item_id": 88151, "item_count": 1, "type": "Legacy", "cost": 1200}])
         self.data = Gw2AppData(self.root / "reference", self.root / "state")
 
     def test_guaranteed_contents_and_the_rotating_item(self) -> None:
@@ -86,11 +85,11 @@ class DataTests(unittest.TestCase):
         self.assertEqual("Trader's Forum Waypoint [&BB0EAAA=]", self.data.vendor_waypoint(20, "Abram").describe())
         self.assertIsNone(self.data.vendor_waypoint(20, "Someone Else"))
 
-    def test_forge_expectations_wizard_vault_and_timers(self) -> None:
+    def test_forge_expectations_and_the_wizard_vault(self) -> None:
         self.assertEqual([(frozenset({(1, 1)}), 0.5)], self.data.forge_expected(22))
-        self.assertEqual([(90, 2, 150, "Normal")], self.data.wizard_vault_listings())
-        differences = compare_timers(self.data, {"eventCategories": [{"name": "World Bosses", "events": [{"name": "Megadestroyer"}, {"name": "Shatterer"}]}]})
-        self.assertEqual({"only_gw2app": ["tequatl the sunless"], "only_estreya": ["shatterer"]}, differences)
+        self.assertEqual([(90, 2, 150, "Normal")], self.data.wizard_vault_listings(),
+                         "the game's Normal and Featured listings: the two gw2.app's feeds carried, never its Legacy ones")
+        self.assertFalse(hasattr(self.data, "feed"), "no feed is read (block 40, section 5)")
         self.assertTrue(self.data.log_difference("forge-yield", "22:1", {"ours": 0.3, "gw2app": 0.5}))
         self.assertFalse(self.data.log_difference("forge-yield", "22:1", {"ours": 0.3, "gw2app": 0.5}), "once per difference")
         self.assertEqual(1, len((self.root / "state" / "gw2app" / "forge-yield-differences.jsonl").read_text(encoding="utf-8").splitlines()))
@@ -113,7 +112,7 @@ class GraphTests(unittest.TestCase):
             86694: page(86694, used=[vendoritem(7, 88151, [{"type": "Item", "id": 86694, "count": 5}], "Black Lion Chest Merchant")]),
             20: page(20, acquisition=[vendoritem(9, 20, [{"type": "Currency", "id": 1, "count": 1496}], "Abram",
                                                  waypoint={"id": "w", "name": "Elsewhere Waypoint", "map_id": 50, "chat_link": "[&XXXX=]"}, count=10)]),
-        }, feeds={"wizards-vault-normal": [{"id": 1, "item_id": 90, "item_count": 1, "type": "Normal", "cost": 100}], "wizards-vault-featured": []})
+        }, listings=[{"id": 1, "item_id": 90, "item_count": 1, "type": "Normal", "cost": 100}])
         chest = dict(CURATED_BOX)
         chest.update({"item": "Black Lion Chest", "requires": [],
                       "guaranteed": [{"item": "Black Lion Statuette", "quantity": 1, "expected_per_chest": 1, "text": "Guaranteed Black Lion Statuette 100.00%"},
@@ -164,7 +163,7 @@ class GraphTests(unittest.TestCase):
         routes, rates = derive(self.graph, only=[63], ladder=(1000,))
         acclaim = rates.get(63)
         self.assertTrue(acclaim.known)
-        self.assertIn("Wizard's Vault (Normal, per gw2.app)", acclaim.rungs[0].routes[0])
+        self.assertIn("Wizard's Vault (Normal)", acclaim.rungs[0].routes[0])
         self.assertEqual(5 * net_after_fees(20000), acclaim.rungs[0].value, "five prizes sold into the five buy orders")
 
 

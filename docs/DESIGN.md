@@ -1019,15 +1019,16 @@ single-item scans of the listings file (4.7 s each) and a cost tree of some
 
 ### Owner's five changes after the first ladders (2026-09-10)
 
-**Pact Supply Network Agents.** `compass/sources/pact.py`: `gw2app-psna`
-(`GET https://gw2.app/api/v1/daily-psna?lang=en`, weekly, history kept,
-curated): today's rotation day, the location schedule for every rotation day
-(agent, region, point of interest with map, coordinates and chat link) and
-the recipe pool as item ids.  No live source exists for the recipe an agent
-sells today, so nothing is pulled daily.  `compass/graph/pact.py`: agents
-with a `Location` per rotation day; the rotation day for any date is counted
-from the fetch day (boundary 08:00 UTC) anchored on the rotation day the
-endpoint reported; the pool is split by rarity from the item data.
+**Pact Supply Network Agents.** Since block 40 (section 5) from the game's
+own data and the wiki on disk, never a gw2.app pull (the refresh job's weekly
+`gw2app-psna` source is gone): `compass/graph/pact.py` reads the wiki's
+Template:Pact Supply Network Agent row (`reference/wiki-pact-supply`: the day's
+index, whole days since 29 October 2015 08:00 UTC modulo seven, and the place
+of each of the six agents on each day), gives each place its map and chat code
+from the game's map data (`api-continents`), and takes the recipe pool from the
+wiki's recipe unlocks page, each sheet named to its item id by the item data.
+No source exists for the recipe an agent sells today; the pool is split by
+rarity from the item data.
 `MysticCraftingData.vendor_offers` marks the agents' offers `pact_supply`
 with `daily_cap = 1`.  In the currency search the agents' offers become one
 `pact` route: per purchase the better of the fixed offers and one draw from

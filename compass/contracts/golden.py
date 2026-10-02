@@ -653,7 +653,7 @@ def _psna_agents_and_pool(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     graph = ctx.get("graph")
     pact = getattr(graph, "pact", None) if graph is not None else None
     if pact is None or not pact.loaded:
-        return False, "the Pact Supply Network feed is not loaded"
+        return False, "the Pact Supply Network agents' table is not loaded (the wiki's read of it is not on disk)"
     agents = list(pact.agents)
     if len(agents) != 6:
         return False, f"{len(agents)} agents, not six"

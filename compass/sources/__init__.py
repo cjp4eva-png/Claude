@@ -22,7 +22,6 @@ from ..http import HttpClient
 from ..pipeline import ReferenceSource
 from .arenanet import ENDPOINTS, ArenaNetSource, ClientProvider, arenanet_sources
 from .blacklion import DisclosureOfOddsSource
-from .pact import Gw2AppPsnaSource
 from .peu import PeuResearchSource
 from .estreya import EstreyaEventsSource
 from .gw2efficiency import CommerceBlacklistSource
@@ -53,7 +52,7 @@ WEB_SOURCE_CLASSES = (
     # The game's own catalogue first, then every thing's own page: the history
     # load asks for the names the catalogue and the wiki's list hold (block 13).
     GemStoreCatalogueSource, WikiGemStoreHistorySource,
-    CommerceBlacklistSource, Gw2AppPsnaSource,
+    CommerceBlacklistSource,
     PeuResearchSource, MapIconsSource, MapsWithoutTilesSource,
 )
 

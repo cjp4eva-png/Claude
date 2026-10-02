@@ -9,8 +9,8 @@ reads only the copy (the settings point ``reference.directory`` and
 ``storage.directory`` into it):
 
 * the reference datasets and the manifest - ``reference/``, never ``gw2app/``;
-* the gw2.app bundles, their one-file summary and the small daily feeds, never the
-  separate pages;
+* the gw2.app bundles and their one-file summary, never the separate pages (and no
+  feed: the puller pulls none since block 40);
 * the price series with folded.json, and the published market index for the
   snapshots the copy keeps (an index for an older book is never read);
 * the newest snapshots: three prices, two full listings, three listings-watch and
@@ -160,9 +160,8 @@ PARTS: tuple[CopyPart, ...] = (
     CopyPart("index", folders=("state/market/index",)),
     CopyPart("gw2app-packs", folders=("reference/gw2app/packs",)),
     CopyPart("gw2app-summary", files=("reference/gw2app/sources.json",)),
-    # The puller's "gw2app" part is the 103,000 separate pages; of those the copy keeps
-    # only the small daily feeds (the Vault, the rifts, the dailies), never a page.
-    CopyPart("gw2app", folders=("reference/gw2app/feeds",)),
+    # The puller's "gw2app" part is the 103,000 separate pages, never kept here; the small daily feeds it
+    # also carried were kept until block 40 (section 5): nothing reads them now, the game's own data answers them.
     CopyPart("series", folders=("state/market/series",)),
     # The merged drop record (block 18, section 6): the window reads it beside its own.
     CopyPart("drops", files=("state/drops/drops.jsonl",)),
@@ -179,7 +178,7 @@ PARTS: tuple[CopyPart, ...] = (
 )
 PARTS_BY_NAME = {part.name: part for part in PARTS}
 #: What the window loads from: it opens once each of these has landed at least once.
-LOAD_PARTS = ("reference", "archive", "index", "gw2app-packs", "gw2app-summary", "gw2app")
+LOAD_PARTS = ("reference", "archive", "index", "gw2app-packs", "gw2app-summary")
 #: The owner's own files: taken into this PC's state, not into the copy.
 OWNER_PART = "owner"
 

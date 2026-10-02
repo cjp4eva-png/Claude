@@ -5186,7 +5186,7 @@ class AppState:
             add(_matched(wanted, rift.name, rift.map, *gamelists.RIFT_WORDS),
                 {"what": rift.name, "kind": "rift", "key": f"rift:{rift.achievement_id}",
                  "note": f"weekly rift hunting · {where}", "waypoint": rift.waypoint})
-        for name in _daily_fractals(Path(self.settings.reference.directory)):
+        for name in _daily_fractals(Path(self.settings.reference.directory), now):
             add(_matched(wanted, name),
                 {"what": name, "kind": "fractal", "key": name, "note": "today's fractals"})
         # Within a rank, what comes round soonest first (the picture's P2: Dusk 01:35, Night 01:40, Dawn 02:35, Day
@@ -6847,25 +6847,19 @@ def _rows_of(path: Path) -> list[dict[str, Any]]:
         return []
 
 
-def _daily_fractals(reference: Path) -> list[str]:
-    """Today's fractals, from the feed the gw2.app puller already keeps."""
-    path = reference / "gw2app" / "feeds" / "daily-fractals.json"
-    if not path.is_file():
-        return []
-    try:
-        held = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    data = held.get("data") if isinstance(held, dict) else held
-    # The feed carries the day's achievements, keyed by id: the names are what a
-    # person recognises ("Daily Recommended Fractal-Scale 37").
-    rows = (data or {}).get("achievements") if isinstance(data, dict) else data
-    names: list[str] = []
-    for row in (rows.values() if isinstance(rows, dict) else (rows or [])):
-        name = row.get("name") if isinstance(row, dict) else None
-        if name:
-            names.append(str(name))
-    return sorted(dict.fromkeys(names))
+#: The game's Daily Fractals category (the achievement categories' 88).
+DAILY_FRACTALS = 88
+
+
+def _daily_fractals(reference: Path, now: _dt.datetime | None = None) -> list[str]:
+    """Today's fractals, from the game's own list: the Daily Fractals category's achievements on the UTC day it was
+    read, its ``tomorrow`` on the next (``tasks.today_s_list``; read again after each daily reset since block 40,
+    section 5) - the names are what a person recognises ("Daily Recommended Fractal-Scale 37").  The gw2.app feed was
+    pulled an hour before the reset and named yesterday's for 23 hours of the day (the facts' F3.10)."""
+    ids, _ = tasks.today_s_list(tasks.categories(reference).get(DAILY_FRACTALS),
+                                now or _dt.datetime.now(tz=_dt.timezone.utc))
+    names = tasks.achievements(reference)
+    return sorted(dict.fromkeys(str((names.get(i) or ("", ()))[0]) for i in ids or () if (names.get(i) or ("",))[0]))
 
 
 def _book_rows(book: Book | None) -> dict[str, Any]:

@@ -281,39 +281,50 @@ def dungeons(reference_dir: str | Path) -> list[Dungeon]:
     return found
 
 
-def rifts(reference_dir: str | Path) -> list[Rift]:
-    """The weekly rift-hunting maps, from the feed already on disk.
+#: The game's own lists of the rift-hunting maps (the achievement categories): 365 Weekly Rift Hunting, whose list
+#: moves; 423 and 464, the same four maps each day (block 40, section 5).
+RIFT_CATEGORIES: tuple[int, ...] = (365, 423, 464)
+#: The waypoint each rift map's hunt starts from, kept once with each code checked against the game's map data.
+RIFT_WAYPOINTS = Path(__file__).resolve().parent / "curated" / "rift-waypoints.json"
+_INCURSIONS = " Incursions"
 
-    Thirteen maps, each one a weekly achievement of five tiers, each with the
-    map it is on and the waypoint to take.  The feed is gw2.app's own, pulled
-    with the rest of its feeds.
-    """
-    path = Path(reference_dir) / "gw2app" / "feeds" / "weekly-rift-hunting.json"
-    if not path.exists():
-        return []
+
+def _kept_waypoints() -> dict[int, tuple[str, str, str]]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8")).get("data") or {}
+        data = json.loads(RIFT_WAYPOINTS.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return []
-    where: dict[int, tuple[str, str, str]] = {}
-    for expansion in data.get("expansions") or ():
-        for zone in (expansion or {}).get("zones") or ():
-            found = zone.get("achievement_id")
-            place = zone.get("location") or {}
-            chart = place.get("map") or {}
-            if found is not None:
-                where[int(found)] = (str(chart.get("name") or ""),
-                                     str(place.get("chat_link") or ""),
-                                     str(place.get("name") or ""))
+        return {}
+    return {int(r["achievement"]): (str(r.get("map") or ""), str(r.get("code") or ""), str(r.get("waypoint") or ""))
+            for r in data.get("rifts") or () if isinstance(r, dict) and r.get("achievement") is not None}
+
+
+def rifts(reference_dir: str | Path) -> list[Rift]:
+    """The rift-hunting maps, from the game's own lists on disk (block 40, section 5): every map the achievement
+    categories name (365, 423, 464 - today's list and tomorrow's), each one a weekly achievement of its tiers, named
+    by the achievement ("Mount Maelstrom Incursions" is on Mount Maelstrom), with the waypoint its hunt starts from
+    where the kept table has it.  gw2.app's weekly feed named this week's three moving maps itself; the game's
+    category 365 names others, and changes from one day to the next, so which three move this week is not proven
+    either way (the facts' Finding 6): every map the game's lists name is offered, and none is said to be this
+    week's."""
+    from .tasks import achievements, categories
+
+    lists = categories(reference_dir)
+    named = achievements(reference_dir)
+    kept = _kept_waypoints()
+    ids: list[int] = []
+    for category in RIFT_CATEGORIES:
+        row = lists.get(category) or {}
+        for field in ("achievements", "tomorrow"):
+            ids += [int(a["id"]) for a in row.get(field) or () if isinstance(a, dict) and a.get("id") is not None]
     out: list[Rift] = []
-    for key, row in (data.get("achievements") or {}).items():
-        if not isinstance(row, dict):
+    for found in dict.fromkeys(ids):
+        record = named.get(found)
+        if record is None:
             continue
-        found = int(row.get("id") or key)
-        chart, chat, spot = where.get(found, ("", "", ""))
-        out.append(Rift(achievement_id=found, name=str(row.get("name") or ""),
-                        map=chart, waypoint=chat, waypoint_name=spot,
-                        tiers=len(row.get("tiers") or ()) or 5))
+        name = record[0]
+        chart, chat, spot = kept.get(found, (name[:-len(_INCURSIONS)] if name.endswith(_INCURSIONS) else "", "", ""))
+        out.append(Rift(achievement_id=found, name=name, map=chart, waypoint=chat, waypoint_name=spot,
+                        tiers=(record[2] if len(record) > 2 else 0) or 5))
     out.sort(key=lambda r: r.name)
     return out
 

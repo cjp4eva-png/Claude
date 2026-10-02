@@ -1,0 +1,90 @@
+{
+  "what": "The waypoint each rift map's hunt starts from (block 40, section 5): kept once from the table gw2.app's weekly rift-hunting feed carried on 2 October 2026 - each code checked against the game's own map data (api-continents: the same waypoint, on the same map) - so the rift maps' names and places come from the game's achievement categories and this kept table, never a daily pull. A map the game's lists name that the table lacks is said without a waypoint.",
+  "copied_from": "reference\\gw2app\\feeds\\weekly-rift-hunting.json (fetched 2026-10-02T00:00:12.991009+00:00), its expansions/zones table",
+  "rifts": [
+    {
+      "achievement": 7040,
+      "map": "Southsun Cove",
+      "waypoint": "Lion Point Waypoint",
+      "code": "[&BNAGAAA=]"
+    },
+    {
+      "achievement": 7072,
+      "map": "Amnytas",
+      "waypoint": "Bastion of Strength Waypoint",
+      "code": "[&BNMNAAA=]"
+    },
+    {
+      "achievement": 7075,
+      "map": "Skywatch Archipelago",
+      "waypoint": "Droknar's Light Waypoint",
+      "code": "[&BL4NAAA=]"
+    },
+    {
+      "achievement": 7088,
+      "map": "Crystal Oasis",
+      "waypoint": "Temple of Kormir Waypoint",
+      "code": "[&BEAKAAA=]"
+    },
+    {
+      "achievement": 7168,
+      "map": "Cursed Shore",
+      "waypoint": "Shipwreck Rock Waypoint",
+      "code": "[&BOQGAAA=]"
+    },
+    {
+      "achievement": 7655,
+      "map": "Inner Nayos",
+      "waypoint": "Astral Ward Camp Waypoint",
+      "code": "[&BGYOAAA=]"
+    },
+    {
+      "achievement": 8201,
+      "map": "Lowland Shore",
+      "waypoint": "Harvest Den Waypoint",
+      "code": "[&BK4OAAA=]"
+    },
+    {
+      "achievement": 8257,
+      "map": "Janthir Syntri",
+      "waypoint": "Forager's Hunt Waypoint",
+      "code": "[&BLcOAAA=]"
+    },
+    {
+      "achievement": 8571,
+      "map": "Mistburned Barrens",
+      "waypoint": "Alliance Staging Ground",
+      "code": "[&BFAPAAA=]"
+    },
+    {
+      "achievement": 8766,
+      "map": "Bava Nisos",
+      "waypoint": "Mantle's Arrival Waypoint",
+      "code": "[&BGEPAAA=]"
+    },
+    {
+      "achievement": 8892,
+      "map": "Starlit Weald",
+      "waypoint": "Hunter's Camp Waypoint",
+      "code": "[&BIoPAAA=]"
+    },
+    {
+      "achievement": 8980,
+      "map": "Shipwreck Strand",
+      "waypoint": "Pub Canach Waypoint",
+      "code": "[&BJEPAAA=]"
+    },
+    {
+      "achievement": 9303,
+      "map": "Eternity's Garden",
+      "waypoint": "Deepwood Outpost Waypoint",
+      "code": "[&BOQPAAA=]"
+    },
+    {
+      "achievement": 9402,
+      "map": "Leyspring Hollows",
+      "waypoint": "Sealed Vestibule Waypoint",
+      "code": "[&BBYQAAA=]"
+    }
+  ]
+}

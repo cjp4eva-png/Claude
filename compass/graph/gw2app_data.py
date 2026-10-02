@@ -10,14 +10,13 @@ rest as "not pulled yet".
 * **Containers** (``containeritem``, ``chance_kind = Guaranteed`` with a fixed
   count): deterministic open edges.  Probabilistic contents stay with the
   wiki research.  The Black Lion Chest's page names the current Guaranteed
-  Rotating Item; the puller refreshes that page daily.
+  Rotating Item; the puller reads that page once and again at a game update (block 40).
 * **Mystic Forge** (``mysticforgerecipe``): a fractional ``output_item_count``
   is the expected yield - a cross-check against the forge distributions;
   disagreements are logged, never overwrite.
-* **Wizard's Vault** (``wizards-vault-*`` feeds): listings priced in astral
-  acclaim, routes for that currency.
-* **Timers**: cross-checked against the Estreya schedule by name; differences
-  logged.
+* **Wizard's Vault**: listings priced in astral acclaim, routes for that
+  currency - from the game's own listings since block 40, section 5 (they were
+  gw2.app's two vault feeds); the timers' cross-check went with the timers feed.
 
 Every difference log is a JSON-lines file under ``state/gw2app/``.
 """
@@ -26,7 +25,6 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -63,12 +61,11 @@ class Gw2AppData:
 
             reader = PackReader(self.root)
             self._packs = reader if reader.available() else None
-        self._feeds: dict[str, Any] = {}
         self._logged: set[str] = set()
 
     @property
     def loaded(self) -> bool:
-        return (self.root / "items").is_dir() or (self.root / "feeds").is_dir()
+        return (self.root / "items").is_dir() or self._packs is not None
 
     # -------------------------------------------------------------- reads --
 
@@ -98,18 +95,6 @@ class Gw2AppData:
             return None
         now = now or _dt.datetime.now(tz=_dt.timezone.utc)
         return (now - fetched).total_seconds() / 60.0
-
-    def feed(self, name: str) -> Any:
-        if name not in self._feeds:
-            path = self.root / "feeds" / f"{name}.json"
-            data = None
-            if path.is_file():
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8")).get("data")
-                except (OSError, ValueError, AttributeError):
-                    data = None
-            self._feeds[name] = data
-        return self._feeds[name]
 
     @staticmethod
     def _entries(document: dict[str, Any] | None, section: str, kind: str) -> list[dict[str, Any]]:
@@ -284,31 +269,26 @@ class Gw2AppData:
     # ------------------------------------------------------- wizard's vault --
 
     def wizard_vault_listings(self) -> list[tuple[int, int, int, str]]:
-        """``(item id, count, cost in astral acclaim, Normal|Featured)`` from the two feeds."""
+        """``(item id, count, cost in astral acclaim, Normal|Featured)``: the game's own listings
+        (reference\\api-wizardsvault-listings, read daily and at a game update) - its Normal and Featured ones, the
+        two gw2.app's feeds carried until block 40 (section 5; the same 31 rows on 1 October)."""
+        from ..sources.arenanet import read_rows
+
+        path = self.root.parent / "api-wizardsvault-listings" / "wizardsvault-listings.jsonl"
         out = []
-        for name, kind in (("wizards-vault-normal", "Normal"), ("wizards-vault-featured", "Featured")):
-            data = self.feed(name)
-            for entry in data or [] if isinstance(data, list) else []:
-                try:
-                    out.append((int(entry["item_id"]), int(entry.get("item_count") or 1), int(entry["cost"]), str(entry.get("type") or kind)))
-                except (KeyError, TypeError, ValueError):
-                    continue
+        try:
+            rows = list(read_rows(path)) if path.is_file() else []
+        except (OSError, ValueError):
+            rows = []
+        for entry in rows:
+            kind = str(entry.get("type") or "")
+            if kind not in ("Normal", "Featured"):
+                continue
+            try:
+                out.append((int(entry["item_id"]), int(entry.get("item_count") or 1), int(entry["cost"]), kind))
+            except (KeyError, TypeError, ValueError):
+                continue
         return out
-
-    # -------------------------------------------------------------- timers --
-
-    def timer_names(self) -> set[str]:
-        data = self.feed("timers")
-        names: set[str] = set()
-        for section in (data or {}).get("sections", []) if isinstance(data, dict) else []:
-            for timer in section.get("timers") or []:
-                for event in timer.get("events") or []:
-                    for phase in event.get("phases") or []:
-                        if phase.get("name"):
-                            names.add(_norm(str(phase["name"])))
-                if timer.get("name"):
-                    names.add(_norm(str(timer["name"])))
-        return names
 
     # ----------------------------------------------------------------- log --
 
@@ -353,30 +333,5 @@ def _plural(name: str, many: int) -> str:
     return said + "s"
 
 
-def _norm(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
-
-def estreya_names(document: Mapping[str, Any] | None) -> set[str]:
-    names: set[str] = set()
-    for category in (document or {}).get("eventCategories", []) or []:
-        if category.get("name"):
-            names.add(_norm(str(category["name"])))
-        for event in category.get("events") or []:
-            if event.get("name"):
-                names.add(_norm(str(event["name"])))
-    return names
-
-
-def compare_timers(gw2app: Gw2AppData, estreya: Mapping[str, Any] | None) -> dict[str, list[str]]:
-    """Names in one schedule and not the other (normalised), for the difference log."""
-    ours = estreya_names(estreya)
-    theirs = gw2app.timer_names()
-    if not ours or not theirs:
-        from ..everywhere import NO_SCHEDULE
-
-        return {"only_gw2app": [], "only_estreya": [], "note": [NO_SCHEDULE]}
-    return {"only_gw2app": sorted(theirs - ours), "only_estreya": sorted(ours - theirs)}
-
-
-__all__ = ["Gw2AppData", "Waypoint", "compare_timers", "estreya_names", "BLACK_LION_CHEST", "BLACK_LION_STATUETTE"]
+__all__ = ["Gw2AppData", "Waypoint", "BLACK_LION_CHEST", "BLACK_LION_STATUETTE"]

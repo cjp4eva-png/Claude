@@ -237,9 +237,10 @@ def _categories(path: Path) -> dict[int, dict[str, Any]]:
     return {int(r["id"]): r for r in _rows(path) if str(r["id"]).isdigit()}
 
 
-def _achievements(path: Path) -> dict[int, tuple[str, tuple[str, ...]]]:
-    """Every achievement's name, and the parts of the few rows the box counts by part."""
-    found: dict[int, tuple[str, tuple[str, ...]]] = {}
+def _achievements(path: Path) -> dict[int, tuple[str, tuple[str, ...], int]]:
+    """Every achievement's name, the parts of the few rows the box counts by part, and how many tiers it has (a rift
+    map's hunt: block 40, section 5)."""
+    found: dict[int, tuple[str, tuple[str, ...], int]] = {}
     for row in _rows(path):
         try:
             ident = int(row["id"])
@@ -247,7 +248,7 @@ def _achievements(path: Path) -> dict[int, tuple[str, tuple[str, ...]]]:
             continue
         parts = tuple(str(b.get("text") or "") for b in row.get("bits") or () if isinstance(b, Mapping)) \
             if ident == WEEKLY_STRIKES_ACHIEVEMENT else ()
-        found[ident] = (str(row.get("name") or ""), parts)
+        found[ident] = (str(row.get("name") or ""), parts, len(row.get("tiers") or ()))
     return found
 
 
@@ -262,7 +263,7 @@ def categories(reference_dir: str | Path | None) -> dict[int, dict[str, Any]]:
                  _categories) or {}
 
 
-def achievements(reference_dir: str | Path | None) -> dict[int, tuple[str, tuple[str, ...]]]:
+def achievements(reference_dir: str | Path | None) -> dict[int, tuple[str, tuple[str, ...], int]]:
     if not reference_dir:
         return {}
     return _kept(Path(reference_dir) / "api-achievements" / "achievements.jsonl", _achievements) or {}

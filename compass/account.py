@@ -148,6 +148,9 @@ SLOW_AREAS: tuple[str, ...] = ("recipes", "dailycrafting", "masteries", "achieve
                                "wizardsvault", "wizardsvault_daily", "wizardsvault_weekly",
                                "mapchests", "worldbosses", "dungeons", "raids", "skins",
                                "account",
+                               # His world's WvW match (block 40, section 5): key-less, by the world the
+                               # account row names, so the box's WvW row has its start and end.
+                               "wvw_match",
                                # Everything else the game says about him (block
                                # 11, section 12): one address, one area, so one
                                # refusal never costs the others.
@@ -185,6 +188,7 @@ AREA_ROWS: dict[str, tuple[str, ...]] = {
     "hero_points": ("character_hero_points",),
     "wizardsvault": ("wizardsvault_listing",),
     "account": ("account",),
+    "wvw_match": ("wvw_match",),
     # Everything the game says about him that Compass did not keep before
     # (block 11, section 12).  Each area writes one row of its own kind.
     **{one.area: (one.kind,) for one in EVERYTHING_ELSE},
@@ -277,7 +281,8 @@ def _character_rows(client: GW2Client, rows: list[dict[str, Any]], problems: lis
 
 def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = None,
                        priority: Priority = Priority.ACCOUNT_SYNC,
-                       areas: Iterable[str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+                       areas: Iterable[str] | None = None,
+                       world: int | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     """``(rows, problems)`` for the account snapshot.  Each area on its own,
     each recorded as observed or not.
 
@@ -286,6 +291,9 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
     most snapshots carry only part of the account; a snapshot that did not ask
     about an area writes nothing for it at all, and the loader then keeps what
     the last snapshot that did ask said, with that snapshot's date.
+
+    His WvW match is read for the world the account row just read names, or ``world`` where the account is not
+    asked (block 40, section 5).
     """
     wanted = set(areas) if areas is not None else set(FAST_AREAS) | set(SLOW_AREAS)
     rows: list[dict[str, Any]] = []
@@ -355,6 +363,10 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
         _wizardsvault(client, rows, problems, priority)
     if "account" in wanted:
         _the_account(client, rows, problems, priority)
+    if "wvw_match" in wanted:
+        said = next((r.get("value") for r in rows if r.get("kind") == "account"), None)
+        _the_wvw_match(client, rows, problems, priority,
+                       (said or {}).get("world") if isinstance(said, Mapping) else world or None)
     # Everything else the game says about him, each address its own area (block
     # 11, section 12).
     for address in EVERYTHING_ELSE:
@@ -595,6 +607,25 @@ def _the_account(client: GW2Client, rows: list[dict[str, Any]], problems: list[s
         rows.append(area_row("account", False, str(exc)))
 
 
+def _the_wvw_match(client: GW2Client, rows: list[dict[str, Any]], problems: list[str], priority: Priority,
+                   world: Any) -> None:
+    """His world's WvW match: /v2/wvw/matches/overview?world=<id>, key-less - its id, its worlds and its start and
+    end, from which the box counts the skirmishes (every 2 hours from the start) and the matchup reset (block 40,
+    section 5).  An account that names no world says so."""
+    if not str(world or "").isdigit():
+        rows.append(area_row("wvw_match", False, "the account names no world"))
+        return
+    try:
+        record = client.get_one("wvw/matches/overview", priority=priority, params={"world": int(world)},
+                                use_cache=False)
+        payload = record.payload if isinstance(record.payload, Mapping) else {}
+        rows.append({"kind": "wvw_match", "value": {**dict(payload), "world": int(world)}})
+        rows.append(area_row("wvw_match", True))
+    except GW2Error as exc:
+        problems.append(f"the WvW match: {exc}")
+        rows.append(area_row("wvw_match", False, str(exc)))
+
+
 def _wizardsvault(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
                   priority: Priority) -> None:
     """What the Wizard's Vault will sell him this season, and how many of each.
@@ -814,6 +845,8 @@ class AccountState:
     #: "not read yet" is a different thing from "nothing done".
     wizardsvault_daily: dict[str, Any] | None = None
     wizardsvault_weekly: dict[str, Any] | None = None
+    #: His world's WvW match as the account job last read it (block 40, section 5): id, worlds, start_time, end_time.
+    wvw_match: dict[str, Any] | None = None
     #: What the account has done since the reset: Hero's Choice Chests, world
     #: bosses and dungeon **paths** today, raid **encounters** this week.
     mapchests: set[str] = field(default_factory=set)
@@ -1279,7 +1312,7 @@ class AccountState:
             elif kind == "wallet":
                 self.wallet = {int(c["id"]): int(c.get("value") or 0) for c in (row.get("value") or ())
                                if isinstance(c, Mapping) and "id" in c}
-            elif kind in ("wizardsvault_daily", "wizardsvault_weekly"):
+            elif kind in ("wizardsvault_daily", "wizardsvault_weekly", "wvw_match"):
                 value = row.get("value")
                 setattr(self, kind, dict(value) if isinstance(value, Mapping) else None)
             elif kind in ("mapchests", "worldbosses", "dungeons", "raids"):

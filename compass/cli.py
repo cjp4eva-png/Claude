@@ -46,7 +46,6 @@ from .graph import (DropResearch, ForgeResearch, Graph, MarketData, MysticCrafti
                     SalvageResearch, format_gold)
 from .graph.currencies import HEADING, derive, describe
 from .graph.factory import build_graph, rates_path
-from .gw2app import FEEDS
 from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
@@ -1097,8 +1096,9 @@ def cmd_gw2app(args: argparse.Namespace) -> int:
     cached = health.get("cached", {})
     print(f"gw2.app puller  (cache: {health.get('cache')})")
     print(f"  started {_when(health.get('started_at'))}  |  last reported {_when(health.get('written_at'))}")
+    # No feed is counted since block 40 (section 5): the puller pulls none.
     print(f"  arrived: item pages {cached.get('items', 0):,}, price histories {cached.get('prices', 0):,}, "
-          f"hourly overlaps {cached.get('hourly', 0):,}, feeds {cached.get('feeds', 0)} of {len(FEEDS)}")
+          f"hourly overlaps {cached.get('hourly', 0):,}")
     print(f"  requests {health.get('requests', 0):,} in total, {health.get('requests_per_second_last_5_min', 0):.2f} a second over the last 5 minutes"
           + (f", using {health['memory_mb']:,.0f} MB" if health.get("memory_mb") else ""))
     print(f"  queued {counted(health.get('queued', 0), 'request')}, about {health.get('eta_hours', 0):.1f} h at that rate; passes finished {health.get('passes', 0)}")
@@ -1108,23 +1108,13 @@ def cmd_gw2app(args: argparse.Namespace) -> int:
           + (f"; the site has nothing for {sum(health.get('missing', {}).values())} of the requests" if health.get("missing") else ""))
     if health.get("backoff_until"):
         print(f"{INFO} backing off until {_when(health.get('backoff_until'))} (the site asked, or failed)")
-    from .graph.gw2app_data import Gw2AppData, compare_timers
+    from .graph.gw2app_data import Gw2AppData
     data = Gw2AppData(settings.reference.directory, settings.storage.state_directory)
     rotating = data.rotating_item()
     if rotating:
         print(f"  Black Lion Chest rotating item today: item {rotating[0]} (page fetched {_when(rotating[1])})")
-    estreya_file = Path(settings.reference.directory) / "estreya" / "events.json"
-    if estreya_file.is_file() and data.feed("timers") is not None:
-        try:
-            differences = compare_timers(data, json.loads(estreya_file.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            differences = {}
-        only_theirs, only_ours = differences.get("only_gw2app", []), differences.get("only_estreya", [])
-        log = Path(settings.storage.state_directory) / "gw2app" / "timer-differences.txt"
-        log.parent.mkdir(parents=True, exist_ok=True)
-        log.write_text("only in gw2.app timers:\n" + "\n".join(f"  {n}" for n in only_theirs)
-                       + "\n\nonly in the Estreya schedule:\n" + "\n".join(f"  {n}" for n in only_ours) + "\n", encoding="utf-8")
-        print(f"  timers against the Estreya schedule: {counted(len(only_theirs), 'name')} only in gw2.app, {len(only_ours)} only in Estreya; list: {log}")
+    # The timers feed is pulled no more (block 40, section 5): the schedule and Compass's own additions are the
+    # times, so there is no list of the two's differences to write.
     for kind in ("vendor-waypoint", "forge-yield"):
         path = Path(settings.storage.state_directory) / "gw2app" / f"{kind}-differences.jsonl"
         if path.is_file():

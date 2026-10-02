@@ -575,7 +575,7 @@ def _search_currency(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
 
 
 def _wizard_vault_routes(graph: "Graph", cid: int) -> list[tuple[float, Route]]:
-    """Astral acclaim: the Wizard's Vault listings per gw2.app (kept as offers)."""
+    """Astral acclaim: the Wizard's Vault's own listings (kept as offers; the game's since block 40)."""
     gw2app = getattr(graph, "gw2app", None)
     if gw2app is None or graph.reference.currencies.get(cid, "").lower() != "astral acclaim":
         return []
@@ -587,7 +587,7 @@ def _wizard_vault_routes(graph: "Graph", cid: int) -> list[tuple[float, Route]]:
         value = graph.value(output, count)
         if value.total is None or value.total <= 0:
             continue
-        found.append((value.total / cost, Route("offer", cid, cost, item_id, count, f"Wizard's Vault ({kind}, per gw2.app)",
+        found.append((value.total / cost, Route("offer", cid, cost, item_id, count, f"Wizard's Vault ({kind})",
                                                  None, None, None,
                                                  "the Wizard's Vault caps how many of these you may buy in a "
                                                  "season; the cap and the season's end are not in the data, so "

@@ -132,6 +132,11 @@
    "note": "One row: the season, its title, its start and its end. The plan quotes the end date on a Wizard's Vault route line, so losing it would leave the line saying a cap without saying when it resets."
   },
   {
+   "name": "api-worlds",
+   "minimum": 20,
+   "note": "The worlds and their names, added in block 40 (section 5): his account names his world by its id alone, and the WvW match is read by that id. Not on disk when this floor was set; 20 catches an empty or broken pull."
+  },
+  {
    "name": "api-dungeons",
    "minimum": 8,
    "note": "The eight dungeons and their paths; the account's own answer is a path id."
