@@ -68,12 +68,12 @@ def page_of(arguments: Mapping[str, Any], size: int) -> tuple[int, int]:
 
 
 def page_words(first: int, last: int, total: int) -> str:
-    """"Rows 1 to 287 of 28,645; ask again with start=288 for the next" - said when rows are left after the page."""
+    """"Rows 1 to 500 of 1,234; ask again with start=501 for the next" - said when rows are left after the page."""
     return f"Rows {first:,} to {last:,} of {total:,}; ask again with start={last + 1} for the next"
 
 
 def past_the_end_words(start: int, total: int) -> str:
-    """A page asked past the last row: "There are 28,645 rows, so start=30000 is past the last of them"."""
+    """A page asked past the last row: "There are 1,234 rows, so start=2000 is past the last of them"."""
     if total == 0:
         return f"There are no rows, so start={start} is past the end"
     return f"There {'is' if total == 1 else 'are'} {total:,} row{'' if total == 1 else 's'}, so start={start} is " \
@@ -96,8 +96,8 @@ def respoken(spoken: str, sentence: str) -> tuple[str, int]:
         return words.fit([sentence] + said), left_out
 
 
-#: A whole answer may hand the names of its rows' items over once, here, rather than on every row (the trades' 28,645
-#: rows): the page then carries ITEMS, the names of the items on that page alone.
+#: A whole answer may hand the names of its rows' items over once, here, rather than on every row (the trades' tens of
+#: thousands of rows): the page then carries ITEMS, the names of the items on that page alone.
 NAMES = "_names"
 ITEMS = "items"
 

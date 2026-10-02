@@ -1211,8 +1211,9 @@ class LookUps:
             raise ValueError(f"days must be a whole number, not {days!r}") from None
         if not 1 <= count <= 3650:
             raise ValueError("days must be between 1 and 3,650")
-        return {"since": _now() - _dt.timedelta(days=count), "until": None, "words": f"in the last {count} days",
-                "said": {"days": count}}
+        # "in the last day", never "in the last 1 days" (block 43, section 1(g); his 247).
+        return {"since": _now() - _dt.timedelta(days=count), "until": None,
+                "words": "in the last day" if count == 1 else f"in the last {count:,} days", "said": {"days": count}}
 
     def _trade_filter(self, item: Any = "", items: Any = None, kind: str = "",
                       rarity: str = "") -> tuple[Any, str, str, dict[str, Any] | None]:

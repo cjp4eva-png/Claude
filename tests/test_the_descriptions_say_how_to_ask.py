@@ -53,9 +53,21 @@ class TheReadme(unittest.TestCase):
 
     def test_the_door_part_says_the_paging_rule_for_every_tool(self) -> None:
         for words in ("**Every answer is whole, or says what it left out.**", "every tool takes `start`", "and `rows`",
-                      "`rows_shown` (from, to, of)", '"Rows 1 to 500 of 28,645; ask again with start=501 for the next."',
+                      "`rows_shown` (from, to, of)", '"Rows 1 to 500 of 1,234; ask again with start=501 for the next."',
                       "the setting `door.rows_per_answer`", "never over a page"):
             self.assertIn(words, self.part)
+
+    def test_no_example_uses_a_number_of_his_record(self) -> None:
+        """Block 43, section 1(g) (his 247): the examples said 28,645 - the write-up's count of his trades, where his
+        record held 28,647 - so they carry a made number now, none of his record."""
+        from gw2api.settings import OPTIONS
+
+        text = README.read_text(encoding="utf-8")
+        helps = " ".join(str(option.description) for option in OPTIONS)
+        for his in ("28,645", "28,647", "94,952"):
+            self.assertNotIn(his, text)
+            self.assertNotIn(his, helps)
+        self.assertIn("'Rows 1 to 500 of 1,234; ask again with start=501 for the next.'", helps)
 
     def test_the_door_part_describes_the_two_trades_tools_and_their_filters(self) -> None:
         for words in ("**Your trades have two tools.**", "`trades` gives the trades themselves",

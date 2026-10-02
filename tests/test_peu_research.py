@@ -175,8 +175,12 @@ class TheReaderTests(unittest.TestCase):
         self.assertEqual(3, peu.SILENT_PAGES_GIVE_UP)
         self.assertEqual([p.url for p in pages()[:3]], self.asked, "the fourth page is never asked")
         self.assertEqual(33, len(missed))
-        self.assertEqual("gave up after three pages did not answer; tried again at the next pass", self.reader.gave_up)
+        self.assertEqual("gave up after three in a row; tried again at the next pass", self.reader.gave_up)
         self.assertEqual(peu.GAVE_UP, self.reader.gave_up)
+        self.assertEqual((3, 0), (self.reader.tried, self.reader.answered), "the pages TRIED are counted")
+        self.assertEqual("Peu Research Center: 3 of 33 pages tried, none answered; gave up after three in a row; tried "
+                         "again at the next pass - not read: " + ", ".join(f"{p.section}/{p.key}" for p in pages()[:3]),
+                         peu.tried_words(self.reader))
         self.assertTrue(any(line.startswith("peu giving up") for line in self.logged()), self.logged())
 
     def test_a_page_that_answers_starts_the_count_again(self) -> None:
@@ -230,9 +234,25 @@ class TheReaderTests(unittest.TestCase):
             HttpError(f"could not download {url}: timed out", url=url, status=None))
         with self.assertRaises(RefreshError) as said:
             source.fetch(root / "staging", settings)
-        self.assertIn("33 pages of 33 could not be read from Peu Research Center (gave up after three pages did not "
-                      "answer; tried again at the next pass): ", str(said.exception))
+        # Block 43, section 1(g) (his 247): the pages TRIED, not "33 pages of 33 could not be read" when 3 were tried.
+        self.assertIn("Peu Research Center: 3 of 33 pages tried, none answered; gave up after three in a row; tried "
+                      "again at the next pass - not read: ", str(said.exception))
+        self.assertNotIn("33 pages of 33", str(said.exception))
         self.assertEqual(3, source.http.get.call_count)
+
+    def test_some_pages_read_before_the_silence_are_counted_as_answered(self) -> None:
+        def read_ten_then_silent(url: str) -> Answer:
+            self.asked.append(url)
+            if len(self.asked) > 10:
+                raise HttpError(f"could not download {url}: timed out", url=url, status=None)
+            return Answer({"benchmarks": [{"name": "Rich Orichalcum Vein", "value": 2341.0}]})
+
+        self.http.get.side_effect = read_ten_then_silent
+        self.reader.read_all(207970)
+        self.assertEqual((13, 10), (self.reader.tried, self.reader.answered))
+        self.assertTrue(peu.tried_words(self.reader).startswith(
+            "Peu Research Center: 13 of 33 pages tried, 10 answered; gave up after three in a row"),
+            peu.tried_words(self.reader))
 
 
 class TheDatasetTests(unittest.TestCase):
@@ -286,8 +306,8 @@ class TheDatasetTests(unittest.TestCase):
         self.source.http.get.side_effect = one_refused
         with self.assertRaises(RefreshError) as said:
             self.source.fetch(self.staging, self.settings)
-        self.assertIn("1 page of 33 could not be read from Peu Research Center", str(said.exception))
-        self.assertIn("salvageables/all", str(said.exception))
+        self.assertIn("Peu Research Center: 33 of 33 pages tried, 32 answered; ", str(said.exception))
+        self.assertTrue(str(said.exception).endswith(" - not read: salvageables/all"), str(said.exception))
         self.assertEqual(33, len(self.asked), "every other page was still asked once")
 
     def test_a_page_file_that_is_missing_is_named_not_passed_over(self) -> None:

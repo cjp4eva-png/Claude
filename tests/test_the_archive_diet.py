@@ -196,6 +196,13 @@ class TheGuardRefusesTests(Base):
                 self.assert_refused(a_day(self.archive, "prices", day), "one of the last 14 days")
         self.assertEqual("", self.ask(a_day(self.archive, "prices", (TODAY.date() - _dt.timedelta(days=15)).isoformat())))
 
+    def test_one_day_kept_is_yesterdays_folder_never_the_last_1_days(self) -> None:
+        """Block 43, section 1(g) (his 247): never "one of the last 1 days"."""
+        day = (TODAY.date() - _dt.timedelta(days=1)).isoformat()
+        said = self.ask(a_day(self.archive, "prices", day), root=self.archive, kinds=("prices",), today=TODAY.date(),
+                        keep_days=1)
+        self.assertEqual("yesterday's folder", said)
+
     def test_the_series_the_index_and_the_account_files(self) -> None:
         series = self.state / "series" / DAYS[0]
         series.mkdir(parents=True)

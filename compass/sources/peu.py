@@ -95,8 +95,10 @@ GLYPHS = ["Scavenger", "Unbound", "Volatility", "Watchknight", "Forester", "Herb
 #: A pass gives up after this many pages in a row that do not answer - refused or timed out, each after its tries
 #: (block 42, section 1(b); question 226).  Not a setting: what a site that is down costs the refresh job's pass.
 SILENT_PAGES_GIVE_UP = 3
-#: ...and says so in its status words; the next pass starts over.
-GAVE_UP = f"gave up after {number_words(SILENT_PAGES_GIVE_UP)} pages did not answer; tried again at the next pass"
+#: ...and says so in its status words, after the pages it TRIED - "3 of 33 pages tried, none answered; gave up after
+#: three in a row; tried again at the next pass" (block 43, section 1(g); his 247: it said "33 pages of 33 could not
+#: be read" when 3 were tried); the next pass starts over.
+GAVE_UP = f"gave up after {number_words(SILENT_PAGES_GIVE_UP)} in a row; tried again at the next pass"
 
 
 @dataclass(frozen=True)
@@ -207,6 +209,11 @@ class PeuReader:
         self.silent_in_a_row = 0
         #: Why the rest of the pass was not asked: SILENT_PAGES_GIVE_UP pages in a row did not answer (GAVE_UP).
         self.gave_up = ""
+        #: The pages this pass asked for, and those of them it read and kept; the ones asked and not read, by name -
+        #: what the status words count (block 43, section 1(g)).
+        self.tried = 0
+        self.answered = 0
+        self.not_read: list[str] = []
 
     def path_of(self, page: Page) -> Path:
         return self.root / page.section / page.filename
@@ -267,8 +274,12 @@ class PeuReader:
             if self.stood_off or self.gave_up:
                 missed.append(f"{page.section}/{page.key}")
                 continue
-            if not self.fetch_one(page, build):
+            self.tried += 1
+            if self.fetch_one(page, build):
+                self.answered += 1
+            else:
                 missed.append(f"{page.section}/{page.key}")
+                self.not_read.append(f"{page.section}/{page.key}")
                 if self.silent_in_a_row >= SILENT_PAGES_GIVE_UP:
                     self.gave_up = GAVE_UP
                     self.log.warning("peu giving up %s", fields(pages=self.silent_in_a_row, note=GAVE_UP,
@@ -282,6 +293,19 @@ class PeuReader:
                                        status=status if status is not None else "?",
                                        bytes=size, seconds=round(time.monotonic() - started, 3),
                                        reason=reason[:120]))
+
+
+def tried_words(reader: PeuReader) -> str:
+    """A pass that did not read every page, in the words the refresh job writes down and the health page shows - the
+    pages TRIED counted, never the untried ones (block 43, section 1(g); his 247): "Peu Research Center: 3 of 33 pages
+    tried, none answered; gave up after three in a row; tried again at the next pass - not read: node-farms/all,
+    nodes/all, heros-choice-chests/all"."""
+    answered = "none answered" if not reader.answered else f"{reader.answered:,} answered"
+    why = reader.gave_up or (f"standing off: {reader.stood_off}" if reader.stood_off else
+                             reader.last_error or "no answer")
+    named = reader.not_read
+    return (f"Peu Research Center: {reader.tried:,} of {len(pages())} pages tried, {answered}; {why}"
+            + (f" - not read: {', '.join(named[:6])}{'...' if len(named) > 6 else ''}" if named else ""))
 
 
 # ------------------------------------------------------------- the source --
@@ -320,10 +344,7 @@ class PeuResearchSource(ReferenceSource):
         reader = PeuReader(settings, http=self.http)
         missed = reader.read_all(build)
         if missed:
-            why = (f"standing off: {reader.stood_off}" if reader.stood_off
-                   else reader.gave_up or reader.last_error or "no answer")
-            raise RefreshError(f"{counted(len(missed), 'page')} of {len(pages())} could not be read from Peu Research "
-                               f"Center ({why}): " + ", ".join(missed[:6]) + ("..." if len(missed) > 6 else ""))
+            raise RefreshError(tried_words(reader))
         return self.assemble(staging, settings)
 
     def assemble(self, staging: Path, settings: Settings) -> Fetched:

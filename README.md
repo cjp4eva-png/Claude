@@ -455,7 +455,7 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `rows_per_answer` | `500` | How many rows one answer of the phone's door carries at most - a page. Every question takes 'start' and 'rows' to read the rest page by page, and an answer that leaves rows out always says so: 'Rows 1 to 500 of 28,645; ask again with start=501 for the next.' Totals are always worked out over every row, never a page. The default is the most trade rows that fit one answer the phone's assistant takes, measured on your own trades; a smaller number gives shorter answers, a larger one is still cut to fit (and the answer says so). |
+| `rows_per_answer` | `500` | How many rows one answer of the phone's door carries at most - a page. Every question takes 'start' and 'rows' to read the rest page by page, and an answer that leaves rows out always says so, for example: 'Rows 1 to 500 of 1,234; ask again with start=501 for the next.' Totals are always worked out over every row, never a page. The default is the most trade rows that fit one answer the phone's assistant takes, measured on your own trades; a smaller number gives shorter answers, a larger one is still cut to fit (and the answer says so). |
 
 <!-- settings-table:end -->
 
@@ -1516,12 +1516,12 @@ every row it found, and Compass hands them over a page at a time: every
 tool takes `start` (the first row's number, 1 when left out) and `rows` (how
 many, the page when left out, never more), and every answer with rows
 carries `rows_shown` (from, to, of). When an answer stops before its last
-row its words say so: "Rows 1 to 500 of 28,645; ask again with start=501 for
-the next." The page is the setting `door.rows_per_answer` (500: the most
-trade rows that fit one answer, measured on your own trades - see "Every
-setting explained"). An answer still too long for the phone's assistant is
-cut to fit, and its words then say the rows it holds - "Rows 1 to 250 of
-94,952; ask again with start=251 for the next." - while the number of rows
+row its words say so, for example "Rows 1 to 500 of 1,234; ask again with
+start=501 for the next." The page is the setting `door.rows_per_answer` (500:
+the most trade rows that fit one answer, measured on your own trades - see
+"Every setting explained"). An answer still too long for the phone's assistant
+is cut to fit, and its words then say the rows it holds - "Rows 1 to 250 of
+1,234; ask again with start=251 for the next." - while the number of rows
 the cut left out rides in `rows_left_out`. A sum or a count in the words is
 always worked out over every row, never over a page.
 

@@ -561,7 +561,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("door.rows_per_answer", WHOLE, DEFAULT_ROWS_PER_ANSWER,
            "How many rows one answer of the phone's door carries at most - a page. Every question takes "
            "'start' and 'rows' to read the rest page by page, and an answer that leaves rows out always says "
-           "so: 'Rows 1 to 500 of 28,645; ask again with start=501 for the next.' Totals are always worked "
+           "so, for example: 'Rows 1 to 500 of 1,234; ask again with start=501 for the next.' Totals are always worked "
            "out over every row, never a page. The default is the most trade rows that fit one answer the "
            "phone's assistant takes, measured on your own trades; a smaller number gives shorter answers, a "
            "larger one is still cut to fit (and the answer says so)."),

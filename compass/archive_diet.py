@@ -184,7 +184,10 @@ def refusal(folder: str | os.PathLike[str], *, root: str | os.PathLike[str], kin
         return "not a folder (or a link to one)"
     age = (today - day).days
     if age <= keep_days:
-        return "today's folder" if age <= 0 else f"one of the last {keep_days} days"
+        # Never "one of the last 1 days" (block 43, section 1(g)): with one day kept, the folder is yesterday's.
+        if age <= 0:
+            return "today's folder"
+        return "yesterday's folder" if keep_days == 1 else f"one of the last {keep_days:,} days"
     for dirpath, dirnames, filenames in os.walk(absolute, followlinks=False):
         for name in (*dirnames, *filenames):
             if _is_link(Path(dirpath) / name):

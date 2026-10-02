@@ -7418,12 +7418,22 @@ PREFILL_HOLD = "pre-filled with what you hold: {held:,}"
 #: ...and none held, or no holdings read at all.
 PREFILL_HOLD_NONE = "pre-filled with what you hold: none"
 PREFILL_NOT_RECORDED = "pre-filled with nothing: your holdings are not recorded yet"
+#: ...and an item the game does not let him list: never "what you can sell" (block 43, section 1(g); his 247 - Mystic
+#: Clover said "what you can sell: 90 of your 99" under "it cannot be listed on the trading post").
+PREFILL_NOT_LISTABLE = "cannot be listed on the trading post"
 
 
-def quantity_prefill(held: int | None, committed: Mapping[str, Any]) -> tuple[int, str]:
+def quantity_prefill(held: int | None, committed: Mapping[str, Any], *, listable: bool = True) -> tuple[int, str]:
     """Where the order book's quantity box starts and the words beside it, from ONE place (block 42, section 1(f)):
     what he can sell - what he holds less what his plans need and what he holds back - once his plans are read; what
-    he holds less what he holds back while they are not read yet.  ``committed``: position_payload's "committed"."""
+    he holds less what he holds back while they are not read yet.  ``committed``: position_payload's "committed".
+    ``listable``: the item's tradable flag (graph.tradable) - an item the game does not let him list says so, the
+    number in the box as it was (block 43, section 1(g))."""
+    can, said = _prefill(held, committed)
+    return (can, PREFILL_NOT_LISTABLE) if not listable else (can, said)
+
+
+def _prefill(held: int | None, committed: Mapping[str, Any]) -> tuple[int, str]:
     if held is None:
         return 0, PREFILL_NOT_RECORDED
     if held <= 0:
@@ -7605,7 +7615,7 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                                     material_ids=material_ids or set(), now=now)
     safe_to_sell = position_tab["committed"]["safe_to_sell"]
     # Where the quantity box starts and the words beside it, from one place (block 42, section 1(f)).
-    prefilled, prefill_words = quantity_prefill(held, position_tab["committed"])
+    prefilled, prefill_words = quantity_prefill(held, position_tab["committed"], listable=ok)
     return {
         "position_tab": position_tab,
         "item": {"id": item.id, "name": item.name, "rarity": item.rarity, "type": item.type, "chat_link": item.chat_link, "icon": item.icon, "tradable": ok, "tradable_reason": reason},

@@ -29,6 +29,15 @@ class TheTotals(unittest.TestCase):
         self.totals, self.trades = tools["trades_totals"], tools["trades"]
         self.buys = [t for t in made_trades(1234, 300) if t["kind"] == "history_buy"]
 
+    def test_one_day_is_the_last_day_never_the_last_1_days(self) -> None:
+        """Block 43, section 1(g) (his 247): "In the last 1 days you bought 45 of 1 different item ..." - "In the last
+        day" now, on both trades tools; more days keep their number."""
+        for tool in (self.totals, self.trades):
+            said = tool.handler({"side": "bought", "days": 1})
+            self.assertNotIn("last 1 days", said["spoken"])
+            self.assertIn("the last day", said["spoken"].replace("The last day", "the last day"))
+        self.assertIn("In the last 730 days", self.totals.handler({"side": "bought", "days": 730})["spoken"])
+
     def test_one_line_per_item_largest_coins_first(self) -> None:
         said = self.totals.handler({"side": "bought", "days": 730})
         lines = said["rows"]

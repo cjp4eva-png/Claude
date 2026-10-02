@@ -49,6 +49,16 @@ class TheWordsSayWhatTheNumberIs(unittest.TestCase):
         self.assertEqual((0, "pre-filled with nothing: your holdings are not recorded yet"),
                          quantity_prefill(None, committed(safe=None)))
 
+    def test_an_item_the_game_does_not_let_him_list_says_so(self) -> None:
+        """Block 43, section 1(g) (his 247): Mystic Clover said "what you can sell: 90 of your 99" under "it cannot be
+        listed on the trading post".  The box's number stays; its words say it cannot be listed."""
+        self.assertEqual((90, "cannot be listed on the trading post"),
+                         quantity_prefill(99, committed(reserved=9, safe=90), listable=False))
+        self.assertEqual((7204, "cannot be listed on the trading post"),
+                         quantity_prefill(7204, committed(safe=7204), listable=False))
+        self.assertEqual((90, "pre-filled with what you can sell: 90 of your 99 (your plans need 9)"),
+                         quantity_prefill(99, committed(reserved=9, safe=90), listable=True))
+
     def test_the_page_takes_the_words_from_the_answer(self) -> None:
         html = (WEB / "index.html").read_text(encoding="utf-8")
         self.assertIn('<input id="qty" type="number" min="0" step="1"><span id="qty-words"></span>', html)
@@ -62,7 +72,8 @@ class TheWordsSayWhatTheNumberIs(unittest.TestCase):
         from compass import server
 
         body = inspect.getsource(server.item_payload)
-        self.assertIn("prefilled, prefill_words = quantity_prefill(held, position_tab[\"committed\"])", body)
+        self.assertIn("prefilled, prefill_words = quantity_prefill(held, position_tab[\"committed\"], listable=ok)", body)
+        self.assertIn("ok, reason = graph.tradable(item)", body, "the tradable flag the page shows is the box's too")
         self.assertIn('"walk": walk(book, quantity if quantity is not None else prefilled),', body)
         self.assertIn('"quantity_words": prefill_words,', body)
 
