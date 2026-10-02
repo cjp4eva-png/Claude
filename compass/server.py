@@ -6839,7 +6839,10 @@ def _age_text(minutes: float | None) -> str:
     return f"{minutes / 1440:.1f} days ago"
 
 
-def search(graph: Graph, text: str, limit: int = 30) -> list[dict[str, Any]]:
+def search(graph: Graph, text: str, limit: int | None = 30) -> list[dict[str, Any]]:
+    """The items whose name carries the text, the whole name first; at most ``limit`` (the item screen's type-ahead
+    shows 30), every one with None - the phone's several-match answer counts and lists every match (block 43, section
+    1(d))."""
     wanted = text.strip().lower()
     if not wanted:
         return []

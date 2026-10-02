@@ -249,11 +249,12 @@ class ProjectStore:
 
 
 def matches(text: str, *, items: Mapping[int, Any], achievements: Mapping[int, Mapping[str, Any]],
-            limit: int = 25) -> list[dict[str, Any]]:
+            limit: int | None = 25) -> list[dict[str, Any]]:
     """Everything that matches what the owner typed, never one guess.
 
     Items, collections and achievements together, each with enough beside it -
-    type, rarity, id - to tell two things of the same name apart.
+    type, rarity, id - to tell two things of the same name apart.  ``limit``
+    None is every match (the phone's several-match answer, block 43, 1(d)).
     """
     wanted = text.strip().lower()
     if not wanted:

@@ -478,11 +478,13 @@ class Questions:
             return "not recorded"
 
     def _find_item(self, text: str) -> tuple[Any, dict[str, Any] | None]:
-        """The one item a name means, or the answer that says it means none or several."""
+        """The one item a name means, or the answer that says it means none or several - every match counted and
+        listed, the rows through the shared page (block 43, section 1(d); his 243: "30 items match Mystic" where 121
+        did)."""
         from ..server import search
 
         graph, _ = self.world.state.snapshot()
-        found = search(graph, text, limit=30)
+        found = search(graph, text, limit=None)
         exact = [m for m in found if m["exact"]]
         if len(exact) > 1:
             held = [m for m in exact if (m.get("held") or 0) > 0]
@@ -493,7 +495,7 @@ class Questions:
         if not pick:
             return None, answer([f"Compass knows no item called {text}"], [], {})
         rows = [{"section": "choices", "item_id": m["id"], "item": m["name"], "rarity": m["rarity"],
-                 "type": m["type"], "held": m.get("held")} for m in pick[:10]]
+                 "type": m["type"], "held": m.get("held")} for m in pick]
         names = [f"{m['name']} ({m['rarity']} {m['type']})".replace("( ", "(") for m in pick[:3]]
         return None, answer([f"{len(pick):,} items match {text}", f"The first are {words.listed(names)}",
                              "Ask again with the full name"], rows, {}, choices=len(pick))
@@ -757,7 +759,8 @@ class Questions:
 
         state = self.world.state
         graph, _ = state.snapshot()
-        found = matches(text, items=graph.reference.items, achievements=state.achievements(), limit=50)
+        # Every match, counted and listed through the shared page (block 43, section 1(d)), as _find_item.
+        found = matches(text, items=graph.reference.items, achievements=state.achievements(), limit=None)
         wanted = text.strip().lower()
         try:
             skins = state.skin_names()
@@ -778,7 +781,7 @@ class Questions:
             return pick[0], None
         if not pick:
             return {}, answer([f"Compass knows no item, collection, achievement or skin called {text}"], [], {})
-        rows = [{"section": "choices", **{k: v for k, v in m.items() if k != "exact"}} for m in pick[:10]]
+        rows = [{"section": "choices", **{k: v for k, v in m.items() if k != "exact"}} for m in pick]
         return {}, answer([f"{len(pick):,} things match {text}",
                            f"The first are {words.listed([_choice(m) for m in pick[:3]])}",
                            "Ask again with the full name"], rows, {}, choices=len(pick))
