@@ -16,6 +16,9 @@ store it comes from:
   transactions snapshot, because the trade history is folded from all of them;
 * ``state/market/series/``, ``state/market/index/``, ``state/positions/latest.json``
   and the three programs' health files with ``state/refresh/last-build.json``;
+* ``state/market/history/daily/`` and ``items.json`` - the price history store's
+  daily part (block 41, section 5), which a viewer's Item chart reads one item's
+  file of when asked; the store's hourly, minute and raw kinds stay on DEDICATED-PC;
 * ``owner/`` - the owner's own files a new PC starts from;
 * ``published.json`` - what was published when, per part, and which machine;
   ``parts/`` - one file per part, which published.json is made from;

@@ -235,6 +235,10 @@ NO_PRICES_YET = "Compass has no prices of it yet"
 NO_PRICE_BEFORE = "no price recorded before {day}"
 #: ...and a window between two of its prices with none inside it (``{since}`` and ``{until}``: its days).
 NO_PRICES_BETWEEN = "No prices recorded between {since} and {until}."
+#: ...and, on a PC that only views (block 41, section 5), a window the history store's hourly or minute figures would
+#: answer on DEDICATED-PC: this PC holds its daily part alone (``{first}`` and ``{last}``: the chart's own words for
+#: the period drawn by the day, "2 Sep 2026").
+DAILY_ONLY_HERE = "this PC holds the daily history only: {first} to {last} by the day (DEDICATED-PC holds it by the hour)"
 
 
 def no_time(meta: str = "", on_a_timer: bool = True) -> str:
@@ -276,7 +280,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, KEEPER_FIRST_ROUND,
                               NOT_SAID_WHERE_FROM,
                               NO_KILL_COUNTED_YET, KEEPER_NONE_NAMED, KEEPER_NONE_NAMED_CHECK,
-                              NO_PRICES_YET, NO_PRICE_BEFORE, NO_PRICES_BETWEEN)
+                              NO_PRICES_YET, NO_PRICE_BEFORE, NO_PRICES_BETWEEN, DAILY_ONLY_HERE)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1670,7 +1674,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
            "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
            "NOT_SINCE_WEEKLY_RESET", "READ_BEFORE_DAILY_RESET", "READ_BEFORE_WEEKLY_RESET", "NOT_COUNTED_YET",
-           "NOT_SAID_WHERE_FROM", "NO_PRICES_YET", "NO_PRICE_BEFORE", "NO_PRICES_BETWEEN",
+           "NOT_SAID_WHERE_FROM", "NO_PRICES_YET", "NO_PRICE_BEFORE", "NO_PRICES_BETWEEN", "DAILY_ONLY_HERE",
            "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
            "NO_KILL_COUNTED_YET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",

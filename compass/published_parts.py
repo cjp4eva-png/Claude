@@ -1,7 +1,8 @@
 """Which files each producing program publishes, and under which names.
 
 The recorder publishes the newest snapshots, the price series, the market index,
-the position, its health and the owner's own files; the refresh job the reference
+the position, its health, the owner's own files and the price history store's daily
+part (block 41, section 5); the refresh job the reference
 datasets with the manifest last, and its health with last-build.json; the puller
 the gw2.app pages it wrote, and its health.  See ``compass.publish`` for how.
 """
@@ -121,7 +122,23 @@ def recorder_parts(settings: Any, *, today: Callable[[], _dt.date] = _today) -> 
         # copy's last line), on a lane of its own, and it waits while a sweep runs.
         Part("positions", lambda: _position_days(state, today()), prune=(POSITIONS_PUBLISHED + "/",),
              every=300.0, lane="positions"),
+        # The price history store's daily part (block 41, section 5): every item's daily file and the store's item
+        # list, for a PC that only views - its Item chart reads the one item's file from the mirror when it is asked
+        # for, never a copy of the whole (4.84 GB; the local copy does not take it).  The hourly, minute and raw
+        # kinds stay on DEDICATED-PC.  The store is written only by the two history tools he runs by hand, so the
+        # part is looked at once an hour, on a lane of its own: its first copy (27,997 files) never holds another
+        # part up.  Never pruned: the store never takes a file away.
+        Part("history-daily", lambda: _history_daily(state), every=3600.0, lane="history"),
     ]
+
+
+#: The price history store's place in the mirror: its daily part and its item list (block 41, section 5).
+HISTORY_PUBLISHED = "state/market/history"
+
+
+def _history_daily(state: Path) -> list[tuple[Path, str]]:
+    root = state / "market" / "history"
+    return tree(root / "daily", f"{HISTORY_PUBLISHED}/daily") + one(root / "items.json", f"{HISTORY_PUBLISHED}/items.json")
 
 
 #: The karma record under the state folder, and its place in the mirror (block DR1, section 1).

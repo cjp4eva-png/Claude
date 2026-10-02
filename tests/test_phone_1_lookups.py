@@ -191,8 +191,8 @@ class TheAverages(unittest.TestCase):
 
         # No history store beside it: the record alone (block 41, section 4 reads the one reading of it).
         look.world.state.series = SimpleNamespace(read=read, root=temp_root() / "series")
-        if hasattr(look.world.state, "history_root"):
-            look.world.state.history_root = lambda: None
+        if hasattr(look.world.state, "history_reading"):
+            look.world.state.history_reading = lambda: (None, ("daily", "hourly", "minute"), None)
         found = {a["over"]: a for a in look.averages(19721)}
         self.assertTrue(found["a day"]["whole"])
         self.assertTrue(found["a week"]["whole"])

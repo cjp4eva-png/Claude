@@ -891,23 +891,24 @@ class LookUps:
                 "listed": price.sell_quantity, "at": at,
                 "said": f"from Compass's record of {clock_words(at)}, {age_words(age)}"}, None
 
-    def history_root(self) -> Any:
-        """The price history store this answer reads: the window's own when the state has one, else the folder beside
-        the recorder's series (block 41, section 4)."""
-        own = getattr(self.state, "history_root", None)
+    def history_reading(self) -> tuple[Any, tuple[str, ...], Any]:
+        """The price history store this answer reads: the window's own reading of it when the state has one, else the
+        folder beside the recorder's series, every kind (block 41, sections 4 and 5)."""
+        own = getattr(self.state, "history_reading", None)
         if callable(own):
             return own()
         root = getattr(getattr(self.state, "series", None), "root", None)
         from pathlib import Path
 
-        return Path(root).parent / "history" if root else None
+        return (Path(root).parent / "history" if root else None), ("daily", "hourly", "minute"), None
 
     def over_time(self, item_id: int, since: _dt.datetime, now: _dt.datetime) -> Any:
         """The ONE reading of the item's price over time (compass.history.over_time; block 41, section 4)."""
         from ..history.over_time import price_over_time
 
-        return price_over_time(int(item_id), series=self.state.series, history_root=self.history_root(), since=since,
-                               until=now, now=now)
+        root, kinds, opener = self.history_reading()
+        return price_over_time(int(item_id), series=self.state.series, history_root=root, since=since, until=now,
+                               now=now, kinds=kinds, opener=opener)
 
     def averages(self, item_id: int) -> list[dict[str, Any]]:
         """The average price over a day, a week, a month and a year, each with what it really covers.

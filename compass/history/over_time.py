@@ -13,6 +13,10 @@ over time.  It joins the two records Compass keeps of its own, by one rule:
   sources hold, DataWars2's line - the one the store gives first (``reader.py``) - and GW2EI's alone on a day only
   it holds.  A daily line stands at its UTC day's midnight.
 
+A PC that only views holds the store's daily part alone, read one item's file at a time from the NAS mirror
+(``kinds=("daily",)`` and an ``opener``; block 41, section 5), and a window the hourly or minute figures would answer
+on DEDICATED-PC says so in its covers words.
+
 gw2.app's price pages are read by nothing (block 41, sections 3 and 4).  Every reading says which source answers
 which part of the window and the period each really covers (``covers_words``), and a window with nothing in it says
 so in place (``empty_words``), in compass/everywhere.py's sentences: never a blank, never a zero.
@@ -25,10 +29,13 @@ minutes - so the dense recorder never outweighs the days before it.
 from __future__ import annotations
 
 import datetime as _dt
+import gzip
+import io
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 from .reader import read
 
@@ -77,6 +84,8 @@ class OverTime:
     first_known: _dt.datetime | None = None
     #: A sentence for a history file that cannot be read (compass.history.read).
     said: list[str] = field(default_factory=list)
+    #: A window the store's hourly or minute figures would answer drawn by the day: this PC holds the daily part alone.
+    daily_only: bool = False
 
     @property
     def points(self) -> list[dict[str, Any]]:
@@ -133,11 +142,34 @@ def _one_a_day(lines: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return [chosen[day] for day in sorted(chosen)]
 
 
-def _points(root: Path | None, item_id: int, kind: str, said: list[str]) -> list[dict[str, Any]]:
+def _lines_of(raw: bytes, kind: str, item_id: int, said: list[str]) -> list[dict[str, Any]]:
+    """A file of the store from its bytes (a PC that only views reads it from the NAS): the lines before any damage,
+    and the reader's sentence for the rest."""
+    lines: list[dict[str, Any]] = []
+    try:
+        with gzip.open(io.BytesIO(raw), "rt", encoding="utf-8") as handle:
+            for text in handle:
+                if text.strip():
+                    lines.append(json.loads(text))
+    except (OSError, EOFError, ValueError, UnicodeDecodeError):
+        said.append(f"The history file {kind}/{int(item_id)} cannot be read: "
+                    f"{'these are the lines before the damage' if lines else 'none of its lines can be read'}.")
+    return lines
+
+
+def _points(root: Path | None, item_id: int, kind: str, said: list[str],
+            opener: Callable[[Path], bytes | None] | None = None) -> list[dict[str, Any]]:
     """One kind of the store's figures for the item, in order; none where the store holds no file of it."""
-    if root is None or not (root / kind / f"{int(item_id)}.jsonl.gz").is_file():
+    if root is None:
         return []
-    lines = read(root, item_id, kind, said=said)
+    path = root / kind / f"{int(item_id)}.jsonl.gz"
+    if opener is not None:
+        raw = opener(path)
+        lines = _lines_of(raw, kind, item_id, said) if raw is not None else []
+    elif path.is_file():
+        lines = read(root, item_id, kind, said=said)
+    else:
+        return []
     if kind == "daily":
         lines = _one_a_day(lines)
     return [p for p in (_store_point(line, kind) for line in lines) if p is not None]
@@ -145,11 +177,13 @@ def _points(root: Path | None, item_id: int, kind: str, said: list[str]) -> list
 
 def price_over_time(item_id: int, *, series: Any, history_root: str | os.PathLike[str] | None,
                     since: _dt.datetime | None, until: _dt.datetime | None = None, now: _dt.datetime | None = None,
-                    kinds: Sequence[str] = ("daily", "hourly", "minute")) -> OverTime:
+                    kinds: Sequence[str] = ("daily", "hourly", "minute"),
+                    opener: Callable[[Path], bytes | None] | None = None) -> OverTime:
     """The price of ``item_id`` from ``since`` (None: from its first figure) to ``until`` (None: ``now``).
 
     ``series``: the recorder's (compass.series.SeriesStore); ``history_root``: the history store's folder, or None.
-    ``kinds``: the store's kinds this PC holds."""
+    ``kinds``: the store's kinds this PC holds; ``opener``: how a file of it is read, where not from this PC's disk
+    (compass.viewer.history_for_reading)."""
     now = now or _dt.datetime.now(tz=UTC)
     until = until or now
     reading = OverTime(int(item_id), since, until)
@@ -162,13 +196,16 @@ def price_over_time(item_id: int, *, series: Any, history_root: str | os.PathLik
     root = Path(history_root) if history_root else None
     if reached is None or since is None or reached > since:
         low, high = since, (reached if reached is not None else until)
-        daily = _points(root, item_id, "daily", reading.said) if "daily" in kinds else []
+        daily = _points(root, item_id, "daily", reading.said, opener) if "daily" in kinds else []
         store = [p for p in daily if (low is None or p["t"] + STANDS["daily"] > low) and p["t"] < high]
         span = (until - since) if since is not None else None
         for kind, up_to in (("hourly", HOURLY_UP_TO), ("minute", MINUTE_UP_TO)):
-            if span is None or span > up_to or kind not in kinds:
+            if span is None or span > up_to:
                 continue
-            finer = [p for p in _points(root, item_id, kind, reading.said)
+            if kind not in kinds:
+                reading.daily_only = reading.daily_only or bool(store)
+                continue
+            finer = [p for p in _points(root, item_id, kind, reading.said, opener)
                      if (low is None or p["t"] + STANDS[kind] > low) and p["t"] < high]
             if finer:
                 # The coarser figures give way wherever the finer ones stand, the one whose own day holds the first
@@ -231,6 +268,11 @@ def covers_words(reading: OverTime) -> str:
         else:
             said.append(f"the history store: {part.points:,} {part.kind} figure{many} ({' and '.join(part.sources)}), "
                         f"{_when(part.first, part.kind)} to {_when(part.last, part.kind)}")
+    if reading.daily_only and reading.store:
+        from ..everywhere import DAILY_ONLY_HERE
+
+        said.append(DAILY_ONLY_HERE.format(first=_when(reading.store[0]["t"], "daily"),
+                                           last=_when(reading.store[-1]["t"], "daily")))
     return " · ".join(said)
 
 

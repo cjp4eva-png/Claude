@@ -95,6 +95,28 @@ def state_for_reading(settings: Any, *parts: str) -> Path:
     return Path(settings.storage.state_directory).joinpath(*parts)
 
 
+def history_for_reading(settings: Any) -> tuple[Path, tuple[str, ...], Any]:
+    """Where the one reading of a price over time finds the history store (block 41, sections 4 and 5), the kinds it
+    holds there, and how a file of it is read: (folder, kinds, opener).
+
+    On DEDICATED-PC its own state/market/history, every kind, read from the disk (opener None).  On a PC that only
+    views, the mirror's copy of the daily part alone (the recorder publishes it; the hourly, minute and raw kinds stay
+    on DEDICATED-PC), the one item's file read from the NAS when the chart asks for it - never copied to this PC:
+    4.84 GB - and through ``nas.look``, so a NAS that does not answer never holds a screen: the opener answers None
+    and the chart draws the recorder's series alone, under the band that says the NAS is not answering."""
+    if not is_viewer(settings):
+        return Path(settings.storage.state_directory) / "market" / "history", ("daily", "hourly", "minute"), None
+    root = published_root(settings).joinpath("state", "market", "history")      # type: ignore[union-attr]
+
+    def opener(path: Path) -> bytes | None:
+        try:
+            return nas.look(path, lambda p: Path(p).read_bytes() if Path(p).is_file() else None)
+        except OSError:
+            return None
+
+    return root, ("daily",), opener
+
+
 def cache_root(settings: Any, name: str) -> Path:
     """WvW objectives and the web engine's loader: never written into a mirror."""
     if is_viewer(settings):

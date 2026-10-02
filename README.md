@@ -786,6 +786,17 @@ day of 23 September 2026 from both sources.
 python -m compass history status --into "C:\Users\Alvar\GW2Compass\state\market\history"
 ```
 
+The Item tab's chart, the phone's averages and the CLI item screen read it through one
+reading of an item's price over time (`compass/history/over_time.py`): the recorder's
+own series wherever it reaches, this store before it. The market recorder publishes the
+store's daily part and its item list to the NAS mirror (`state/market/history`, looked
+at once an hour, on a lane of its own; never pruned), so the chart on a PC that only
+views reaches back to 2012 too: it reads the one item's daily file from the mirror when
+the chart asks for it, and never copies the whole - the daily part is 27,997 files and
+4.84 GB of the store's 6.28 GB, measured on 2 October 2026. The hourly, minute and raw
+figures stay on DEDICATED-PC; on a PC that only views, a range they would answer says
+"this PC holds the daily history only".
+
 `import-gw2ei` reads GW2EI's four price tables (PriceHistoryDaily, PriceHistoryHourly,
 PriceHistoryMinute and PriceHistory) item by item through their index. The database is
 opened read only and nothing is ever written beside it; so it refuses while a GW2EI

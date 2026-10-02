@@ -5812,10 +5812,13 @@ class AppState:
         self.copy_keeper.opened_at = self.opened_at
         self.copy_keeper.start()
 
-    def history_root(self) -> Path:
-        """The price history store this window reads (block 41, section 4): the folder beside the recorder's series it
-        reads - on DEDICATED-PC his state/market/history."""
-        return Path(self.series.root).parent / "history"
+    def history_reading(self) -> tuple[Path, tuple[str, ...], Any]:
+        """The price history store this window reads (block 41, sections 4 and 5): (folder, kinds, opener) - on
+        DEDICATED-PC his state/market/history, every kind; on a PC that only views, the mirror's daily part, one
+        item's file read from the NAS when asked (compass.viewer.history_for_reading)."""
+        from .viewer import history_for_reading
+
+        return history_for_reading(self.settings)
 
     def copy_words(self) -> str:
         """The band on a viewer with a local copy: filling, the NAS not answering, or refreshing at open."""
@@ -7623,7 +7626,7 @@ def trades_payload(graph: Graph, ledger: Ledger, item: Item, *, since: _dt.datet
 
 def history_payload(series: SeriesStore, history_root: Path | None, item_id: int, *, since: _dt.datetime | None,
                     until: _dt.datetime | None, now: _dt.datetime,
-                    kinds: tuple[str, ...] = ("daily", "hourly", "minute")) -> dict[str, Any]:
+                    kinds: tuple[str, ...] = ("daily", "hourly", "minute"), opener: Any = None) -> dict[str, Any]:
     """The Item tab's chart: the ONE reading of an item's price over time (compass.history.over_time; block 41,
     section 4) - the recorder's series wherever it reaches, drawn solid, the history store's figures before it, drawn
     dashed, which source answers which part and the period each really covers, and, for a window with nothing in
@@ -7631,7 +7634,7 @@ def history_payload(series: SeriesStore, history_root: Path | None, item_id: int
     from .history.over_time import covers_words, empty_words, price_over_time
 
     reading = price_over_time(item_id, series=series, history_root=history_root, since=since, until=until, now=now,
-                              kinds=kinds)
+                              kinds=kinds, opener=opener)
 
     def drawn(point: dict[str, Any], store: bool) -> dict[str, Any]:
         made = {"t": _utc(point["t"]), "buy": point["buy"], "sell": point["sell"], "wanted": point["wanted"],
@@ -8126,8 +8129,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                     self._json(walk(graph.market.book(item.id) if ok else None, qty))
                 elif sub == "history":
                     since, until = span_bounds(query, now)
-                    self._json(history_payload(state.series, state.history_root(), item.id,
-                                               since=since, until=until, now=now))
+                    root, kinds, opener = state.history_reading()
+                    self._json(history_payload(state.series, root, item.id, since=since, until=until, now=now,
+                                               kinds=kinds, opener=opener))
                 elif sub == "getmore":
                     raw = (query.get("qty") or [""])[0]
                     default = item_payload_quantity(graph, state, item)
