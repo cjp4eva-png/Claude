@@ -1570,7 +1570,14 @@ per question - when (in UTC and your own clock), which tool, what it looked
 for (`start` and `rows` included), your question in your own words when
 Claude passed it, where the answer came from and how old it was, how long it
 took, how many rows it carried and which login asked; never an answer,
-never the key.
+never the key. `judged\` holds the drop days the door has judged, kept
+between its starts so the first drops question after a start takes them
+rather than judging every day again. They count only for the code that
+judged them, so the first start after an install empties the folder and
+judges every recorded day again behind the scenes: the Door row then says
+"warming the drops record: 4 of 23 days", and a question asked meanwhile
+answers from the days that are ready and says which days it leaves out.
+The folder is derived, never a record; removing it costs one warming.
 
 **Words on the screens are the game's words.** Buy orders and sell listings,
 not an order book; cost of what you hold, not a basis; average cost, worth

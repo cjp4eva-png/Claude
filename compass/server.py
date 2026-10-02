@@ -241,6 +241,9 @@ class AppState:
     #: key in the window (block 16, section 7).  A window he opens himself does not wait.
     waiting_for_him = False
     _logon: Any = None
+    #: Where the judged drop days are kept (block 43, section 4): None for beside this window's state
+    #: (``judged.folder_of``); the door sets its own folder, kept between its starts (``mcp.door.judged_folder``).
+    judged_folder: Any = None
 
     def __init__(self, settings: Settings, *, logger: Any = None) -> None:
         from .viewer import is_viewer, state_for_reading
@@ -3220,27 +3223,24 @@ class AppState:
 
     def drops_screen(self, *, since: str = "", until: str = "", which: str = "",
                      search: str = "", at_least: int = 0,
-                     dates_set: bool = False, still_asked: Callable[[], bool] | None = None) -> dict[str, Any]:
+                     dates_set: bool = False, still_asked: Callable[[], bool] | None = None,
+                     ready_only: bool = False) -> dict[str, Any]:
         """The Drops tab for a range of days and the four controls.
 
         Each day is read once and kept for the reader's own interval, so
         changing a filter, a search or the floor costs nothing and does not go
         back to the NAS for rows it already has.
+
+        ``ready_only`` (block 43, section 4: the door while it warms the drops record): only the days ready - read
+        already, or kept ready - and today once it is kept; a day that would have to be judged now is left out,
+        and named in ``not_ready``.
         """
         from .blackbox import today as _today
         from .screens import drops as screen
 
         which = which or screen.ALL
         reader = self.reader()
-        try:
-            has_rows = self._days_with_rows(reader)
-        except Exception:                            # noqa: BLE001 - an archive that will not list
-            has_rows = []
-        # ...and the days only Compass's own record holds: since the switch every
-        # day is one of them, and a search of "every recorded day" left them all
-        # out (found in block 19, section 2).
-        record_days = self._record_days()
-        has_rows = sorted(set(has_rows) | {day for day in record_days if day}, reverse=True)
+        has_rows = self.recorded_drop_days(reader)
         # A date the boxes cannot produce, but a hand-made address can: it used
         # to be printed back as though it were a date ("today to banana").
         bad_date = ""
@@ -3298,12 +3298,16 @@ class AppState:
         # ready has its rows priced again from them.
         prices = self._market_prices()
         ready: dict[str, Any] = {}
+        not_ready: list[str] = []
         # What every day kept ready rests on alike, worked out once for the whole question.
         shared = self._ready_marks() if any(day != today and not self._day_held(day) for day in wanted) else None
         for day in wanted:
             if still_asked is not None and not still_asked():
                 raise CalledOff(f"the page called off the question for {since} to {until}")
             if day == today:
+                if ready_only and not self.today_is_kept():
+                    not_ready.append(day)            # judged by the warming, never here (block 43, section 4)
+                    continue
                 days[day] = self.today_kept()
                 continue
             # A past day this window has not read yet, kept ready by a window before it (block 34,
@@ -3312,6 +3316,9 @@ class AppState:
             if kept_ready is not None:
                 ready[day] = kept_ready
                 days[day] = {"verdicts": [], **kept_ready.said}
+                continue
+            if ready_only and not self._day_held(day):
+                not_ready.append(day)                # the warming judges it; this question does not wait for it
                 continue
             try:
                 now_counted[day] = reader.archive.count(day)
@@ -3332,6 +3339,11 @@ class AppState:
         first_event = self._first_day(reader)
         ours = self._trade_rows()
         trades_from = min((str(r.get("day") or "") for r in ours if r.get("day")), default="")
+        if not_ready:
+            # A day left out while the door warms is left out whole (block 43, section 4): its trade rows are folded
+            # by its own judged rows, so alone they would be shown twice over - and "leaves out" would not be true.
+            left_out = set(not_ready)
+            ours = [row for row in ours if str(row.get("day") or "") not in left_out]
         # A past day's rows, assembled once per reading of it (block 22, section 4):
         # what they were built from is the day's read (its verdicts and when), the
         # archive's count taken with them and the record's rows heard elsewhere.
@@ -3367,7 +3379,51 @@ class AppState:
         # where the kept day stood, the number its next append question names (block 29, 4).
         built["today_judged"] = days[today]["built"] if today in days else 0
         built["today_seq"] = days[today]["seq"] if today in days else 0
+        if not_ready:
+            built["not_ready"] = not_ready           # newest first, as the days were asked
         return built
+
+    def recorded_drop_days(self, reader: Any = None) -> list[str]:
+        """Every recorded day, newest first: the days Black Box's archive holds rows of and the days Compass's own
+        record holds - since the switch every day is one of the second (found in block 19, section 2)."""
+        reader = reader or self.reader()
+        try:
+            has_rows = self._days_with_rows(reader)
+        except Exception:                            # noqa: BLE001 - an archive that will not list
+            has_rows = []
+        record_days = self._record_days()
+        return sorted(set(has_rows) | {day for day in record_days if day}, reverse=True)
+
+    def today_is_kept(self) -> bool:
+        """Whether today's kept day is built - asked without building it, or waiting for a build."""
+        from .blackbox import today as _today
+
+        with self._today_done:
+            kept = self._today
+            return kept is not None and kept.day == _today()
+
+    def drops_warm_marks(self) -> tuple[Mapping[int, Any], dict[str, Any] | None]:
+        """What a warming of the drops record judges every day by alike, worked out once (block 43, section 4):
+        the newest prices read and the marks every kept day rests on."""
+        return self._market_prices(), self._ready_marks()
+
+    def warm_drops_day(self, day: str, prices: Mapping[int, Any], shared: Mapping[str, Any] | None) -> str:
+        """One day of the drops record made ready for the first question (block 43, section 4; his 248): today
+        built and kept; a past day read already ("held"), taken ready from its kept files ("ready"), or read and
+        judged now and kept for the next start ("judged")."""
+        from .blackbox import today as _today
+
+        if day == _today():
+            if self.today_is_kept():
+                return "held"
+            self.kept_today()
+            return "judged"
+        if self._day_held(day):
+            return "held"
+        if shared and self._ready_day(day, prices, shared) is not None:
+            return "ready"
+        self._day_verdicts(day)
+        return "judged"
 
     #: How long the currencies' values are kept before the rates are read again.
     CURRENCY_VALUES_SECONDS = 10.0
@@ -3667,7 +3723,8 @@ class AppState:
                      **judged_by(self.settings.storage.directory, day, own=self.own_reads_root(),
                                  asked_at=shared["asked"]),
                      "priced": bool(prices)}
-            found = take(self.settings.storage.state_directory, day, key_of(marks, record), prices)
+            found = take(self.settings.storage.state_directory, day, key_of(marks, record), prices,
+                         folder=self._judged_days_folder())
         except Exception as exc:                     # noqa: BLE001 - a day not ready is read as ever
             self.log.debug("%s is not ready: %s", day, exc)
             return None
@@ -3688,17 +3745,28 @@ class AppState:
         try:
             keep(self.settings.storage.state_directory, day, key_of(keeper.marks, self._record_day_mark(day)),
                  verdicts, {key: (value.isoformat() if hasattr(value, "isoformat") else value)
-                            for key, value in said.items() if key != "verdicts"}, keeper.looked_at())
+                            for key, value in said.items() if key != "verdicts"}, keeper.looked_at(),
+                 folder=self._judged_days_folder())
         except Exception as exc:                     # noqa: BLE001 - a day not kept is read whole next time
             self.log.debug("could not keep %s ready: %s", day, exc)
 
+    def _judged_days_folder(self) -> Path:
+        """Where this window keeps the drop days it judged: beside its state, or - the door - in a folder of its own
+        that outlives the copy of his state it answers from (block 43, section 4)."""
+        from .judged import folder_of
+
+        if self.judged_folder is not None:
+            return Path(self.judged_folder)
+        return folder_of(self.settings.storage.state_directory)
+
     def _keeper(self, day: str, asked: Any, prices: Mapping[int, Any]) -> Any:
-        """A past day's kept verdicts (``compass.judged``), under this PC's state folder: named
+        """A past day's kept verdicts (``compass.judged``), under this PC's state folder (the door: its own folder,
+        ``_judged_days_folder``): named
         by the game data, Black Box's archive files, Compass's code and everything the day
         is judged by (``drops.judged_by``).  None while there is no game data to name them by."""
         from .drops import judged_by
         from .graph.currencies import fingerprint_key, reference_fingerprint
-        from .judged import Keeper, code_mark, folder_of
+        from .judged import Keeper, code_mark
 
         graph = self.graph
         if graph is None:
@@ -3709,7 +3777,7 @@ class AppState:
                      **judged_by(self.settings.storage.directory, day, own=self.own_reads_root(), asked_at=asked)}
         except Exception:                            # noqa: BLE001 - what cannot be named is judged whole
             return None
-        return Keeper(folder_of(self.settings.storage.state_directory), day, marks, prices)
+        return Keeper(self._judged_days_folder(), day, marks, prices)
 
     def _record_lines(self, day: str | None = None, having: int | None = None) -> list[dict[str, Any]]:
         """Every line of Compass's drop record on this PC, read as the file grows:

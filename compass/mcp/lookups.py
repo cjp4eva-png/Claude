@@ -1535,11 +1535,17 @@ class LookUps:
         # answered 106 Box of Lab Equipment rows of 10 to 29 September when asked for 20 September.  Every recorded
         # day only when no day is asked, and the answer says so.
         dates_set = bool(day or until)
-        screen = self.state.drops_screen(since=day, until=until or day, search=item, dates_set=dates_set)
+        # While the door warms the drops record (block 43, section 4; his 248) a question takes the days that are
+        # ready and never judges one itself: the answer says which days it leaves out.
+        warming = getattr(self.world, "drops_warming", None)
+        warming = warming() if callable(warming) else None
+        only = {"ready_only": True} if isinstance(warming, Mapping) else {}
+        screen = self.state.drops_screen(since=day, until=until or day, search=item, dates_set=dates_set, **only)
         deadline = time.monotonic() + 25
         while screen.get("working") and time.monotonic() < deadline:
             time.sleep(0.5)
-            screen = self.state.drops_screen(since=day, until=until or day, search=item, dates_set=dates_set)
+            screen = self.state.drops_screen(since=day, until=until or day, search=item, dates_set=dates_set,
+                                             **only)
         from ..screens.drops import KIND_DROP
 
         rows = []
@@ -1566,6 +1572,14 @@ class LookUps:
         if screen.get("searched"):
             span = f"every recorded day, {span},"
         spoken = [f"Compass's drop record for {span} has {_counted(len(drops_only), 'drop')}"]
+        left_out = [str(d) for d in screen.get("not_ready") or []]
+        if left_out and isinstance(warming, Mapping):
+            from ..everywhere import DROPS_WARMING
+            from ..words import counted
+
+            spoken.insert(0, DROPS_WARMING.format(done=f"{int(warming.get('done') or 0):,}",
+                                                  days=counted(int(warming.get("days") or 0), "day"),
+                                                  left=counted(len(left_out), "day"), names=words.listed(left_out)))
         if len(rows) > len(drops_only):
             from ..words import counted
 
@@ -1579,8 +1593,9 @@ class LookUps:
                           + words.listed([f"{r['thing']} for {words.gold(r['worth'])}" for r in biggest]))
         elif not rows:
             spoken.append("Nothing in Compass's drop record matches")
+        more = {"days_not_ready": left_out} if left_out else {}
         return _answer(spoken, rows, [], read={"drops": words.plain(str(screen.get("subline") or ""))},
-                       drops=len(drops_only), lines=len(rows))
+                       drops=len(drops_only), lines=len(rows), **more)
 
     # -- (h) any other address ----------------------------------------------------------------
 

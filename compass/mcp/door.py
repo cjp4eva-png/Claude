@@ -35,7 +35,10 @@ Its files, beside his state and never in the repo, and nothing else:
                        from and how old it was, how long it took, how many rows,
                        which login, and his question in his own words - never an
                        answer, never the key, never a token (phone 1, section 4);
-* ``health.json``    - alive, what it is doing, the last question.
+* ``health.json``    - alive, what it is doing, the last question;
+* ``judged``         - a folder: the drop days the door has judged, kept between its starts (block 43, section 4; his
+                       248): the door's own files, derived and never a record kind, under the code that judged
+                       them (``code.json``) and made again after an install (``world.keep_for_this_code``).
 """
 
 from __future__ import annotations
@@ -113,6 +116,16 @@ _HOST = re.compile(r"^[A-Za-z0-9.\-]+(?::\d{1,5})?$")
 
 def door_folder(state_directory: str | os.PathLike[str]) -> Path:
     return Path(state_directory) / "door"
+
+
+#: The door's judged drop days, beside its other files (block 43, section 4).
+JUDGED_DIRNAME = "judged"
+
+
+def judged_folder(state_directory: str | os.PathLike[str]) -> Path:
+    """Where the door keeps the drop days it judged, between its starts: in its own folder on this PC, never in
+    the copy of his state it answers from - that copy goes at every stop."""
+    return door_folder(state_directory) / JUDGED_DIRNAME
 
 
 def _utcnow() -> _dt.datetime:
@@ -1035,7 +1048,8 @@ def open_door(protocol: Protocol, state_directory: str | os.PathLike[str], *, po
     return server, door
 
 
-__all__ = ["Door", "Login", "QuestionLog", "open_door", "make_handler", "door_folder", "read_door", "setup",
+__all__ = ["Door", "Login", "QuestionLog", "open_door", "make_handler", "door_folder", "judged_folder",
+           "JUDGED_DIRNAME", "read_door", "setup",
            "switch", "is_on", "port_of", "address_of", "pin_address", "answered_from", "setup_code_matches",
            "read_health", "write_health", "SCOPE",
            "LOGIN_DAYS", "WRONG_TRIES", "LOCK_SECONDS", "SETUP_CODE_WORDS", "DEFAULT_PORT", "ALLOWED_ORIGINS",

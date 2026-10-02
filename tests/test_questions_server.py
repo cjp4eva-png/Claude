@@ -413,9 +413,11 @@ class TheHistoryStoreIsNeverCopied(unittest.TestCase):
         world.close()
         skips = [line for line in said if line.startswith("the copy of his state skips")]
         self.assertEqual(1, len(skips), said)
+        # ...and the judged drop days, a window's and the door's (block 43, section 4): derived, never read here.
         self.assertEqual("the copy of his state skips folders=window\\engine-profile, window\\profile, "
-                         "window\\browser-profile, market\\index, market\\history files=*.lock, *.pid, *.tmp, "
-                         "*.writing, *.damaged-* note=never copied, never walked at a top-up", skips[0])
+                         "window\\browser-profile, market\\index, market\\history, drops\\judged, door\\judged "
+                         "files=*.lock, *.pid, *.tmp, *.writing, *.damaged-* note=never copied, never walked at a "
+                         "top-up", skips[0])
 
 
 class TheWorld(unittest.TestCase):

@@ -144,19 +144,21 @@ def folder_of(state_dir: str | Path) -> Path:
     return judged_folder(state_dir)
 
 
-def path_of(state_dir: str | Path, day: str) -> Path:
-    return folder_of(state_dir) / f"{day}{INDEX}"
+def path_of(state_dir: str | Path, day: str, folder: str | Path | None = None) -> Path:
+    """The day's index: beside the kept verdicts under the state folder, or in ``folder`` - the door's own,
+    kept between its starts (block 43, section 4)."""
+    return (Path(folder) if folder is not None else folder_of(state_dir)) / f"{day}{INDEX}"
 
 
 def keep(state_dir: str | Path, day: str, key: str, pairs: Sequence[tuple[Any, Any]], said: Mapping[str, Any],
-         prices: Mapping[str, Any]) -> bool:
+         prices: Mapping[str, Any], *, folder: str | Path | None = None) -> bool:
     """The day, kept ready: every row's event and verdict a line, and its index.  ``prices``: each market
     price its judging looked at (as the kept verdicts name them).  Written beside its place and put in it
     whole; a day that cannot be kept is simply read again next time."""
     from .drops import KIND_FOLDED, what_it_gave
     from .screens.drops import row_name
 
-    path = path_of(state_dir, day)
+    path = path_of(state_dir, day, folder)
     lines_path = path.with_name(path.name + ".lines")
     names, gave, kinds, starts, folds = [], [], [], [], set()
     folded = 0
@@ -188,12 +190,13 @@ def keep(state_dir: str | Path, day: str, key: str, pairs: Sequence[tuple[Any, A
         return False
 
 
-def take(state_dir: str | Path, day: str, key: str, prices: Mapping[int, Any]) -> Ready | None:
+def take(state_dir: str | Path, day: str, key: str, prices: Mapping[int, Any], *,
+         folder: str | Path | None = None) -> Ready | None:
     """The day kept ready, while it was kept under this key and no price its judging looked at has moved;
     else None, and the day is read as ever."""
     from .judged import price_of
 
-    path = path_of(state_dir, day)
+    path = path_of(state_dir, day, folder)
     try:
         index = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

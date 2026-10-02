@@ -73,7 +73,7 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     """
     import threading
 
-    from .door import is_on, open_door, port_of, write_health
+    from .door import is_on, judged_folder, open_door, port_of, write_health
 
     state_dir = settings.storage.state_directory
     if not is_on(state_dir):
@@ -81,7 +81,9 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     configure_logging(replace(settings.logging, console=False), filename="compass-door.log")
     log = get_logger("door")
     port = port_of(state_dir)
-    world = World(settings, logger=log)
+    # The drop days the door judges are kept in its own folder between its starts, and warmed once the data is in
+    # (block 43, section 4; his 248): the first drops question after a start was 96 to 305 s.
+    world = World(settings, logger=log, kept_days=judged_folder(state_dir))
     questions = Questions(world, health_settings=settings)
     protocol = Protocol(questions.tools(), logger=log)
     from .live import key_parts
@@ -100,7 +102,12 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     stop = stop or threading.Event()
     try:
         while not stop.is_set():
-            doing = "answering questions" if world.loaded else f"loading the data: {world.state.stage}"
+            if world.loaded:
+                # "warming the drops record: 4 of 23 days" while the warming runs (block 43, section 4).
+                warming = world.warming_said()
+                doing = warming if isinstance(warming, str) and warming else "answering questions"
+            else:
+                doing = f"loading the data: {world.state.stage}"
             write_health(state_dir, port=door.port, doing=doing, questions=door.log)
             if not is_on(state_dir):
                 log.info("door switched off; closing 127.0.0.1:%s", door.port)

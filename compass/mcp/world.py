@@ -50,8 +50,12 @@ OWNER_FILE = "owner.pid"
 #: filled it: copied, it would fill the temporary folder at every start, and
 #: walked, it would take 8 to 10 s of every 30-second top-up (block 35).  No
 #: question reads it from this copy; a reader of it reads it where it is.
+#: The judged drop days (block 43, section 4; the facts' PART 5) are derived files, never data a question reads
+#: from this copy: a window's own (drops\judged, beside its state) and the door's (door\judged, kept between the
+#: door's starts and read where they are).
 SKIPPED_FOLDERS = (("window", "engine-profile"), ("window", "profile"),
-                   ("window", "browser-profile"), ("market", "index"), ("market", "history"))
+                   ("window", "browser-profile"), ("market", "index"), ("market", "history"),
+                   ("drops", "judged"), ("door", "judged"))
 
 #: Files that belong to a running program, never to the data: its lock, its
 #: pid, and a write in progress (``.tmp``; ``.writing``, the history store's and
@@ -85,6 +89,46 @@ APPEND_ONLY = (("drops", "drops.jsonl"), ("positions", "*.jsonl"), ("positions",
 #: How much of the copy's start and of its end must match his file before only the tail is taken.
 GUARD_HEAD_BYTES = 4096
 GUARD_TAIL_BYTES = 65536
+
+#: The file in the door's judged-days folder naming the code that judged them (block 43, section 4): a judged day
+#: counts only for that code, so the folder is made again, empty, when the code changes - after an install.
+KEPT_CODE_FILE = "code.json"
+#: What the door's health row says while it warms the drops record (block 43, section 4; the design's words).
+WARMING_DROPS = "warming the drops record: {done} of {days}"
+
+
+def keep_for_this_code(folder: Path, *, now: _dt.datetime | None = None) -> str:
+    """The door's judged-days folder, ready for this code: "kept" when the days in it were judged by this code,
+    "made" when there was no folder, "rebuilt" when they were judged by other code - those are removed, since
+    none of them counts any more (``judged.code_mark``: an install judges every day again, once)."""
+    import json
+
+    from ..judged import code_mark
+    from gw2api.storage import write_json_atomically
+
+    folder = Path(folder)
+    mark = code_mark()
+    try:
+        said = json.loads((folder / KEPT_CODE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        said = None
+    if isinstance(said, dict) and said.get("code") == mark:
+        return "kept"
+    how = "rebuilt" if folder.exists() else "made"
+    if folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_json_atomically(folder / KEPT_CODE_FILE, {
+        "what": "The door's judged drop days: kept between its starts, for this code only (block 43, section 4).",
+        "code": mark, "made_at": (now or _dt.datetime.now(tz=_dt.timezone.utc)).isoformat(), "was": how})
+    return how
+
+
+def warming_words(done: int, days: int) -> str:
+    """"warming the drops record: 4 of 23 days" - the door's health row while it warms."""
+    from ..words import counted
+
+    return WARMING_DROPS.format(done=f"{int(done):,}", days=counted(int(days), "day"))
 
 
 def scratch_settings(settings: Settings, into: Path) -> Settings:
@@ -288,8 +332,20 @@ class World:
 
     def __init__(self, settings: Settings, *, logger: Any = None, scratch_root: Path | None = None,
                  top_up_seconds: float = TOP_UP_SECONDS,
-                 state_factory: Callable[[Settings], Any] | None = None) -> None:
+                 state_factory: Callable[[Settings], Any] | None = None,
+                 kept_days: Path | None = None) -> None:
         self.his = settings
+        #: The door's own folder for the drop days it judges, kept between its starts (block 43, section 4; his
+        #: 248): None for a server that keeps nothing past its stop (the pipe).  With it, the first start after an
+        #: install warms the drops record behind the scenes once the data is in.
+        self.kept_days = Path(kept_days) if kept_days is not None else None
+        #: What became of that folder at this start: "kept", "made" or "rebuilt" (``keep_for_this_code``).
+        self.kept_how = ""
+        #: The warming while it runs ({"done", "days"}), and what the last one did once it is over.
+        self._warming: dict[str, int] | None = None
+        self.warmed: dict[str, Any] | None = None
+        self._warming_lock = threading.Lock()
+        self._warm_thread: threading.Thread | None = None
         self.log = logger or get_logger("questions")
         root = Path(scratch_root or tempfile.gettempdir())
         remove_abandoned(root)
@@ -319,6 +375,14 @@ class World:
                       StateCopy.skipping())
         self.copy.top_up()
         self.state = self._state_factory(self.settings)
+        if self.kept_days is not None:
+            try:
+                self.kept_how = keep_for_this_code(self.kept_days)
+                self.state.judged_folder = self.kept_days
+                self.log.info("the door's judged drop days are kept in %s (%s)", self.kept_days, self.kept_how)
+            except OSError as exc:                   # a folder that cannot be made: the days are judged as before
+                self.log.warning("the door's judged drop days cannot be kept in %s: %s", self.kept_days, exc)
+                self.kept_days = None
         self._thread = threading.Thread(target=self._run, name="compass-questions-world", daemon=True)
         self._thread.start()
 
@@ -330,6 +394,12 @@ class World:
             self.log.warning("the question server's data failed to load: %s", exc, exc_info=True)
         self._ready.set()
         self.warm()
+        # The first start after an install - the folder made or made again - warms the drops record before any
+        # question (block 43, section 4); at any other start the kept days answer as they are.
+        if self.kept_days is not None and not self.error and self.kept_how in ("made", "rebuilt"):
+            self._warm_thread = threading.Thread(target=self._warm_drops, name="compass-door-warms-drops",
+                                                 daemon=True)
+            self._warm_thread.start()
         while not self._stop.wait(self.top_up_seconds):
             try:
                 self.copy.top_up()
@@ -354,6 +424,56 @@ class World:
                 start()
             except Exception as exc:  # noqa: BLE001 - warming is a courtesy
                 self.log.debug("warming failed: %s", exc)
+
+    def _warm_drops(self) -> None:
+        """The drops record made ready before any question, at the first start after an install (block 43, section
+        4; his 248): today first, then every recorded day newest first - each read and judged now and kept in the
+        door's folder for the starts after it (a day this code kept already is taken as it is)."""
+        from ..blackbox import today as _today
+
+        state = self.state
+        started = time.monotonic()
+        try:
+            today = _today()
+            days = [today] + [day for day in state.recorded_drop_days() if day != today]
+            prices, shared = state.drops_warm_marks()
+        except Exception as exc:  # noqa: BLE001 - warming is a courtesy: the first question judges as before
+            self.log.warning("the drops record could not be warmed: %s", exc)
+            return
+        how: dict[str, int] = {}
+        with self._warming_lock:
+            self._warming = {"done": 0, "days": len(days)}
+        self.log.info("warming the drops record: %d days (the judged days %s)", len(days), self.kept_how)
+        try:
+            for day in days:
+                if self._stop.is_set():
+                    break
+                try:
+                    said = state.warm_drops_day(day, prices, shared)
+                except Exception as exc:  # noqa: BLE001 - a day that will not warm is judged at its question
+                    said = "not warmed"
+                    self.log.warning("%s could not be warmed: %s", day, exc)
+                how[said] = how.get(said, 0) + 1
+                with self._warming_lock:
+                    if self._warming is not None:
+                        self._warming["done"] += 1
+        finally:
+            with self._warming_lock:
+                done = self._warming["done"] if self._warming is not None else 0
+                self._warming = None
+                self.warmed = {"days": len(days), "done": done, "seconds": round(time.monotonic() - started, 1),
+                               "kept": self.kept_how, **how}
+        self.log.info("warmed the drops record: %s", self.warmed)
+
+    def drops_warming(self) -> dict[str, int] | None:
+        """How far the warming of the drops record is ({"done", "days"}), or None when none runs."""
+        with self._warming_lock:
+            return dict(self._warming) if self._warming is not None else None
+
+    def warming_said(self) -> str:
+        """"warming the drops record: 4 of 23 days" while it runs; "" otherwise."""
+        warming = self.drops_warming()
+        return warming_words(warming["done"], warming["days"]) if warming is not None else ""
 
     def wait_ready(self, seconds: float) -> bool:
         return self._ready.wait(max(0.0, seconds))
@@ -388,6 +508,9 @@ class World:
         if self._thread is not None:
             self._ready.wait(60)
             self._thread.join(timeout=5)
+        # ...and a day the warming is judging finishes before its copy goes (it stops at the next day).
+        if self._warm_thread is not None:
+            self._warm_thread.join(timeout=30)
         reader = getattr(state, "_reader", None)
         for closing in (getattr(reader, "close", None),):
             if closing is not None:
@@ -404,4 +527,5 @@ class World:
 
 
 __all__ = ["World", "StateCopy", "scratch_settings", "remove_abandoned", "PREFIX", "OWNER_FILE",
-           "SKIPPED_FOLDERS", "SKIPPED_SUFFIXES", "SKIPPED_MARKS", "TOP_UP_SECONDS", "APPEND_ONLY"]
+           "SKIPPED_FOLDERS", "SKIPPED_SUFFIXES", "SKIPPED_MARKS", "TOP_UP_SECONDS", "APPEND_ONLY",
+           "KEPT_CODE_FILE", "WARMING_DROPS", "keep_for_this_code", "warming_words"]

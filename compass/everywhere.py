@@ -223,6 +223,12 @@ NO_KILL_COUNTED_YET = "No kill has been counted yet, so there is no run to show.
 #: block 35, section 6: a plain coin pickup left the Drops tab's "from" cell empty where Karma said this) - said
 #: in place, never a blank.
 NOT_SAID_WHERE_FROM = "the feed does not say where it came from"
+#: The phone's drops answer while the door warms the drops record (block 43, section 4; his 248): it answers from the
+#: days that are ready and says which days it leaves out - never an answer that looks whole.  ``{done}`` of ``{days}``
+#: ("4 of 23 days"), ``{left}`` ("2 days"), ``{names}`` (the days, newest first: "2026-09-25 and 2026-09-24").  No
+#: comma of its own: with a list of three days and "and 2 more" it stays one sayable sentence (``mcp.words.problems``).
+DROPS_WARMING = ("Compass is still warming the drops record ({done} of {days} ready) and this answer leaves out {left} "
+                 "you asked for: {names}; ask again in a few minutes for all of them")
 #: ...and a species the game gives no name - ArcDPS's saved logs and the karma add-on name it
 #: only by a placeholder ("ch27033-5399"), and every other source was asked (THE GATE,
 #: tools/design-session/find_everywhere.py): it is said by its number, "species 27033".
@@ -1707,7 +1713,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
            "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
            "NOT_SINCE_WEEKLY_RESET", "READ_BEFORE_DAILY_RESET", "READ_BEFORE_WEEKLY_RESET", "NOT_COUNTED_YET",
-           "NOT_SAID_WHERE_FROM", "NO_PRICES_YET", "NO_PRICE_BEFORE", "NO_PRICES_BETWEEN", "DAILY_ONLY_HERE",
+           "NOT_SAID_WHERE_FROM", "DROPS_WARMING", "NO_PRICES_YET", "NO_PRICE_BEFORE", "NO_PRICES_BETWEEN", "DAILY_ONLY_HERE",
            "NAS_HISTORY_UNREAD", "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
            "NO_KILL_COUNTED_YET", "PICK_A_BUILD",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
