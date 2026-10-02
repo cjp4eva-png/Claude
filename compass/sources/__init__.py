@@ -24,7 +24,6 @@ from .arenanet import ENDPOINTS, ArenaNetSource, ClientProvider, arenanet_source
 from .blacklion import DisclosureOfOddsSource
 from .peu import PeuResearchSource
 from .estreya import EstreyaEventsSource
-from .gw2efficiency import CommerceBlacklistSource
 from .mysticcrafting import MysticCraftingSource
 from .wardrobe import WardrobeAnalyserSource
 from .wiki import DropRatesSource, GemStoreSource, SalvageRatesSource
@@ -53,7 +52,8 @@ WEB_SOURCE_CLASSES = (
     # The game's own catalogue first, then every thing's own page: the history
     # load asks for the names the catalogue and the wiki's list hold (block 13).
     GemStoreCatalogueSource, WikiGemStoreHistorySource,
-    CommerceBlacklistSource,
+    # gw2efficiency's commerce blacklist is retired (block 43, section 5): its copy of 10 September is read where it
+    # is (graph.loaders), never downloaded again - its package and repository are gone.
     PeuResearchSource, MapIconsSource, MapsWithoutTilesSource,
     # The rotations of the benchmark builds his bars match, read once per game build (rotation 1).
     SnowCrowsRotationsSource,
@@ -109,5 +109,5 @@ __all__ = [
     "DropRatesSource", "SalvageRatesSource", "WikiRequirementsSource", "WikiAcquisitionSource", "WikiPromotionsSource", "WikiEventsSource", "WikiMetasSource", "WikiUnlocksSource", "WikiRanksSource",
            "WikiAchievementPartsSource", "WikiSpotsSource", "LegendariesSource", "GemStoreSource", "DisclosureOfOddsSource",
     "GemStoreCatalogueSource", "WikiGemStoreHistorySource",
-    "CommerceBlacklistSource", "MapIconsSource", "MapsWithoutTilesSource", "SnowCrowsRotationsSource",
+    "MapIconsSource", "MapsWithoutTilesSource", "SnowCrowsRotationsSource",
 ]

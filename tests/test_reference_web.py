@@ -10,9 +10,7 @@ politeness and the gem-store change feed.
 from __future__ import annotations
 
 import gzip
-import io
 import json
-import tarfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -32,7 +30,6 @@ from compass.sources import source_names, web_source_names
 from compass.sources.arenanet import read_rows
 from compass.sources.blacklion import DisclosureOfOddsSource, split_sections
 from compass.sources.estreya import EstreyaEventsSource
-from compass.sources.gw2efficiency import BLACKLIST_MEMBER, CommerceBlacklistSource, parse_blacklist_js
 from compass.sources.wardrobe import WardrobeAnalyserSource
 from compass.sources.wiki import DropRatesSource, GemStoreSource, WikiClient, parse_gem_store_entries
 
@@ -440,64 +437,6 @@ class _RawStub(Stub):
     def to_response(self, url: str):  # type: ignore[override]
         from gw2api.transport import Headers, HTTPResponse
         return HTTPResponse(status=self.status, url=url, headers=Headers({}), body=self._raw)
-
-
-def package_tarball(js: str) -> bytes:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        data = js.encode()
-        info = tarfile.TarInfo(BLACKLIST_MEMBER)
-        info.size = len(data)
-        tar.addfile(info, io.BytesIO(data))
-    return buffer.getvalue()
-
-
-BLACKLIST_JS = "const X = [\n" + "".join(
-    f"    {{ id: {20000 + i}, name: 'Item {i}' }},\n" for i in range(30)) + "    { id: 99, name: 'O\\'Brien' },\n];\n"
-
-
-class CommerceBlacklistTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = temp_root()
-        self.transport = FakeTransport()
-        self.http, self.clock = http_for(self.transport)
-        self.source = CommerceBlacklistSource(self.http)
-
-    def serve(self, version: str, js: str) -> None:
-        self.transport.replace("registry.npmjs.org/@gw2efficiency/game-data/latest", [Stub(body={
-            "version": version, "dist": {"tarball": f"https://registry.npmjs.org/x/game-data-{version}.tgz"}})])
-        self.transport.handle(f"game-data-{version}.tgz", lambda call: _RawStub(package_tarball(js)))
-
-    def store(self) -> ReferenceStore:
-        return ReferenceStore(make_settings(self.root, urls={}), [self.source], clock=self.clock)
-
-    def test_the_js_module_is_parsed_including_escaped_quotes(self) -> None:
-        items = parse_blacklist_js(BLACKLIST_JS)
-        self.assertEqual(31, len(items))
-        self.assertEqual({"id": 99, "name": "O'Brien"}, items[-1])
-
-    def test_first_load_records_the_package_version(self) -> None:
-        self.serve("0.1.81", BLACKLIST_JS)
-        outcome = self.store().refresh("gw2efficiency-blacklist")
-        self.assertEqual("adopted", outcome.action, outcome.message)
-        self.assertEqual("0.1.81", outcome.version)
-        self.assertEqual(31, outcome.counts["items"])
-
-    def test_a_new_published_version_is_picked_up_weekly_and_adopted(self) -> None:
-        # It used to be pinned for ever (cadence 0) and held for review.  Under
-        # automation that is a list of untradable items that never updates
-        # again, and every new one would read as buyable.
-        self.serve("0.1.81", BLACKLIST_JS)
-        store = self.store()
-        store.refresh("gw2efficiency-blacklist")
-        self.serve("0.1.82", BLACKLIST_JS + "\n// { id: 1, name: 'x' }")
-        self.clock.advance(2 * 86400)
-        self.assertEqual("not_due", store.refresh("gw2efficiency-blacklist").action,
-                         "the published version is checked weekly, not daily")
-        self.clock.advance(6 * 86400)
-        outcome = store.refresh("gw2efficiency-blacklist")
-        self.assertEqual("adopted", outcome.action, outcome.message)
-        self.assertIn("items added: 1", "\n".join(outcome.changes))
 
 
 class AnUnknownVersionTests(unittest.TestCase):

@@ -112,14 +112,16 @@ KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-requirements", "wiki-acquisition", "wiki-promotions", "wiki-events", "wiki-spots",
     "wiki-metas", "wiki-unlocks", "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
-    "gw2efficiency-blacklist", "peu-research",
+    "peu-research",
     "map-icons", "maps-without-tiles", "snowcrows-rotations",
 )
 #: Sources Compass no longer loads: the refresh job's weekly gw2app-psna pull went in block 40 (section 5; the
-#: agents come from the wiki's own table on disk and the game's map data).  A settings file that still names one -
-#: in reference.web_sources, reference.urls or a per-source map - is read as before and the name passed over, never
-#: refused: a file copied from an older example must not stop a program at its next start.
-RETIRED_REFERENCE_SOURCES: tuple[str, ...] = ("gw2app-psna",)
+#: agents come from the wiki's own table on disk and the game's map data), and gw2efficiency's commerce blacklist in
+#: block 43 (section 5: its package and repository are gone; the copy of 10 September stays on disk and is read).  A
+#: settings file that still names one - in reference.web_sources, reference.urls or a per-source map - is read as
+#: before and the name passed over, never refused: a file copied from an older example must not stop a program at
+#: its next start.
+RETIRED_REFERENCE_SOURCES: tuple[str, ...] = ("gw2app-psna", "gw2efficiency-blacklist")
 #: The sources above that are downloaded from websites; ``reference.web_sources``
 #: says which of them to load.  Everything else in the list is copied from the
 #: hand-obtained files folder.
@@ -128,7 +130,7 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-promotions", "wiki-events", "wiki-spots", "wiki-metas", "wiki-unlocks",
     "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
-    "gw2efficiency-blacklist", "peu-research", "map-icons", "maps-without-tiles",
+    "peu-research", "map-icons", "maps-without-tiles",
     "snowcrows-rotations",
 )
 #: Black Box's combined drop archive, as it is published to the NAS.  Compass
@@ -576,7 +578,6 @@ OPTIONS: tuple[Option, ...] = (
            {"estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",
             "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
             "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds",
-            "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest",
             "gemstore-catalogue": "https://www.thatshaman.com/tools/gemstore/gemstore.json"},
            "Where each downloaded dataset comes from. Change one only if the site moves. "
            "Set one to an empty string to stop downloading it; a copy in the hand-obtained "

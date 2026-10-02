@@ -990,7 +990,12 @@ def _reference_cell(settings: Settings, now: _dt.datetime, refresh: Mapping[str,
     except Exception as exc:  # noqa: BLE001
         return Cell("reference", "Reference data", "cannot say",
                     f"the manifest is not readable ({exc.__class__.__name__})", problem=True)
-    entries = manifest.sources
+    # A retired source's entry is passed over (block 43, section 5: gw2efficiency's blacklist): the refresh job drops
+    # it from the manifest when it next opens it, and until then - or on a PC reading the mirror - it is no dataset
+    # that can ever be current again, as the refresh job's own rows already say (refresh.py).
+    from .pipeline import RETIRED
+
+    entries = {name: entry for name, entry in manifest.sources.items() if name not in RETIRED}
     behind = list(refresh.get("behind_the_update") or ())
     # Current and not behind.  A dataset behind the update is not current, and
     # the failed ones were already out of the "current" list: subtracting all of

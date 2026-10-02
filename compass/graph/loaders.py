@@ -32,8 +32,10 @@ class LookupError_(LookupError):
 
 
 #: The datasets whose versions the route search depends on (with the game build,
-#: the add-on database and the Pact Supply Network's schedule).
-VERSIONED = ("api-items", "api-recipes", "api-currencies", "gw2efficiency-blacklist")
+#: the add-on database and the Pact Supply Network's schedule).  gw2efficiency's
+#: commerce blacklist is not among them since block 43 (section 5): retired, its copy
+#: of 10 September is read as it is and never changes.
+VERSIONED = ("api-items", "api-recipes", "api-currencies")
 
 
 def manifest_versions(root: str | Path) -> dict[str, str]:
@@ -214,6 +216,10 @@ class ReferenceData:
                     if name:
                         mastery_names.append((name.lower(), mastery_id, index, f"{name} ({track} track, level {index + 1})"))
 
+        # gw2efficiency's commerce blacklist, as kept on 10 September: its source is retired (block 43, section 5 -
+        # the package and its repository are gone), so this copy is read as it is.  The game's own flags bind 423 of
+        # its 469 items already (Item.bound); the 46 others are on the trading post's price list, and only the
+        # list says they cannot really be listed.
         blacklist: set[int] = set()
         blacklist_file = root / "gw2efficiency-blacklist" / "commerce-blacklist.json"
         if blacklist_file.is_file():

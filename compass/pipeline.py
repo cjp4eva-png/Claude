@@ -55,7 +55,14 @@ RETIRED: frozenset[str] = frozenset({"psna", "wiki-pact-supply",
                                      # unpublished on 2026-09-14.  Compass builds the
                                      # legendary list itself now ("legendaries").  The old
                                      # copy stays on disk as a record of what it said.
-                                     "gw2efficiency-legendaries"})
+                                     "gw2efficiency-legendaries",
+                                     # ...and its commerce blacklist with it (block 43, section 5; his 257): the
+                                     # npm package and gw2efficiency's repository both answered 404 on 2 October
+                                     # (the block's one logged look-up), after 38 hourly failures from 1 October.
+                                     # Its copy of 10 September (469 items) stays on disk and IS read - the graph's
+                                     # blacklist, the 46 items the game's own flags do not bind - it is only never
+                                     # downloaded again.
+                                     "gw2efficiency-blacklist"})
 
 #: The three steps of a refresh, in the words whoever is watching would use.
 #: Said out loud while they run, because the fetch of one wiki source took
