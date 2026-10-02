@@ -40,7 +40,9 @@ Two things here make that possible:
   - ``drop``: the newest drop this window judged since it started, judged against his recorded
     unlock lists - keep when he has not unlocked what it unlocks, sell with what buyers pay otherwise;
   - ``warming``: only while the window warms up, the part it is on in its own words ("the plans") -
-    the add-on is patient while it is there (overlay 1b).
+    the add-on is patient while it is there (overlay 1b);
+  - ``ground`` (overlay 3): the map he is on, his saved trails of it in the game's metres - what the add-on
+    draws on the ground; null where the game does not run here.
 
 THE WORDS ARE THE PICTURE'S (prompts/mockups/overlay-picture/overlay-picture.html, approved 30 Sep
 15:1x): "keep: Mini Blue Guardian · a mini · not unlocked yet", "sell: Glob of Ectoplasm · 17s 19c".
@@ -647,6 +649,87 @@ def fetch_from_the_render_service(url: str) -> bytes | None:
     return HttpClient(timeout=15.0, throttle_seconds=1.0, max_attempts=2).get(url).body
 
 
+# ---------------------------------------------------------------- the ground (overlay 3) --
+#
+# THE GROUND PART (overlay 3, section 5; THE list item 186, his 183): what the add-on draws on the ground of the map
+# he is on, in the game's own metres - the frame it reads his place in (Mumble's x and z, y up) - so the add-on never
+# needs a map's rectangles:
+#
+#   "ground": {"map_id": 1288,
+#              "trails": [{"id", "name", "colour", "loop", "points": [[x, z], ...]}],   his saved trails of that map
+#              ...}
+#
+# A trail's points are continent pixels with no height (clicked on the map; Trail.read keeps two numbers), so a point
+# is [x, z]; a point that carries a third number - a height in the game's metres, which no trail has today (a walked
+# trail giving heights is a later block) - is [x, z, y]. Only the trails he shows on the map. Worked out again only when
+# the map or his trails file changes, and carried in every answer (the add-on asks with no question; the route takes
+# none): for his three trails on Domain of Kourna the part is about 0.8 KB.
+
+#: A metre kept to the millimetre, as the needle's target is.
+GROUND_DECIMALS = 3
+
+
+def file_stamp(path: Path) -> tuple[int, int] | None:
+    """A file's write time and size, to work a part out again only when it changed; None when it is not there."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def point_in_metres(point: Any, one_map: Any) -> list[float] | None:
+    """A trail's point (continent pixels, and a height in metres where it has one) as [x, z] or [x, z, y] in the
+    game's metres on its map; None for a point that is not numbers."""
+    try:
+        cx, cy = float(point[0]), float(point[1])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+    if not (math.isfinite(cx) and math.isfinite(cy)):
+        return None
+    x_m, z_m = target_in_metres(cx, cy, one_map)
+    said = [round(x_m, GROUND_DECIMALS), round(z_m, GROUND_DECIMALS)]
+    if len(point) > 2:
+        try:
+            y_m = float(point[2])
+        except (TypeError, ValueError):
+            y_m = math.nan
+        if math.isfinite(y_m):
+            said.append(round(y_m, GROUND_DECIMALS))
+    return said
+
+
+def trails_on_the_ground(rows: Iterable[Mapping[str, Any]], one_map: Any) -> list[dict[str, Any]]:
+    """His trails of one map - the rows of his trails file as written - in the game's metres: each with its id, name,
+    colour and whether it is a loop; only the ones shown on the map, and only lines (two points or more)."""
+    from .trails import Trail
+
+    said: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            trail = Trail.read(row)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if trail.map_id != int(one_map.id) or not trail.shown:
+            continue
+        points = [p for p in (point_in_metres(raw, one_map) for raw in row.get("points") or ()) if p is not None]
+        if len(points) < 2:
+            continue
+        said.append({"id": trail.id, "name": trail.name, "colour": trail.colour, "loop": bool(trail.loop),
+                     "points": points})
+    return said
+
+
+def his_trail_rows(state_dir: str | Path) -> list[Mapping[str, Any]]:
+    """The rows of his trails file as written (``compass.trails``'s file, read whole or from its newest whole copy)."""
+    from .trails import DIRNAME, FILENAME
+    from .wholefile import read_whole
+
+    read = read_whole(Path(state_dir) / DIRNAME / FILENAME, what="your trails")
+    raw = read.data if isinstance(read.data, dict) else {}
+    return [row for row in raw.get("trails") or () if isinstance(row, Mapping)]
+
+
 # ---------------------------------------------------------------- the feed --
 
 #: How often the feed is kept: the add-on asks once a second.
@@ -698,6 +781,8 @@ class Feed:
         self._run: dict[str, Any] | None = None
         self._projects: tuple[float, Any] = (0.0, None)
         self._warming = ""
+        self._ground_stamp: tuple[Any, ...] | None = None
+        self._ground_kept: dict[str, Any] | None = None
         self.kept_count = 0
         self.keep_ms: collections.deque[float] = collections.deque(maxlen=120)
 
@@ -788,6 +873,7 @@ class Feed:
         said["drop"] = self._newest_drop()
         said["icons"] = self._icons()
         said["rotation"] = rotation_for(self, character)
+        said["ground"] = self._ground(reading)
         with self._lock:
             self._kept = said
             self._kept_at = time.monotonic()
@@ -1010,6 +1096,26 @@ class Feed:
         return judge_drop(line, item_of=lambda i: items.get(int(i)), row_of=self._rows.get, account=graph.account,
                           index=index, tradable=tradable, buyers_pay=buyers_pay)
 
+    def _ground(self, reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        """The ground part (overlay 3, section 5): his saved trails of the map he is on, in the game's metres - worked
+        out again only when the map or his trails file changes; null where the game does not run here (no map)."""
+        if not reading or not reading.get("map_id"):
+            return None
+        from .maps.places import maps_on_disk
+
+        map_id = int(reading["map_id"])
+        settings = self.state.settings
+        state_dir = Path(settings.storage.state_directory)
+        from .trails import DIRNAME, FILENAME
+
+        stamp = (map_id, file_stamp(state_dir / DIRNAME / FILENAME))
+        if stamp != self._ground_stamp or self._ground_kept is None:
+            one_map = maps_on_disk(str(settings.reference.directory)).get(map_id)
+            trails = trails_on_the_ground(his_trail_rows(state_dir), one_map) if one_map is not None else []
+            self._ground_kept = {"map_id": map_id, "trails": trails}
+            self._ground_stamp = stamp
+        return dict(self._ground_kept)
+
     def _icons(self) -> dict[str, Any]:
         """Karmic Retribution's picture, for the "{KR}" of the run line."""
         study_of = getattr(self.state, "returns_study", None)
@@ -1039,4 +1145,5 @@ __all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "addon_not
            "waypoints", "target_in_metres", "run_of", "cell_words", "newest_kill", "local_midnight", "judge_drop",
            "unlock_answer", "coins", "UnlockRows", "Icons", "Feed", "KEEP_SECONDS", "ICON_PX", "NOT_AN_APPOINTMENT",
            "FESTIVALS", "NO_RUN_TO_SHOW", "KIND_WITH_ARTICLE", "fetch_from_the_render_service", "KR_ITEM_ID",
-           "FEED_MADE"]
+           "FEED_MADE", "GROUND_DECIMALS", "file_stamp", "point_in_metres", "trails_on_the_ground",
+           "his_trail_rows"]

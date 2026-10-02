@@ -738,7 +738,7 @@ class TheRoute(unittest.TestCase):
         said = self.get()
         self.assertEqual("open", said["compass"])
         self.assertEqual({"compass", "ready", "as_of", "character", "map_id", "run", "appointment", "kill", "drop",
-                          "icons", "rotation", "ms"}, set(said))
+                          "icons", "rotation", "ground", "ms"}, set(said))
         times = []
         for _ in range(20):
             started = time.perf_counter()
