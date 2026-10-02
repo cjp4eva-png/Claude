@@ -7631,7 +7631,7 @@ def history_payload(series: SeriesStore, history_root: Path | None, item_id: int
     section 4) - the recorder's series wherever it reaches, drawn solid, the history store's figures before it, drawn
     dashed, which source answers which part and the period each really covers, and, for a window with nothing in
     it, the sentence that says so.  gw2.app's price pages are read by nothing."""
-    from .history.over_time import covers_words, empty_words, price_over_time
+    from .history.over_time import covers_words, empty_words, price_over_time, unread_words
 
     reading = price_over_time(item_id, series=series, history_root=history_root, since=since, until=until, now=now,
                               kinds=kinds, opener=opener)
@@ -7650,6 +7650,9 @@ def history_payload(series: SeriesStore, history_root: Path | None, item_id: int
             "nothing": empty_words(reading),
             # Which source answers which part of the window, and the period each really covers.
             "covers": covers_words(reading),
+            # The older history on the NAS that could not be read now (a PC that only views), or "": the panel's
+            # source line says it too (block 42, section 1(a)).
+            "unread": unread_words(reading),
             "parts": [{"kind": part.kind, "sources": list(part.sources), "first": _utc(part.first),
                        "last": _utc(part.last), "points": part.points} for part in reading.parts],
             "said": reading.said}

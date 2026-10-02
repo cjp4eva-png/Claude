@@ -15,7 +15,8 @@ over time.  It joins the two records Compass keeps of its own, by one rule:
 
 A PC that only views holds the store's daily part alone, read one item's file at a time from the NAS mirror
 (``kinds=("daily",)`` and an ``opener``; block 41, section 5), and a window the hourly or minute figures would answer
-on DEDICATED-PC says so in its covers words.
+on DEDICATED-PC says so in its covers words - as does a window whose file the NAS could not give now (``Unread``;
+block 42, section 1(a)).
 
 gw2.app's price pages are read by nothing (block 41, sections 3 and 4).  Every reading says which source answers
 which part of the window and the period each really covers (``covers_words``), and a window with nothing in it says
@@ -57,6 +58,11 @@ NAMES = {"datawars2": "DataWars2", "gw2ei": "GW2EI"}
 FROM_THE_STORE = "from the history store's {grain} figure ({source})"
 
 
+class Unread(Exception):
+    """The opener could not reach where the store's file lies - on a PC that only views, the NAS not answering or the
+    mirror's folder not there (block 42, section 1(a)): not the same as an item the store holds no file of."""
+
+
 @dataclass(frozen=True)
 class Part:
     """One part of a window, one kind of figure: which source answers it and the period it really covers."""
@@ -86,6 +92,9 @@ class OverTime:
     said: list[str] = field(default_factory=list)
     #: A window the store's hourly or minute figures would answer drawn by the day: this PC holds the daily part alone.
     daily_only: bool = False
+    #: The store was asked and its file could not be read from where it lies (``Unread``): the history before the
+    #: recorder's first day is on the NAS, not read now - said in the covers words, never left silent.
+    unread: bool = False
 
     @property
     def points(self) -> list[dict[str, Any]]:
@@ -158,13 +167,20 @@ def _lines_of(raw: bytes, kind: str, item_id: int, said: list[str]) -> list[dict
 
 
 def _points(root: Path | None, item_id: int, kind: str, said: list[str],
-            opener: Callable[[Path], bytes | None] | None = None) -> list[dict[str, Any]]:
-    """One kind of the store's figures for the item, in order; none where the store holds no file of it."""
+            opener: Callable[[Path], bytes | None] | None = None,
+            unread: list[str] | None = None) -> list[dict[str, Any]]:
+    """One kind of the store's figures for the item, in order; none where the store holds no file of it - or where
+    the opener could not reach it (``unread`` gains the kind)."""
     if root is None:
         return []
     path = root / kind / f"{int(item_id)}.jsonl.gz"
     if opener is not None:
-        raw = opener(path)
+        try:
+            raw = opener(path)
+        except Unread:
+            if unread is not None:
+                unread.append(kind)
+            return []
         lines = _lines_of(raw, kind, item_id, said) if raw is not None else []
     elif path.is_file():
         lines = read(root, item_id, kind, said=said)
@@ -194,9 +210,10 @@ def price_over_time(item_id: int, *, series: Any, history_root: str | os.PathLik
     # the whole of it, and the store is not asked at all.
     reached = points[0].at if points else None
     root = Path(history_root) if history_root else None
+    unread: list[str] = []
     if reached is None or since is None or reached > since:
         low, high = since, (reached if reached is not None else until)
-        daily = _points(root, item_id, "daily", reading.said, opener) if "daily" in kinds else []
+        daily = _points(root, item_id, "daily", reading.said, opener, unread) if "daily" in kinds else []
         store = [p for p in daily if (low is None or p["t"] + STANDS["daily"] > low) and p["t"] < high]
         span = (until - since) if since is not None else None
         for kind, up_to in (("hourly", HOURLY_UP_TO), ("minute", MINUTE_UP_TO)):
@@ -205,7 +222,7 @@ def price_over_time(item_id: int, *, series: Any, history_root: str | os.PathLik
             if kind not in kinds:
                 reading.daily_only = reading.daily_only or bool(store)
                 continue
-            finer = [p for p in _points(root, item_id, kind, reading.said, opener)
+            finer = [p for p in _points(root, item_id, kind, reading.said, opener, unread)
                      if (low is None or p["t"] + STANDS[kind] > low) and p["t"] < high]
             if finer:
                 # The coarser figures give way wherever the finer ones stand, the one whose own day holds the first
@@ -219,6 +236,7 @@ def price_over_time(item_id: int, *, series: Any, history_root: str | os.PathLik
             if whole:
                 firsts.append(whole[0].at)
             reading.first_known = min(firsts) if firsts else None
+    reading.unread = bool(unread)
     reading.parts = _parts(reading)
     return reading
 
@@ -273,14 +291,31 @@ def covers_words(reading: OverTime) -> str:
 
         said.append(DAILY_ONLY_HERE.format(first=_when(reading.store[0]["t"], "daily"),
                                            last=_when(reading.store[-1]["t"], "daily")))
+    if reading.unread:
+        said.append(unread_words(reading))
     return " · ".join(said)
 
 
+def unread_words(reading: OverTime) -> str:
+    """"the history before 10 Sep 2026 lies on the NAS and could not be read now" - the store was asked and its file
+    could not be read (a PC that only views: the NAS not answering, or the mirror's folder not there), or "".
+
+    The day is the recorder's first in the window, in the chart's own words; with no recorder point in it, the window's
+    end - everything before it lies on the NAS (block 42, section 1(a))."""
+    if not reading.unread:
+        return ""
+    from ..everywhere import NAS_HISTORY_UNREAD
+
+    first = reading.recorder[0]["t"] if reading.recorder else reading.until
+    return NAS_HISTORY_UNREAD.format(day=_when(first, "daily"))
+
+
 def empty_words(reading: OverTime) -> str:
-    """What a window with nothing in it says, in place (compass/everywhere.py's sentences)."""
+    """What a window with nothing in it says, in place (compass/everywhere.py's sentences) - nothing, where the store
+    could not be read: the covers words say so, and "no prices" would claim what was never asked."""
     from ..everywhere import NO_PRICE_BEFORE, NO_PRICES_BETWEEN, NO_PRICES_YET
 
-    if not reading.empty:
+    if not reading.empty or reading.unread:
         return ""
     if reading.first_known is None:
         return NO_PRICES_YET
@@ -320,5 +355,5 @@ def held_from(reading: OverTime) -> _dt.datetime | None:
     return max(first, reading.since) if reading.since is not None else first
 
 
-__all__ = ["price_over_time", "OverTime", "Part", "covers_words", "empty_words", "mean", "held_from",
-           "MINUTE_UP_TO", "HOURLY_UP_TO", "FROM_THE_STORE", "STANDS"]
+__all__ = ["price_over_time", "OverTime", "Part", "Unread", "covers_words", "unread_words", "empty_words", "mean",
+           "held_from", "MINUTE_UP_TO", "HOURLY_UP_TO", "FROM_THE_STORE", "STANDS"]

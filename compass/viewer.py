@@ -102,17 +102,31 @@ def history_for_reading(settings: Any) -> tuple[Path, tuple[str, ...], Any]:
     On DEDICATED-PC its own state/market/history, every kind, read from the disk (opener None).  On a PC that only
     views, the mirror's copy of the daily part alone (the recorder publishes it; the hourly, minute and raw kinds stay
     on DEDICATED-PC), the one item's file read from the NAS when the chart asks for it - never copied to this PC:
-    4.84 GB - and through ``nas.look``, so a NAS that does not answer never holds a screen: the opener answers None
-    and the chart draws the recorder's series alone, under the band that says the NAS is not answering."""
+    4.84 GB - and through ``nas.look``, so a NAS that does not answer never holds a screen: the chart draws the
+    recorder's series alone.  An item the mirror holds no file of answers None; a file that could not be read - the NAS
+    not answering, or the mirror's folder not there at all - raises ``Unread``, and the chart's covers line says the
+    history before the recorder's first day lies on the NAS and could not be read now (block 42, section 1(a))."""
     if not is_viewer(settings):
         return Path(settings.storage.state_directory) / "market" / "history", ("daily", "hourly", "minute"), None
-    root = published_root(settings).joinpath("state", "market", "history")      # type: ignore[union-attr]
+    from .history.over_time import Unread
+
+    mirror: Path = published_root(settings)                                      # type: ignore[assignment]
+    root = mirror.joinpath("state", "market", "history")
+
+    def read_if_there(path: str) -> bytes | None:
+        if Path(path).is_file():
+            return Path(path).read_bytes()
+        if not mirror.is_dir():
+            # The mirror's own folder is not there (a drive letter not mapped): nothing on it could be read, which is
+            # not the same as an item the mirror holds no file of.
+            raise FileNotFoundError(2, "the mirror folder is not there", str(mirror))
+        return None
 
     def opener(path: Path) -> bytes | None:
         try:
-            return nas.look(path, lambda p: Path(p).read_bytes() if Path(p).is_file() else None)
-        except OSError:
-            return None
+            return nas.look(path, read_if_there)
+        except OSError as exc:
+            raise Unread(str(exc) or exc.__class__.__name__) from exc
 
     return root, ("daily",), opener
 

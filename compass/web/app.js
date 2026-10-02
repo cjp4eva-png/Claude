@@ -690,6 +690,13 @@ window.compassMarks = (function () {
       box.textContent = h.nothing || "";
       box.hidden = !h.nothing;
     }
+    // The older history on the NAS that could not be read now (a PC that only views) is said where the panel names
+    // its sources too, after the sources themselves (block 42, section 1(a)).
+    var source = document.getElementById("history-source");
+    if (source) {
+      if (source.dataset.sources === undefined) source.dataset.sources = source.textContent;
+      source.textContent = source.dataset.sources + (h.unread ? " · " + h.unread : "");
+    }
   }
   //: What the last drawing of the chart used, so the reading finds the point
   //  under the pointer with the very same scales (block 12, section 4).

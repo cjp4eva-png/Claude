@@ -239,6 +239,11 @@ NO_PRICES_BETWEEN = "No prices recorded between {since} and {until}."
 #: answer on DEDICATED-PC: this PC holds its daily part alone (``{first}`` and ``{last}``: the chart's own words for
 #: the period drawn by the day, "2 Sep 2026").
 DAILY_ONLY_HERE = "this PC holds the daily history only: {first} to {last} by the day (DEDICATED-PC holds it by the hour)"
+#: ...and, on a PC that only views (block 42, section 1(a); question 224), a window reaching before the recorder's first
+#: day when the history store's file could not be read from the NAS - the NAS not answering, or the mirror's folder not
+#: there - said in the chart's covers line and in the Item Prices panel's source line (``{day}``: the chart's own words
+#: for the recorder's first day in the window, "10 Sep 2026").
+NAS_HISTORY_UNREAD = "the history before {day} lies on the NAS and could not be read now"
 
 
 def no_time(meta: str = "", on_a_timer: bool = True) -> str:
@@ -280,7 +285,8 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, KEEPER_FIRST_ROUND,
                               NOT_SAID_WHERE_FROM,
                               NO_KILL_COUNTED_YET, KEEPER_NONE_NAMED, KEEPER_NONE_NAMED_CHECK,
-                              NO_PRICES_YET, NO_PRICE_BEFORE, NO_PRICES_BETWEEN, DAILY_ONLY_HERE)
+                              NO_PRICES_YET, NO_PRICE_BEFORE, NO_PRICES_BETWEEN, DAILY_ONLY_HERE,
+                              NAS_HISTORY_UNREAD)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1675,7 +1681,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
            "NOT_SINCE_WEEKLY_RESET", "READ_BEFORE_DAILY_RESET", "READ_BEFORE_WEEKLY_RESET", "NOT_COUNTED_YET",
            "NOT_SAID_WHERE_FROM", "NO_PRICES_YET", "NO_PRICE_BEFORE", "NO_PRICES_BETWEEN", "DAILY_ONLY_HERE",
-           "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
+           "NAS_HISTORY_UNREAD", "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
            "NO_KILL_COUNTED_YET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",

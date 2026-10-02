@@ -20,8 +20,8 @@ from pathlib import Path
 from unittest import mock
 
 from compass import nas
-from compass.everywhere import DAILY_ONLY_HERE
-from compass.history.over_time import covers_words, price_over_time
+from compass.everywhere import DAILY_ONLY_HERE, NAS_HISTORY_UNREAD, NO_PRICES_YET
+from compass.history.over_time import covers_words, empty_words, price_over_time, unread_words
 from compass.local_copy import PARTS
 from compass.published_parts import HISTORY_PUBLISHED, recorder_parts
 from compass.viewer import history_for_reading
@@ -119,6 +119,65 @@ class TheViewersReadingTests(unittest.TestCase):
                                       opener=opener)
         self.assertEqual([], reading.store)
         self.assertTrue(reading.recorder, "the recorder's series alone")
+        # ...and the chart says so in place (block 42, section 1(a); question 224).
+        self.assertTrue(reading.unread)
+        self.assertTrue(covers_words(reading).endswith(
+            " · the history before 10 Sep 2026 lies on the NAS and could not be read now"), covers_words(reading))
+
+    def test_a_mirror_folder_that_is_not_there_says_the_older_history_could_not_be_read(self) -> None:
+        """Block 42, section 1(a) (question 224; the block-41 check's T38): the viewer's mirror setting naming a folder
+        that does not exist - a drive letter not mapped - read at "all" and at a year: the recorder's series alone, and
+        the covers words, in the chart's period words, say the history before the recorder's first day lies on the NAS
+        and could not be read now.  An item the mirror holds no file of says nothing of the kind."""
+        gone = viewer_settings(self.root / "no-mirror-here", self.root / "viewer-gone")
+        root, kinds, opener = history_for_reading(gone)
+        said = NAS_HISTORY_UNREAD.format(day="10 Sep 2026")
+        for since in (None, NOW - _dt.timedelta(days=365)):
+            reading = price_over_time(ITEM, series=self.series, history_root=root, since=since, now=NOW, kinds=kinds,
+                                      opener=opener)
+            self.assertEqual([], reading.store)
+            self.assertTrue(reading.recorder)
+            self.assertEqual(said, unread_words(reading))
+            self.assertTrue(covers_words(reading).endswith(" · " + said), covers_words(reading))
+        # A window the recorder answers whole never asks the NAS: nothing to say.
+        day = price_over_time(ITEM, series=self.series, history_root=root, since=NOW - _dt.timedelta(days=1), now=NOW,
+                              kinds=kinds, opener=opener)
+        self.assertEqual(("", False), (unread_words(day), day.unread))
+        # The mirror there, the item's file not: an item the store holds no file of - no sentence.
+        there = viewer_settings(self.mirror, self.root / "viewer")
+        root, kinds, opener = history_for_reading(there)
+        other = price_over_time(ITEM + 1, series=self.series, history_root=root, since=None, now=NOW, kinds=kinds,
+                                opener=opener)
+        self.assertEqual(("", False), (unread_words(other), other.unread))
+        self.assertEqual(NO_PRICES_YET, empty_words(other))
+        # And with the mirror there the covers words are block 41's, the sentence nowhere.
+        whole = price_over_time(ITEM, series=self.series, history_root=root, since=None, now=NOW, kinds=kinds,
+                                opener=opener)
+        self.assertNotIn("could not be read", covers_words(whole))
+        self.assertTrue(covers_words(whole).startswith("the history store: "), covers_words(whole))
+
+    def test_the_chart_s_answer_carries_it_for_the_panel_s_source_line(self) -> None:
+        from compass.server import history_payload
+
+        gone = viewer_settings(self.root / "no-mirror-here", self.root / "viewer-gone")
+        root, kinds, opener = history_for_reading(gone)
+        payload = history_payload(self.series, root, ITEM, since=None, until=None, now=NOW, kinds=kinds, opener=opener)
+        said = NAS_HISTORY_UNREAD.format(day="10 Sep 2026")
+        self.assertEqual(said, payload["unread"])
+        self.assertTrue(payload["covers"].endswith(" · " + said), payload["covers"])
+        self.assertEqual("", payload["nothing"])
+        page = Path(__file__).resolve().parents[1] / "compass" / "web"
+        self.assertIn('id="history-source"', (page / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("h.unread", (page / "app.js").read_text(encoding="utf-8"))
+
+    def test_an_empty_window_whose_file_could_not_be_read_claims_no_absence(self) -> None:
+        gone = viewer_settings(self.root / "no-mirror-here", self.root / "viewer-gone")
+        root, kinds, opener = history_for_reading(gone)
+        reading = price_over_time(ITEM + 1, series=self.series, history_root=root, since=None, now=NOW, kinds=kinds,
+                                  opener=opener)
+        self.assertTrue(reading.empty and reading.unread)
+        self.assertEqual("", empty_words(reading), "never \"no prices\" for a file that was never read")
+        self.assertEqual(NAS_HISTORY_UNREAD.format(day="2 Oct 2026"), covers_words(reading))
 
     def test_the_window_on_a_viewer_asks_the_same(self) -> None:
         from compass.server import AppState
