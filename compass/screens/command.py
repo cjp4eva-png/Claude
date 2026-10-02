@@ -1212,11 +1212,15 @@ def vault_row(account: Any, which: str, judged: Any = None) -> dict[str, Any]:
         said.append("not yet: " + ", ".join(t for t in left if t))
     current = int(panel.get("meta_progress_current") or 0)
     complete = int(panel.get("meta_progress_complete") or 0)
+    meta = ""
     if complete:
         words = VAULT_META_DONE if current >= complete else VAULT_META
-        said.append(words.format(which=which, current=current, complete=complete))
+        meta = words.format(which=which, current=current, complete=complete)
+        said.append(meta)
+    # "left" and "meta": the row's own words, apart, for the phone to say the box's sentences (block 41, section 1f).
     return before_the_reset({"name": name, "state": f"{len(done)} of {len(objectives)} done",
-                             "ok": all_done(len(done), len(objectives)), "detail": " · ".join(said)}, judged)
+                             "ok": all_done(len(done), len(objectives)), "detail": " · ".join(said),
+                             "left": [t for t in left if t], "meta": meta}, judged)
 
 
 #: What an activity the API ticks says instead of a tick box.  A wing is many

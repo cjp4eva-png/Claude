@@ -150,7 +150,7 @@ class ThePhone(HisThreeReads, unittest.TestCase):
         self.assertIn("Yesterday's list: 1 world boss, great_jungle_wurm", bosses)
         self.assertNotIn("bosse.", bosses)
         vault = self.ask("2026-09-28T00:10:00", "wizard's vault")
-        self.assertIn("daily (yesterday's) 5 of 4", vault)
+        self.assertIn("Wizard's Vault, daily, yesterday's list: 5 of 5 done; the daily meta is done, 5 of 4", vault)
         # Counted, the box's own sentence since block 40 (section 6): none of the five made yet.
         self.assertTrue(self.ask("2026-09-28T00:40:00", "daily crafting").startswith("None made yet today: "))
         self.assertTrue(self.ask("2026-09-28T00:40:00", "world bosses").startswith("Done today: 0 world bosses"))

@@ -105,8 +105,9 @@ class TheMapChestsOf27September(unittest.TestCase):
             spoken = look._plain("wizard's vault", "")["spoken"]
         self.assertIn("Not logged in since the weekly reset", spoken)
         self.assertNotIn("daily reset", spoken, "logged in at 05:06, after the daily reset at 00:00")
-        self.assertIn("weekly (last week's) 2 of 8", spoken)
-        self.assertIn("daily 3 of 4", spoken)
+        # The checklist's own words since block 41 (section 1f), each track's list said as the list it is.
+        self.assertIn("Wizard's Vault, weekly, last week's list: 0 of 0 done; the weekly meta is 2 of 8", spoken)
+        self.assertIn("Wizard's Vault, daily: 0 of 0 done; the daily meta is 3 of 4", spoken)
 
     def test_nothing_saying_when_he_logged_in_changes_nothing(self) -> None:
         look = a_look({"account/mapchests": ["convergence"]})

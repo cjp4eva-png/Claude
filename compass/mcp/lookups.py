@@ -629,6 +629,8 @@ class LookUps:
         stale, account = self.before_the_reset(area)
         if area == "daily crafting" and not stale and not filter and readings and readings[0].found:
             spoken = [self._crafts_sentence(readings[0])]       # the box's own sentence (block 40, section 6)
+        if area == "wizard's vault" and not stale and not filter and any(r.found for r in readings):
+            spoken = _vault_sentences(readings, {})                # the checklist's own words (block 41, 1f)
         if stale:
             said = [sentence for sentence, _, _ in stale]
             older = {track: words_ for _, words_, track in stale}
@@ -636,7 +638,7 @@ class LookUps:
                      "the_list_is": words_} for sentence, words_, _ in stale] + [
                 {**r, "the_list_is": older[_track_of(r)]} if _track_of(r) in older else r for r in rows]
             if area == "wizard's vault":
-                spoken = said + [_vault_words(rows, older)]
+                spoken = said + _vault_sentences(readings, older)
             else:
                 words_ = older.get("", "")
                 spoken = said + [f"{words_[0].upper()}{words_[1:]} list: " + _plain_list_words(area, spoken[0])]
@@ -1543,15 +1545,37 @@ def _track_of(row: Mapping[str, Any]) -> str:
     return ""
 
 
-def _vault_words(rows: Sequence[Mapping[str, Any]], older: Mapping[str, str]) -> str:
-    """The Wizard's Vault's tracks, each stale one said as the list it is (block 34, section 9)."""
-    parts = []
+def _vault_sentences(readings: Sequence[Reading], older: Mapping[str, str]) -> list[str]:
+    """The Wizard's Vault in the checklist's own words (block 41, section 1f; the block-40 check's Finding 18): each
+    track's row as ``compass.screens.command.vault_row`` makes it for the checklist - "Wizard's Vault, daily: 2 of
+    5 done; the daily meta is 2 of 4", then what is not done yet, said the phone's way (three at most in one
+    breath); a track whose list is the day's or the week's before the reset says so and leaves its not-yet out."""
+    from types import SimpleNamespace
+
+    from ..screens.command import vault_row
+
+    panels = {}
+    for reading in readings:
+        track = str(reading.address or "").rsplit("/", 1)[-1]
+        if track in ("daily", "weekly") and reading.found and isinstance(reading.value, Mapping):
+            panels[f"wizardsvault_{track}"] = reading.value
+    account = SimpleNamespace(**{name: panels.get(name) for name in ("wizardsvault_daily", "wizardsvault_weekly")},
+                              area_observed=lambda area: area in panels)
+    said: list[str] = []
     for track in ("daily", "weekly"):
-        row = next((r for r in rows if r.get("section") == f"Wizard's Vault {track}"), None)
-        if row:
-            label = f"{track} ({older[track]})" if older.get(track) else track
-            parts.append(f"{label} {row['meta_progress']} of {row['meta_complete']}")
-    return "Wizard's Vault: " + (words.listed(parts) if parts else "no objectives on record")
+        if f"wizardsvault_{track}" not in panels:
+            continue
+        row = vault_row(account, track)
+        # "; " and never ", and ": a done meta says "done, 4 of 4", and three commas with an "and" read as a list
+        # longer than one breath (words.problems).
+        meta = f"; {row['meta']}" if row.get("meta") else ""
+        if older.get(track):
+            said.append(f"{row['name']}, {older[track]} list: {row['state']}{meta}")
+            continue
+        said.append(f"{row['name']}: {row['state']}{meta}")
+        if row.get("left"):
+            said.append("Not yet: " + words.listed(row["left"]))
+    return said or ["Wizard's Vault: no objectives on record"]
 
 
 def _plain_list_words(area: str, said: str) -> str:
