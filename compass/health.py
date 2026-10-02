@@ -438,6 +438,10 @@ def _cadence(jobs: Mapping[str, Any], name: str, shape: str, *, hourly: bool = F
     return shape if hourly else shape.format(m=minutes)
 
 
+#: The puller's row when its settings switch it off (market.gw2app_enabled false; block 41, section 3).
+SWITCHED_OFF = "switched off in the settings"
+
+
 def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
     state = _producers_state(settings)
     health, trouble = _read_json(state / "gw2app" / "health.json")
@@ -488,6 +492,10 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
         saying = ("Everything cached; checks again at " + when(due)) if due else \
                  "Everything cached; checking again within the hour"
         chip = Chip("idle")
+    if health.get("switched_off") and running is not None and not _too_quiet(health.get("written_at"), now):
+        # market.gw2app_enabled is false (block 41, section 3): the program waits, keeping the refresh job running.
+        return Row("puller", "gw2.app puller", Chip("off"), SWITCHED_OFF,
+                   [f"{int(cached.get('items') or 0):,} item pages kept · {_megabytes(running.memory_mb)}"])
     if running is None or _too_quiet(health.get("written_at"), now):
         trailing = (f"{int(health.get('requests') or 0):,} pages read · "
                     f"log stopped {when(health.get('written_at'))}")

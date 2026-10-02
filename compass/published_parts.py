@@ -289,10 +289,10 @@ def puller_parts(settings: Any, written: WrittenPages) -> list[Part]:
         # At start, one walk of the pages on this PC against what was published:
         # the first copy, or anything written after the last batch before a stop.
         # After that, only the pages written since.
-        # Never its old feeds folder: nothing reads a feed since block 40 (section 5), and its files stay where
-        # they are on this PC, unread.
+        # Never its old feeds folder (block 40, section 5) nor its old price folders (block 41, section 3):
+        # nothing reads them, and their files stay where they are on this PC and on the NAS, unread.
         Part("gw2app", lambda: tree(reference / "gw2app", "reference/gw2app", skip_files=(SOURCES,),
-                                    skip_dirs=("packs", "feeds")),
+                                    skip_dirs=("packs", "feeds", "prices", "hourly")),
              every=60.0, since=written.drain),
         # The same pages in 256 bundles, which a window on another PC reads: on a lane
         # of their own, so they never wait behind the first copy of the pages.
@@ -303,9 +303,16 @@ def puller_parts(settings: Any, written: WrittenPages) -> list[Part]:
         # the first copy of 74,000 pages.
         Part("gw2app-summary", lambda: one(reference / "gw2app" / SOURCES, f"reference/gw2app/{SOURCES}"),
              yields=False, every=60.0),
-        Part("puller-health", lambda: one(state / "gw2app" / "health.json", "state/gw2app/health.json"),
-             yields=False, every=60.0),
+        puller_health_part(settings),
     ]
+
+
+def puller_health_part(settings: Any) -> Part:
+    """The puller's health file, for the health window on another PC - also all a puller switched off in the
+    settings publishes (block 41, section 3)."""
+    state = Path(settings.storage.state_directory)
+    return Part("puller-health", lambda: one(state / "gw2app" / "health.json", "state/gw2app/health.json"),
+                yields=False, every=60.0)
 
 
 def start_publishing(settings: Any, program: str, parts: list[Part], *, log: Any,

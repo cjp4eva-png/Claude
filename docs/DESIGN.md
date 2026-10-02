@@ -1065,7 +1065,7 @@ reads `%` as a format code, so the help string escapes it.
 **Puller.** `Gw2AppPuller` owns one queue: `next_task` serves a due feed
 first (`FEEDS`, cadence per feed), else the next item task from `build_plan`
 (held/watched incl. the chest and the statuette first, then tradable, then
-the rest; per item `prices` -> `hourly` (first group only) -> `item`), skipping
+the rest; per item its `item` page - the `prices` and `hourly` lanes went in block 41, section 3), skipping
 what the cache already holds (`_done` sets scanned from the folders at start;
 `DAILY_ITEMS` refresh daily).  `step` makes one request through its own
 `HttpClient` (throttle = 1/rate, no internal retries): 404/400/410 are
@@ -1075,8 +1075,9 @@ compact JSON with the envelope; price history as gzip columns with a
 `table` line naming it third-party-derived; feeds with their name.  Health
 under `state/gw2app/health.json` (requests, rate over the filled window,
 errors, cached counts, queue, ETA); progress in `progress.json`.  The
-recorder starts it as a daemon thread in `run_forever` when
-`market.gw2app_enabled`, and stops it with the same event.
+puller is its own program (`python -m compass gw2app run`, beside which it keeps the
+refresh job running); with `market.gw2app_enabled` false it pulls nothing and its
+health file says `switched_off` (block 41, section 3).
 
 **Consumers.** `Gw2AppData` reads one page at a time (`page(item_id)`),
 never the whole cache: `guaranteed_contents` / `rotating_item` (the chest's

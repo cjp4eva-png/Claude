@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as _dt
-import gzip
 import json
 import threading
 import unittest
@@ -59,9 +58,10 @@ class PullerTests(unittest.TestCase):
         self.transport.handle("/items/", lambda c: Stub(body={"item": {"id": int(c.url.split("/items/")[1].split("?")[0])},
                                                               "acquisitionMethods": [], "usedIn": []}))
 
-    def test_held_items_prices_page_and_hourly_then_tradable_then_the_rest(self) -> None:
+    def test_held_items_then_tradable_then_the_rest_a_page_each(self) -> None:
         """No feed is pulled since block 40 (section 5; THE list item 178): the game's own data answers each of
-        them; the pages, their histories and their re-read at a game update stay."""
+        them.  No price history since block 41 (section 3; his 162): an item's price over time is Compass's own
+        history store and the recorder's series.  The pages and their re-read at a game update stay."""
         self.assertEqual({}, FEEDS)
         puller, clock = puller_for(self.root, self.transport, priority=[5], tradable=[5, 7], everything=[3, 5, 7])
         done = []
@@ -70,20 +70,19 @@ class PullerTests(unittest.TestCase):
             if task is None:
                 break
             done.append((task.kind, task.key))
-        self.assertEqual([("prices", "5"), ("hourly", "5"), ("item", "5"), ("prices", "7"), ("item", "7"), ("item", "3")],
-                         done, "no feed first: the queue starts with what he holds")
+        self.assertEqual([("item", "5"), ("item", "7"), ("item", "3")],
+                         done, "no feed first: the queue starts with what he holds, a page each")
         self.assertEqual([], [call.url for call in self.transport.calls_to("gw2.app") if "/items/" not in call.url],
-                         "not one request to anything but the item pages and their histories")
+                         "not one request to anything but the item pages")
+        self.assertEqual([], [call.url for call in self.transport.calls_to("gw2.app") if "/prices" in call.url],
+                         "and not one for a price history, though gw2.app would answer it")
         page = json.loads(puller.item_path(7).read_text(encoding="utf-8"))
         self.assertEqual(("gw2app", "curated"), (page["source"], page["confidence"]))
         self.assertTrue(page["request_id"] and page["fetched_at"])
-        with gzip.open(puller.prices_path(5), "rt", encoding="utf-8") as handle:
-            history = json.load(handle)
-        self.assertIn("third-party-derived", history["table"])
-        self.assertEqual(3, history["points"])
-        self.assertEqual([100, 101, 102], history["columns"]["buy_price"])
+        self.assertFalse((puller.root / "prices").exists() or (puller.root / "hourly").exists(),
+                         "no price file written")
         health = puller.health_payload()
-        self.assertEqual({"items": 3, "prices": 2, "hourly": 1}, health["cached"], "no feed is counted")
+        self.assertEqual({"items": 3}, health["cached"], "the item pages alone are counted")
         self.assertEqual(0, health["errors"])
 
     def test_nothing_cached_is_fetched_twice_and_a_restart_resumes(self) -> None:
@@ -96,7 +95,7 @@ class PullerTests(unittest.TestCase):
         self.assertEqual(first, len(self.transport.calls_to("gw2.app")))
 
     def test_a_429_backs_off_at_once_and_keeps_the_task(self) -> None:
-        self.transport.queue("/items/9/prices", [Stub(status=429, body="slow down")])
+        self.transport.queue("/items/9?", [Stub(status=429, body="slow down")])
         puller, clock = puller_for(self.root, self.transport, tradable=[9], everything=[9])
         for _ in FEEDS:
             puller.step()
@@ -106,8 +105,8 @@ class PullerTests(unittest.TestCase):
         self.assertIsNone(puller.step(), "still backing off")
         clock.advance(31)
         task = puller.step()
-        self.assertEqual(("prices", "9"), (task.kind, task.key), "the same task, retried after the backoff")
-        self.assertTrue(puller.prices_path(9).is_file())
+        self.assertEqual(("item", "9"), (task.kind, task.key), "the same task, retried after the backoff")
+        self.assertTrue(puller.item_path(9).is_file())
 
     def test_a_404_is_recorded_as_missing_and_skipped(self) -> None:
         self.transport.queue("/items/11?", [Stub(status=404, body="no such item")])

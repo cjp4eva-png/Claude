@@ -494,9 +494,11 @@ OPTIONS: tuple[Option, ...] = (
            "one, including any added later; list them to pin the set, and then a name added to "
            "the code will not load until you add it here too."),
     Option("market.gw2app_enabled", YESNO, True,
-           "Run the gw2.app puller beside the recorder: a background queue that slowly copies "
-           "price history back to 2014, every item's acquisition and use lists, and the daily feeds "
-           "into reference/gw2app. It never blocks the recorder; the graph uses whatever has arrived."),
+           "Run the gw2.app puller: its own program, a slow background queue that copies each item's "
+           "acquisition and use page from gw2.app into reference/gw2app, once, and again after each game "
+           "update. false: that program pulls nothing and the health window says \"switched off in the "
+           "settings\"; it still keeps the refresh job running. No price history comes from gw2.app: an "
+           "item's prices over time are Compass's own history store and the recorder's series."),
     Option("market.gw2app_rate_per_second", NUMBER, 1.5,
            "How many requests a second the gw2.app puller may make. The site is one person's "
            "project: keep this between 1 and 2. It backs off on its own when the site says so."),

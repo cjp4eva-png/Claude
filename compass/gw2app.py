@@ -1,6 +1,10 @@
 """The gw2.app puller: a background job that copies, slowly, what gw2.app knows
-and the reference store lacks - price history back to 2014, every item's
-acquisition and use lists (its small daily feeds went in block 40: the game's own data answers them).
+and the reference store lacks - every item's acquisition and use lists, its item
+pages, once, and again after each game update.  Its small daily feeds went in block
+40 (the game's own data answers them) and its price histories in block 41 (section 3;
+his 162): an item's price over time is Compass's own history store and the recorder's
+series, never a gw2.app page.  The price files it cached stay where they are on disk,
+read by nothing.
 
 gw2.app is one person's project with its own rate limiting and no published
 terms, so everything goes through this one queue: about one to two requests
@@ -10,15 +14,15 @@ runs beside the market recorder in its own thread and never blocks it; the
 graph uses whatever has arrived and treats the rest as "not pulled yet".
 
 Order of work: items the account holds or watches first, then every tradable
-item, then every remaining item; within a group the price history, then the
-item page (and, for the first group only, a once-off hourly history of the
-last days to check against the recorder).  A full pass is sized to finish
-within about a day; after a game update every page is read again.
+item, then every remaining item - one item page each.  A full pass is sized to
+finish within about a day; after a game update every page is read again.
 
 Every record carries ``source: gw2app``, ``confidence: curated``,
-``fetched_at`` and the request id.  Price history is a **third-party-derived
-table** kept apart from the recorder's own snapshots (external-data spec
-§3.9): different files, different envelope, never merged.
+``fetched_at`` and the request id.
+
+``market.gw2app_enabled`` false: the puller's program pulls nothing - its health
+file says it is switched off in the settings - while it still keeps the refresh job
+running (block 41, section 3).
 """
 
 from __future__ import annotations
@@ -45,8 +49,6 @@ from . import shared
 from .http import HttpClient, HttpError
 
 BASE_URL = "https://gw2.app/api/v1"
-HISTORY_START = 1388534400            # 2014-01-01: the earliest day gw2.app's history reaches
-HOURLY_DAYS = 4
 #: The small feeds: name -> (path, cadence in days).  None since block 40 (section 5; THE list item 178, his "we
 #: need to keep things internal as much as possible WHERE possible"): the ten daily and five weekly feeds this table
 #: pulled each have the game's own answer on disk - the achievement categories (the fractals, the raid bounties, the
@@ -81,7 +83,7 @@ LAST_BUILD_FILE = ("refresh", "last-build.json")
 
 @dataclass(frozen=True)
 class Task:
-    kind: str          # feed | prices | hourly | item
+    kind: str          # feed | item  (the price and hourly lanes went in block 41, section 3)
     key: str           # feed name or item id
     url: str
     target: Path
@@ -225,7 +227,10 @@ class Gw2AppPuller:
         #: "preparing the re-read for build 207318", "bundling 74,175 pages".
         #: Empty between jobs, when the queue itself is what there is to say.
         self.doing = ""
-        self._done: dict[str, set[int]] = {kind: self._scan(kind) for kind in ("prices", "hourly", "items")}
+        #: market.gw2app_enabled is false: this program pulls nothing and says so (block 41, section 3).
+        self.switched_off = False
+        # The item pages it holds; the price files it once cached are read by nothing since block 41 (section 3).
+        self._done: dict[str, set[int]] = {"items": self._scan("items")}
         self._plan: list[Task] = []
         self._plan_built_at: float | None = None
         self._lock = threading.Lock()
@@ -335,9 +340,6 @@ class Gw2AppPuller:
     def item_path(self, item_id: int) -> Path:
         return self._dir("items") / f"{int(item_id)}.json"
 
-    def prices_path(self, item_id: int, hourly: bool = False) -> Path:
-        return self._dir("hourly" if hourly else "prices") / f"{int(item_id)}.json.gz"
-
     def _feed_due(self, name: str) -> bool:
         path, cadence = FEEDS[name]
         document = self.read(self.feed_path(name))
@@ -353,12 +355,10 @@ class Gw2AppPuller:
             return fetched is None or (self.clock.now() - fetched).total_seconds() >= 86400 - 60
         return item_id not in self._done["items"]
 
-    def _prices_due(self, item_id: int) -> bool:
-        return item_id not in self._done["prices"]
-
     def build_plan(self) -> list[Task]:
-        """The queue in order of work: held/watched, tradable, the rest; prices then page."""
-        now = int(self.clock.now().timestamp())
+        """The queue in order of work: held/watched, tradable, the rest - an item page each.  No price history and
+        no hourly overlap any more (block 41, section 3; his 162): Compass's own history store answers an item's
+        price over time."""
         tradable = set(int(i) for i in self.tradable_ids())
         everything = [int(i) for i in self.item_ids()]
         # The chest (its page names the rotating item) and the statuette (its page holds the
@@ -366,21 +366,14 @@ class Gw2AppPuller:
         special = [i for i in (*DAILY_ITEMS, BLACK_LION_STATUETTE) if i in set(everything)]
         priority = special + [int(i) for i in self.priority_ids()]
         seen: set[int] = set()
-        groups: list[tuple[str, list[int], bool]] = [
-            ("held or watched", [i for i in priority if not (i in seen or seen.add(i))], True),
-            ("tradable", [i for i in sorted(tradable) if not (i in seen or seen.add(i))], False),
-            ("remaining", [i for i in everything if not (i in seen or seen.add(i))], False),
+        groups: list[tuple[str, list[int]]] = [
+            ("held or watched", [i for i in priority if not (i in seen or seen.add(i))]),
+            ("tradable", [i for i in sorted(tradable) if not (i in seen or seen.add(i))]),
+            ("remaining", [i for i in everything if not (i in seen or seen.add(i))]),
         ]
         plan: list[Task] = []
-        for _, ids, with_hourly in groups:
+        for _, ids in groups:
             for item_id in ids:
-                if item_id in tradable and self._prices_due(item_id):
-                    plan.append(Task("prices", str(item_id), f"{self.base_url}/items/{item_id}/prices?from={HISTORY_START}&to={now}",
-                                     self.prices_path(item_id)))
-                if with_hourly and item_id in tradable and item_id not in self._done["hourly"]:
-                    plan.append(Task("hourly", str(item_id),
-                                     f"{self.base_url}/items/{item_id}/prices?from={now - HOURLY_DAYS * 86400}&to={now}&resolution=hourly",
-                                     self.prices_path(item_id, hourly=True)))
                 if self._item_due(item_id):
                     plan.append(Task("item", str(item_id), f"{self.base_url}/items/{item_id}?lang=en", self.item_path(item_id)))
         self._plan = plan
@@ -603,9 +596,6 @@ class Gw2AppPuller:
             if task.kind == "item" and int(task.key) in self._done["items"] and int(task.key) not in DAILY_ITEMS:
                 self._plan.pop(0)
                 continue
-            if task.kind in ("prices", "hourly") and int(task.key) in self._done[task.kind]:
-                self._plan.pop(0)
-                continue
             return task
         return None
 
@@ -689,29 +679,15 @@ class Gw2AppPuller:
         self.progress.recent = [s for s in self.progress.recent if stamp - s < 300] + [stamp]
 
     def _mark_done(self, task: Task) -> None:
-        if task.kind in ("prices", "hourly", "item") and task.key.isdigit():
-            self._done["items" if task.kind == "item" else task.kind].add(int(task.key))
+        if task.kind == "item" and task.key.isdigit():
+            self._done["items"].add(int(task.key))
         if task.kind == "item" and task.key.isdigit():
             self._reread_finished(int(task.key))
         if self._plan and self._plan[0] is task:
             self._plan.pop(0)
 
     def _store(self, task: Task, request_id: str, data: Any) -> None:
-        if task.kind in ("prices", "hourly"):
-            points = data.get("prices") if isinstance(data, dict) else None
-            columns = {"date": [], "buy_price": [], "buy_count": [], "sell_price": [], "sell_count": []}
-            for point in points or []:
-                if not isinstance(point, dict):
-                    continue
-                for column in columns:
-                    columns[column].append(point.get(column))
-            document = self._envelope(task.url, request_id, None, item_id=int(task.key), resolution=str((data or {}).get("resolution") or "daily"),
-                                      window={"from": (data or {}).get("from"), "to": (data or {}).get("to")},
-                                      table="third-party-derived price history (gw2.app); never merged with the recorder's snapshots",
-                                      points=len(columns["date"]), columns=columns)
-            document.pop("data", None)
-            self._write(task.target, document)
-        elif task.kind == "item":
+        if task.kind == "item":
             self._write(task.target, self._envelope(task.url, request_id, data, item_id=int(task.key)))
         else:
             self._write(task.target, self._envelope(task.url, request_id, data, feed=task.key))
@@ -804,9 +780,8 @@ class Gw2AppPuller:
         from .leftovers import remove_leftovers
 
         try:
-            return remove_leftovers([self.state_dir, *(self._dir(kind) for kind in
-                                                       ("feeds", "items", "prices", "hourly"))],
-                                    log=self.log)
+            # Only where it still writes: its item pages (the feeds went in block 40, the price files in 41).
+            return remove_leftovers([self.state_dir, self._dir("items")], log=self.log)
         except Exception as exc:  # noqa: BLE001 - tidying up is never why the puller does not start
             self.log.warning("could not look for leftovers: %s", exc)
             return []
@@ -905,7 +880,8 @@ class Gw2AppPuller:
             "requests_per_second_last_5_min": round(rate, 3),
             "memory_mb": round(working_set_mb() or 0.0, 1) or None,
             "backoff_until": self.progress.backoff_until,
-            "cached": {"items": len(self._done["items"]), "prices": len(self._done["prices"]), "hourly": len(self._done["hourly"])},
+            # Its item pages alone (block 41, section 3): it pulls no price history any more.
+            "cached": {"items": len(self._done["items"])},
             "missing": {k: len(set(v)) for k, v in self.progress.missing.items()},
             "queued": remaining,
             "re_read": self._reread_note(),
@@ -919,6 +895,7 @@ class Gw2AppPuller:
             # start-up work runs: "reading its cache", "preparing the re-read for
             # build 207318", "bundling 74,175 pages" (block 9, section 3).
             "doing": self.doing,
+            "switched_off": self.switched_off,
             "cache": str(self.root),
             "cannot_write": TROUBLES.to_health(),
             "log_lines_lost": lost_log_lines(),
@@ -962,6 +939,29 @@ class Gw2AppPuller:
         pages = len(self._done["items"])
         with self._beating(BUNDLING.format(pages=f"{pages:,}")):
             self.packs.save_if_due()
+
+    def wait_switched_off(self, stop: threading.Event) -> None:
+        """market.gw2app_enabled is false (block 41, section 3): nothing is pulled - no page, no Peu - and the program
+        stays only to keep the refresh job running.  Its health file says it is switched off in the settings, written
+        every minute and published as ever, so the health window on either PC says so, never "frozen"."""
+        from .published_parts import puller_health_part, start_publishing
+
+        self.switched_off = True
+        if not self.progress.started_at:
+            self.progress.started_at = self.clock.now().isoformat()
+        self.write_health(save_lanes=False)
+        try:
+            self.publishing = start_publishing(self.settings, "puller", [puller_health_part(self.settings)],
+                                               log=self.log)
+        except Exception as exc:  # noqa: BLE001 - publishing is never why it does not wait
+            self.log.warning("publishing not started %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
+        try:
+            while not self.clock.wait(60.0, stop):
+                self.write_health(save_lanes=False)
+        finally:
+            if self.publishing is not None:
+                self.publishing.stop()
+            self.write_health(save_lanes=False)
 
     def write_ended(self, reason: str) -> None:
         """The last words in the health file: "ended: <reason>", and when."""

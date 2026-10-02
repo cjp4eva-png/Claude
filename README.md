@@ -394,7 +394,7 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `gw2app_enabled` | `true` | Run the gw2.app puller beside the recorder: a background queue that slowly copies price history back to 2014, every item's acquisition and use lists, and the daily feeds into reference/gw2app. It never blocks the recorder; the graph uses whatever has arrived. |
+| `gw2app_enabled` | `true` | Run the gw2.app puller: its own program, a slow background queue that copies each item's acquisition and use page from gw2.app into reference/gw2app, once, and again after each game update. false: that program pulls nothing and the health window says "switched off in the settings"; it still keeps the refresh job running. No price history comes from gw2.app: an item's prices over time are Compass's own history store and the recorder's series. |
 | `gw2app_rate_per_second` | `1.5` | How many requests a second the gw2.app puller may make. The site is one person's project: keep this between 1 and 2. It backs off on its own when the site says so. |
 | `prices_interval_minutes` | `5` | How often to snapshot the best buy and sell price of every tradable item (about 27,000 items, 135 requests). Five minutes is comfortable within the rate limit; going below two starts to crowd out the other jobs. |
 | `listings_interval_minutes` | `60` | How often to snapshot the full order book (every buy and sell tier) of every tradable item. Heavier per item than prices, and the biggest use of disk. Hourly was chosen so a year fits comfortably on the NAS; check 'python -m compass market status' after a week and adjust. |
@@ -1558,24 +1558,30 @@ for a scheduled task. A second copy exits at once with one line in the log.
 The cache is the resume point: stopping and starting costs only the time it
 was not running.
 
-gw2.app holds data the reference store lacks: daily prices back to 2014,
-every item's acquisition and use lists (vendors with their own waypoints,
-guaranteed container contents, Mystic Forge expectations, Wizard's Vault
-prices), and a set of small daily feeds. The site is one person's project
-with its own rate limiting and no published terms, so **all pulling goes
-through one background job** inside `python -m compass market run`:
+gw2.app holds data the reference store lacks: every item's acquisition and
+use lists (vendors with their own waypoints, guaranteed container contents,
+Mystic Forge expectations, Wizard's Vault prices). The site is one person's
+project with its own rate limiting and no published terms, so **all pulling
+goes through this one background program**:
 
 - about one and a half requests a second (`market.gw2app_rate_per_second`),
   backing off at once on a 429 or any 5xx, resuming where it left off, never
   re-fetching what is cached; it never blocks the recorder;
-- order of work: the items you hold or watch first, then every tradable
-  item, then the rest - per item the price history, then the page, and for
-  the first group a once-off hourly history to check against the recorder;
-  the fifteen feeds on their own cadence; a full pass is sized for about a day;
+- what it pulls: each item's page, once - the items you hold or watch first,
+  then every tradable item, then the rest - and every page again after a
+  game update, because the pages change with the game; a full pass is sized
+  for about a day;
+- what it never pulls again: prices. An item's price over time is Compass's
+  own - the price history store on DEDICATED-PC (see "The price history
+  store" above) and the recorder's own series. The price files it pulled
+  before, under `reference/gw2app/prices` and `reference/gw2app/hourly`, stay
+  on the disk and nothing reads them; its small daily feeds went the same way
+  earlier;
+- with `market.gw2app_enabled` set to false the program pulls nothing and
+  the health window's row says "switched off in the settings"; it still
+  keeps the refresh job running;
 - every record carries source `gw2app`, confidence `curated`, when it was
-  fetched and the request id, under `reference/gw2app/`. The price history is
-  a separate third-party-derived table, never merged with the recorder's own
-  snapshots.
+  fetched and the request id, under `reference/gw2app/`.
 
     python -m compass gw2app        what has arrived, the request rate, errors, the backoff
 

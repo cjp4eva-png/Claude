@@ -608,14 +608,26 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
         plan_ids=lambda: sorted(_plan_item_ids(args)),
     )
     LAST_WORDS.append(puller.write_ended)
-    print(f"{OK} Pulling gw2.app into {puller.root} at up to "
-          f"{settings.market.gw2app_rate_per_second:g} requests a second. Press Ctrl+C to stop.")
     stop = threading.Event()
     # The refresh job rides with this one rather than having a scheduled task of
     # its own.  Its own process, its own lock: this only ever starts it.
     keeper = threading.Thread(target=_keep_the_refresh_job_running, args=(settings, stop),
                               name="compass-refresh-keeper", daemon=True)
     keeper.start()
+    if not settings.market.gw2app_enabled:
+        # The setting means what it says (block 41, section 3): nothing is pulled, no Peu lane, the refresh job
+        # still kept running, and the health file says so while the program waits.
+        log.info("gw2app puller switched off in the settings %s",
+                 fields(setting="market.gw2app_enabled", note="nothing is pulled; the refresh job is still kept running"))
+        print(f"{INFO} The gw2.app puller is switched off in the settings (market.gw2app_enabled is false): nothing "
+              f"is pulled. The refresh job is still kept running. Press Ctrl+C to stop.")
+        try:
+            puller.wait_switched_off(stop)
+        except KeyboardInterrupt:
+            stop.set()
+        return 0
+    print(f"{OK} Pulling gw2.app into {puller.root} at up to "
+          f"{settings.market.gw2app_rate_per_second:g} requests a second. Press Ctrl+C to stop.")
     # And the Peu Research Center lane, beside the gw2.app one: a different site
     # at a different pace, one request every two seconds, in the same process so
     # that one background program answers for all the slow fetching.
@@ -1091,14 +1103,16 @@ def cmd_gw2app(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     health = read_gw2app_health(settings)
     if health is None:
-        print(f"{INFO} The gw2.app puller has not reported yet (it runs inside 'python -m compass market run').")
+        print(f"{INFO} The gw2.app puller has not reported yet (it runs as its own program: "
+              f"'python -m compass gw2app run').")
         return 0
     cached = health.get("cached", {})
     print(f"gw2.app puller  (cache: {health.get('cache')})")
     print(f"  started {_when(health.get('started_at'))}  |  last reported {_when(health.get('written_at'))}")
-    # No feed is counted since block 40 (section 5): the puller pulls none.
-    print(f"  arrived: item pages {cached.get('items', 0):,}, price histories {cached.get('prices', 0):,}, "
-          f"hourly overlaps {cached.get('hourly', 0):,}")
+    if health.get("switched_off"):
+        print(f"{INFO} switched off in the settings (market.gw2app_enabled is false): nothing is pulled")
+    # Its item pages alone: no feed since block 40 (section 5), no price history since block 41 (section 3).
+    print(f"  arrived: item pages {cached.get('items', 0):,}")
     print(f"  requests {health.get('requests', 0):,} in total, {health.get('requests_per_second_last_5_min', 0):.2f} a second over the last 5 minutes"
           + (f", using {health['memory_mb']:,.0f} MB" if health.get("memory_mb") else ""))
     print(f"  queued {counted(health.get('queued', 0), 'request')}, about {health.get('eta_hours', 0):.1f} h at that rate; passes finished {health.get('passes', 0)}")
@@ -3199,7 +3213,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_value)
     # Its own process since 2026-09-11: the recorder does ArenaNet fetches and the
     # price series, nothing else.  Bare "gw2app" still reports, as it always did.
-    gw2app = sub.add_parser("gw2app", help="the gw2.app puller: its own process for price history and item facts")
+    gw2app = sub.add_parser("gw2app", help="the gw2.app puller: its own process for the item pages")
     gw2app.set_defaults(func=cmd_gw2app)
     gw2app_sub = gw2app.add_subparsers(dest="gw2app_command")
     p = gw2app_sub.add_parser("run", help="pull continuously (Ctrl+C to stop); resumes where it left off")
