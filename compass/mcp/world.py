@@ -392,14 +392,18 @@ class World:
         except Exception as exc:  # noqa: BLE001 - a question says it could not load, never a crash
             self.error = f"could not load the data: {exc}"
             self.log.warning("the question server's data failed to load: %s", exc, exc_info=True)
-        self._ready.set()
-        self.warm()
         # The first start after an install - the folder made or made again - warms the drops record before any
-        # question (block 43, section 4); at any other start the kept days answer as they are.
-        if self.kept_days is not None and not self.error and self.kept_how in ("made", "rebuilt"):
-            self._warm_thread = threading.Thread(target=self._warm_drops, name="compass-door-warms-drops",
-                                                 daemon=True)
+        # question (block 43, section 4); at any other start the kept days answer as they are.  The warming is
+        # planned and said BEFORE the data is said to be in: a question asked between the two judged every day
+        # itself, beside the warming (205 s in the section's own truth).
+        days = self._days_to_warm() if (self.kept_days is not None and not self.error
+                                        and self.kept_how in ("made", "rebuilt")) else None
+        self._ready.set()
+        if days is not None:
+            self._warm_thread = threading.Thread(target=self._warm_drops, args=(days,),
+                                                 name="compass-door-warms-drops", daemon=True)
             self._warm_thread.start()
+        self.warm()
         while not self._stop.wait(self.top_up_seconds):
             try:
                 self.copy.top_up()
@@ -425,24 +429,35 @@ class World:
             except Exception as exc:  # noqa: BLE001 - warming is a courtesy
                 self.log.debug("warming failed: %s", exc)
 
-    def _warm_drops(self) -> None:
+    def _days_to_warm(self) -> list[str] | None:
+        """The days the warming goes through - today first, then every recorded day newest first - with the warming
+        said at once ("warming the drops record: 0 of 29 days"); None when they cannot be named."""
+        from ..blackbox import today as _today
+
+        try:
+            today = _today()
+            days = [today] + [day for day in self.state.recorded_drop_days() if day != today]
+        except Exception as exc:  # noqa: BLE001 - warming is a courtesy: the first question judges as before
+            self.log.warning("the drops record could not be warmed: %s", exc)
+            return None
+        with self._warming_lock:
+            self._warming = {"done": 0, "days": len(days)}
+        return days
+
+    def _warm_drops(self, days: list[str]) -> None:
         """The drops record made ready before any question, at the first start after an install (block 43, section
         4; his 248): today first, then every recorded day newest first - each read and judged now and kept in the
         door's folder for the starts after it (a day this code kept already is taken as it is)."""
-        from ..blackbox import today as _today
-
         state = self.state
         started = time.monotonic()
-        try:
-            today = _today()
-            days = [today] + [day for day in state.recorded_drop_days() if day != today]
-            prices, shared = state.drops_warm_marks()
-        except Exception as exc:  # noqa: BLE001 - warming is a courtesy: the first question judges as before
-            self.log.warning("the drops record could not be warmed: %s", exc)
-            return
         how: dict[str, int] = {}
-        with self._warming_lock:
-            self._warming = {"done": 0, "days": len(days)}
+        try:
+            prices, shared = state.drops_warm_marks()
+        except Exception as exc:  # noqa: BLE001 - the days are judged at their questions, as before
+            self.log.warning("the drops record could not be warmed: %s", exc)
+            with self._warming_lock:
+                self._warming = None
+            return
         self.log.info("warming the drops record: %d days (the judged days %s)", len(days), self.kept_how)
         try:
             for day in days:

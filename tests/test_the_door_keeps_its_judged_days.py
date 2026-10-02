@@ -203,6 +203,17 @@ class TheWarmingTests(unittest.TestCase):
         self.assertEqual({"days": 3, "done": 3, "judged": 2, "ready": 1, "kept": "made"},
                          {k: v for k, v in world.warmed.items() if k != "seconds"})
 
+    def test_the_warming_is_said_before_the_data_is_said_to_be_in(self) -> None:
+        """A question asked the moment the data is in sees the warming: in the section's own truth one asked a
+        second after judged every day itself beside it (205 s), because the warming began after the flips list."""
+        kept = a_folder(self) / "door" / "judged"
+        world, state = self.a_world(kept)
+        state.market_screen = lambda: time.sleep(0.5)       # the flips list, a few seconds on his data
+        world.start()
+        self.assertTrue(world.wait_ready(10))
+        self.assertEqual({"done": 0, "days": 3}, world.drops_warming(), "said at once, never after the flips")
+        state.go.set()
+
     def test_a_start_that_finds_the_days_kept_by_this_code_warms_nothing(self) -> None:
         kept = a_folder(self) / "door" / "judged"
         self.assertEqual("made", keep_for_this_code(kept))       # an earlier start of this code made it
