@@ -173,7 +173,7 @@ class ServerTests(unittest.TestCase):
         status, body = self.get("/api/item/999999")
         self.assertEqual(404, status)
 
-    def test_history_keeps_the_recorder_and_gw2app_apart(self) -> None:
+    def test_history_reads_the_recorder_where_it_reaches(self) -> None:
         # Asked by date rather than by "the last day": a span is measured from
         # the real clock, so a fixed fixture drifts out of it as soon as the
         # date rolls over and the test fails for no reason of its own.
@@ -181,7 +181,8 @@ class ServerTests(unittest.TestCase):
         status, body = self.get(f"/api/item/1/history?from={day}&to={day}")
         self.assertEqual(200, status)
         self.assertEqual(2, len(body["recorder"]), "the world's own prices snapshot and the one written three hours earlier")
-        self.assertEqual([], body["daily"])
+        self.assertEqual([], body["store"], "no history store in the test world, and gw2.app's page is read by nothing")
+        self.assertNotIn("daily", body)
         self.assertEqual([390, 400], [p["sell"] for p in body["recorder"]])
 
     def test_a_span_is_measured_from_now(self) -> None:

@@ -209,11 +209,12 @@ class TheCrossCheckIsGoneTests(unittest.TestCase):
         self.assertTrue(note.endswith("214 items pass today out of 27,987 priced"), note)
         self.assertNotIn("more pass the gate", note)
 
-    def test_gw2apps_daily_history_is_still_there_for_the_item_screen(self) -> None:
-        """Only the cross-check went; the dashed line on the price chart stays."""
-        from compass.series import gw2app_ranges
+    def test_gw2apps_daily_history_is_read_by_nothing(self) -> None:
+        """The cross-check went first; since block 41 (section 4) the chart's dashed line is the history store's,
+        read through the one reading of a price over time, and gw2.app's daily pages by nothing."""
+        from compass import series
 
-        self.assertTrue(callable(gw2app_ranges))
+        self.assertFalse(hasattr(series, "gw2app_ranges"))
 
 
 class TheRowsTheScreenDrawsTests(unittest.TestCase):

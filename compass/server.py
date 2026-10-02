@@ -5812,6 +5812,11 @@ class AppState:
         self.copy_keeper.opened_at = self.opened_at
         self.copy_keeper.start()
 
+    def history_root(self) -> Path:
+        """The price history store this window reads (block 41, section 4): the folder beside the recorder's series it
+        reads - on DEDICATED-PC his state/market/history."""
+        return Path(self.series.root).parent / "history"
+
     def copy_words(self) -> str:
         """The band on a viewer with a local copy: filling, the NAS not answering, or refreshing at open."""
         if not self.reads_copy:
@@ -7616,81 +7621,35 @@ def trades_payload(graph: Graph, ledger: Ledger, item: Item, *, since: _dt.datet
             "rows": trade_rows(ledger, book, item.id, basis), "count": len(transactions)}
 
 
-#: What an empty price history says, with the dates read off the data itself
-#: rather than typed.  An empty chart with "0 point(s)" beside it is a question,
-#: not an answer: it never says whether nothing happened or nothing was recorded.
-NO_PRICES_BETWEEN = "No prices recorded between {since} and {until}."
-RECORDING_BEGINS = " Compass's recording begins on {day}"
-NOTHING_RECORDED_YET = " Compass has not recorded any prices yet"
-GW2APP_BEGINS = "; gw2.app's daily history for it begins on {day}."
-NO_GW2APP = "; gw2.app has no daily history for it."
-
-
-def _first_day(days: list[str]) -> str:
-    return days[0] if days else ""
-
-
-def history_words(recorder: list[dict[str, Any]], daily: list[dict[str, Any]],
-                  *, since: Any, until: Any, first_recorded: str, first_daily: str) -> str:
-    """What the chart says when it has nothing to draw."""
-    if recorder or daily:
-        return ""
-    said = NO_PRICES_BETWEEN.format(since=str(since or "the beginning")[:10],
-                                    until=str(until or "today")[:10])
-    said += (RECORDING_BEGINS.format(day=first_recorded) if first_recorded
-             else NOTHING_RECORDED_YET)
-    said += GW2APP_BEGINS.format(day=first_daily) if first_daily else NO_GW2APP
-    return said
-
-
-def history_payload(series: SeriesStore, reference_dir: Path, item_id: int, *, since: _dt.datetime | None,
+def history_payload(series: SeriesStore, history_root: Path | None, item_id: int, *, since: _dt.datetime | None,
                     until: _dt.datetime | None, now: _dt.datetime,
-                    mirror_reference: Path | None = None) -> dict[str, Any]:
-    """``mirror_reference``: on a viewer with a local copy, the mirror's reference folder.
-    gw2.app's daily price pages are separate pages, never copied: the one page for the
-    item on screen is read from the mirror, and none while the NAS does not answer."""
-    points = series.read(item_id, since)
-    if until is not None:
-        points = [p for p in points if p.at <= until]
-    recorder = [{"t": _utc(p.at), "buy": p.buy, "sell": p.sell, "wanted": p.demand, "listed": p.supply} for p in points]
-    daily: list[dict[str, Any]] = []
-    first_daily = ""
-    page = f"{int(item_id)}.json.gz"
-    path = Path(mirror_reference or reference_dir) / "gw2app" / "prices" / page
-    raw: bytes | None = None
-    try:
-        if mirror_reference is not None:
-            from . import nas
+                    kinds: tuple[str, ...] = ("daily", "hourly", "minute")) -> dict[str, Any]:
+    """The Item tab's chart: the ONE reading of an item's price over time (compass.history.over_time; block 41,
+    section 4) - the recorder's series wherever it reaches, drawn solid, the history store's figures before it, drawn
+    dashed, which source answers which part and the period each really covers, and, for a window with nothing in
+    it, the sentence that says so.  gw2.app's price pages are read by nothing."""
+    from .history.over_time import covers_words, empty_words, price_over_time
 
-            raw = nas.look(path, lambda p: Path(p).read_bytes())
-        elif path.is_file():
-            raw = path.read_bytes()
-    except OSError:
-        raw = None
-    if raw is not None:
-        try:
-            columns = (json.loads(gzip.decompress(raw).decode("utf-8")).get("columns") or {})
-            dates = columns.get("date") or []
-            if dates:
-                first_daily = f"{_dt.datetime.fromtimestamp(int(dates[0]), tz=_dt.timezone.utc):%Y-%m-%d}"
-            cols = {k: columns.get(k) or [] for k in ("buy_price", "sell_price", "buy_count", "sell_count")}
-            for index, raw in enumerate(dates):
-                at = _dt.datetime.fromtimestamp(int(raw), tz=_dt.timezone.utc)
-                if (since is not None and at < since) or (until is not None and at > until):
-                    continue
-                get = lambda k: (cols[k][index] if index < len(cols[k]) else None)  # noqa: E731
-                daily.append({"t": _utc(at), "buy": get("buy_price") or None, "sell": get("sell_price") or None,
-                              "wanted": get("buy_count") or 0, "listed": get("sell_count") or 0})
-        except (OSError, EOFError, ValueError, json.JSONDecodeError):
-            daily = []
-    days = series.days()
-    return {"recorder": recorder, "daily": daily, "recorder_days": len(days),
+    reading = price_over_time(item_id, series=series, history_root=history_root, since=since, until=until, now=now,
+                              kinds=kinds)
+
+    def drawn(point: dict[str, Any], store: bool) -> dict[str, Any]:
+        made = {"t": _utc(point["t"]), "buy": point["buy"], "sell": point["sell"], "wanted": point["wanted"],
+                "listed": point["listed"]}
+        if store:
+            made["from"] = point["from"]
+        return made
+
+    return {"recorder": [drawn(p, False) for p in reading.recorder],
+            "store": [drawn(p, True) for p in reading.store],
             "from": _utc(since), "to": _utc(until or now),
-            # What is not there, and since when.  Never an empty chart on its own.
-            "nothing": history_words(recorder, daily, since=_utc(since),
-                                     until=_utc(until or now),
-                                     first_recorded=_first_day(days), first_daily=first_daily),
-            "begins": _first_day(days), "daily_begins": first_daily}
+            # What is not there, in place: never an empty chart on its own.
+            "nothing": empty_words(reading),
+            # Which source answers which part of the window, and the period each really covers.
+            "covers": covers_words(reading),
+            "parts": [{"kind": part.kind, "sources": list(part.sources), "first": _utc(part.first),
+                       "last": _utc(part.last), "points": part.points} for part in reading.parts],
+            "said": reading.said}
 
 
 def span_bounds(query: dict[str, list[str]], now: _dt.datetime) -> tuple[_dt.datetime | None, _dt.datetime | None]:
@@ -8167,11 +8126,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                     self._json(walk(graph.market.book(item.id) if ok else None, qty))
                 elif sub == "history":
                     since, until = span_bounds(query, now)
-                    mirrored = (state.settings.viewer.mirror_reference_directory
-                                if getattr(state, "reads_copy", False) else "")
-                    self._json(history_payload(state.series, Path(state.settings.reference.directory), item.id,
-                                               since=since, until=until, now=now,
-                                               mirror_reference=Path(mirrored) if mirrored else None))
+                    self._json(history_payload(state.series, state.history_root(), item.id,
+                                               since=since, until=until, now=now))
                 elif sub == "getmore":
                     raw = (query.get("qty") or [""])[0]
                     default = item_payload_quantity(graph, state, item)

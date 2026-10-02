@@ -500,65 +500,9 @@ def summarise(points: Iterable[Point], label: str, source: str) -> Range:
                  min(buys) if buys else None, max(buys) if buys else None, source)
 
 
-WINDOWS: tuple[tuple[str, _dt.timedelta], ...] = (
-    ("1 h", _dt.timedelta(hours=1)), ("6 h", _dt.timedelta(hours=6)), ("24 h", _dt.timedelta(days=1)),
-    ("7 d", _dt.timedelta(days=7)), ("30 d", _dt.timedelta(days=30)), ("1 y", _dt.timedelta(days=365)),
-)
+# The ranges of an item's price over time went in block 41 (section 4): the item screen, the chart and the phone read
+# the ONE reading of it, compass.history.over_time - this series wherever it reaches, the history store before it.
+# gw2.app's daily pages are read by nothing.
 
 
-def local_ranges(store: SeriesStore, item_id: int, now: _dt.datetime) -> list[Range]:
-    """The recorder's own history (five-minute snapshots) over each window it can cover."""
-    days = store.days()
-    if not days:
-        return []
-    points = store.read(item_id)
-    if not points:
-        return []
-    out = []
-    for label, span in WINDOWS:
-        since = now - span
-        window = [p for p in points if p.at >= since]
-        opening = [p for p in points if p.at < since]
-        if opening:
-            window = [opening[-1]] + window
-        if not window:
-            continue
-        out.append(summarise(window, label, "recorder"))
-        if points[0].at >= since:
-            break                 # the recorder has not been running longer than this window
-    return out
-
-
-def gw2app_ranges(reference_dir: str | Path, item_id: int, now: _dt.datetime) -> list[Range]:
-    """gw2.app's daily history (third-party-derived, never merged with our own) as ranges."""
-    path = Path(reference_dir) / "gw2app" / "prices" / f"{int(item_id)}.json.gz"
-    if not path.is_file():
-        return []
-    try:
-        with gzip.open(path, "rt", encoding="utf-8") as handle:
-            document = json.load(handle)
-    except (OSError, EOFError, json.JSONDecodeError):
-        return []
-    columns = document.get("columns") or {}
-    dates, buys, sells = columns.get("date") or [], columns.get("buy_price") or [], columns.get("sell_price") or []
-    points = []
-    for index, raw in enumerate(dates):
-        try:
-            at = _dt.datetime.fromtimestamp(int(raw), tz=_dt.timezone.utc)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        buy = buys[index] if index < len(buys) else None
-        sell = sells[index] if index < len(sells) else None
-        points.append(Point(at, int(buy) if buy else None, int(sell) if sell else None, 0, 0))
-    if not points:
-        return []
-    out = []
-    for label, span in (("30 d", _dt.timedelta(days=30)), ("1 y", _dt.timedelta(days=365))):
-        window = [p for p in points if p.at >= now - span]
-        if window:
-            out.append(summarise(window, label, "gw2.app daily"))
-    out.append(summarise(points, f"all time (since {points[0].at:%Y-%m-%d})", "gw2.app daily"))
-    return out
-
-
-__all__ = ["SeriesStore", "Point", "Range", "summarise", "local_ranges", "gw2app_ranges", "BUCKETS", "WINDOWS"]
+__all__ = ["SeriesStore", "Point", "Range", "summarise", "BUCKETS"]

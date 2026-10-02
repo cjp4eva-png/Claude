@@ -436,9 +436,13 @@ every prices sweep (`SeriesStore.fold`, idempotent via `folded.json`):
 only the items whose best buy/sell/demand/supply changed (~4% per five
 minutes), a full anchor on the first fold of each day, finished days
 gzipped. Measured on the real archive: 161 snapshots folded in 28 s, 6.5 MB
-for a day uncompressed. `local_ranges` summarises 1 h … 1 y as far as the
-recorder has run; `gw2app_ranges` reads gw2.app's daily history from the
-puller's cache, labelled third-party-derived and never merged.
+for a day uncompressed. Since block 41 (section 4) every price over time -
+the Item tab's chart, the phone's averages, the CLI item screen - is read
+through ONE function, `compass.history.over_time.price_over_time`: this series
+wherever it reaches, the price history store before it (minute lines for a
+window of two days or less, hourly for ninety days or less, daily for the
+rest; DataWars2's line on a day both sources hold). `local_ranges` and
+`gw2app_ranges` went with it; gw2.app's price pages are read by nothing.
 
 Not in this step: project reservations (step 7), the windowed surface, a
 price *chart* (the CLI prints ranges), alerts on a required price (the

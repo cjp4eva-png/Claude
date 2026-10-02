@@ -64,16 +64,19 @@ ITEM_ONE = {
                                    "reserved_older": False}},
 }
 
-#: Thirty days of the recorder at six-hourly points and a daily figure from
-#: gw2.app before it, every value different, so a wrong point cannot pass.
+#: Thirty days of the recorder at six-hourly points and the history store's
+#: daily figures before it (block 41, section 4: gw2.app's line is gone), every
+#: value different, so a wrong point cannot pass.
 HISTORY = {
     "from": "2026-08-22T00:00:00+00:00", "to": "2026-09-21T00:00:00+00:00",
     "recorder": [{"t": f"2026-09-{10 + n // 4:02d}T{(n % 4) * 6:02d}:00:00+00:00",
                   "buy": 2000 + n * 3, "sell": 2300 + n * 5, "wanted": 70000 + n * 11,
                   "listed": 80000 - n * 13} for n in range(44)],
-    "daily": [{"t": f"2026-08-{22 + n:02d}T00:00:00+00:00", "buy": 1900 + n * 7, "sell": 2200 + n * 9,
-               "wanted": 60000 + n * 101, "listed": 90000 - n * 97} for n in range(10)],
-    "recorder_days": 11, "nothing": "", "begins": "2026-09-10", "daily_begins": "2014-04-08",
+    "store": [{"t": f"2026-08-{22 + n:02d}T00:00:00+00:00", "buy": 1900 + n * 7, "sell": 2200 + n * 9,
+               "wanted": 60000 + n * 101, "listed": 90000 - n * 97,
+               "from": "from the history store's daily figure (DataWars2)"} for n in range(10)],
+    "nothing": "", "covers": "the history store: 10 daily figures (DataWars2), 22 Aug 2026 to 31 Aug 2026 · "
+                             "your recorder: 44 points, 10 Sep 00:00 to 21 Sep 00:00",
 }
 
 FAKE = """
@@ -106,9 +109,9 @@ DRIVE = """
       var d = Math.abs(Date.parse(p.t) - t);
       if (!best || d < best.d) best = { d: d, p: p, from: "from your recorder", t: Date.parse(p.t) };
     });
-    HISTORY.daily.forEach(function (p) {
+    HISTORY.store.forEach(function (p) {
       var d = Math.abs(Date.parse(p.t) - t);
-      if (!best || d < best.d) best = { d: d, p: p, from: "from gw2.app's daily figure", t: Date.parse(p.t) };
+      if (!best || d < best.d) best = { d: d, p: p, from: p.from, t: Date.parse(p.t) };
     });
     return best;
   }
@@ -212,7 +215,7 @@ class TheReadingFollowsThePointerTests(unittest.TestCase):
                 self.assertRegex(step["when"], r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
 
     def test_both_series_are_read(self) -> None:
-        self.assertEqual("from gw2.app's daily figure", self.steps["left"]["from"])
+        self.assertEqual("from the history store's daily figure (DataWars2)", self.steps["left"]["from"])
         self.assertEqual("from your recorder", self.steps["right"]["from"])
 
     def test_near_the_right_edge_it_flips_to_the_other_side(self) -> None:

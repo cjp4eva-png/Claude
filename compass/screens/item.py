@@ -9,8 +9,10 @@ the market to answer one item):
 * the cost basis - units tracked, average cost, the cost of what you hold
   (oldest lots counted as used first), break-even
   listing after fees, realised so far; reconciled against the account;
-* history - the recorder's own five-minute series, and gw2.app's daily
-  history kept apart and labelled;
+* history - the one reading of its price over time (compass.history.over_time,
+  block 41, section 4): the recorder's series wherever it reaches, the history
+  store before it, each window saying which source answers it and the period
+  it really covers;
 * the merged order-book and exit view - depth both sides with cumulative
   columns, a quantity that re-walks the book, the projected flip beside
   immediate execution, competitive-order guidance, the price a target ROI
@@ -35,7 +37,8 @@ from ..graph.book import CAVEATS, Flip, Level, SellNow, Target, cumulative, flip
 from ..graph.model import Book, Item, format_gold
 from ..graph.valuation import CostResult, Graph, ValueResult
 from ..position import CostBasis, Position, fifo
-from ..series import Range, SeriesStore, gw2app_ranges, local_ranges
+from ..history.over_time import covers_words, empty_words, price_over_time
+from ..series import Range, SeriesStore
 from ..transactions import Ledger, Transaction
 
 DEPTH_ROWS = 10
@@ -61,8 +64,8 @@ class ItemView:
     position: Position | None = None
     basis: CostBasis | None = None
     ledger_since: str = ""
-    local_history: list[Range] = field(default_factory=list)
-    gw2app_history: list[Range] = field(default_factory=list)
+    #: Its price over time, window by window (block 41, section 4).
+    history: list["HistoryLine"] = field(default_factory=list)
     buys: list[Level] = field(default_factory=list)
     sells: list[Level] = field(default_factory=list)
     sell_now: SellNow | None = None
@@ -133,8 +136,7 @@ def build(graph: Graph, item: Item, *, ledger: Ledger, series: SeriesStore, refe
     view.basis = fifo(transactions, held_now=held_now) if (transactions or held_now) else CostBasis()
 
     # -- history ----------------------------------------------------------------
-    view.local_history = local_ranges(series, item.id, now)
-    view.gw2app_history = gw2app_ranges(reference_dir, item.id, now)
+    view.history = history_lines(series, Path(series.root).parent / "history", item.id, now)
 
     # -- the book, walked -------------------------------------------------------
     walk_quantity = quantity or (view.position.safe_to_sell if view.position.safe_to_sell > 0 else 1)
@@ -303,15 +305,13 @@ def render(view: ItemView) -> list[str]:
     lines.append("")
 
     # History
-    lines.append("HISTORY")
-    if not view.local_history and not view.gw2app_history:
-        lines.append("  none yet: the recorder's series fills in as it runs; gw2.app's history arrives with the background puller")
-    for rng in view.local_history:
-        lines.append(_range_line(rng))
-    for rng in view.gw2app_history:
-        lines.append(_range_line(rng))
-    if view.gw2app_history:
-        lines.append("  (gw2.app figures are third-party-derived and never merged with the recorder's own)")
+    lines.append("HISTORY   the recorder's series wherever it reaches, the history store before it")
+    for line in view.history:
+        if line.range is None:
+            lines.append(f"  {line.label:<10} {line.nothing}")
+            continue
+        lines.append(_range_line(line.range))
+        lines.append(f"  {'':<10} {line.covers}")
     lines.append("")
 
     # Order book
@@ -432,11 +432,50 @@ def render(view: ItemView) -> list[str]:
     return lines
 
 
+#: The windows of the HISTORY block, as the chart's ranges (None: all of it).
+HISTORY_WINDOWS: tuple[tuple[str, _dt.timedelta | None], ...] = (
+    ("1 h", _dt.timedelta(hours=1)), ("6 h", _dt.timedelta(hours=6)), ("24 h", _dt.timedelta(days=1)),
+    ("7 d", _dt.timedelta(days=7)), ("30 d", _dt.timedelta(days=30)), ("1 y", _dt.timedelta(days=365)),
+    ("all time", None))
+
+
+@dataclass(frozen=True)
+class HistoryLine:
+    """One window of the HISTORY block: its figures summed up, which source answers it and the period it really
+    covers - or, with nothing in it, the sentence that says so."""
+
+    label: str
+    range: Range | None
+    covers: str
+    nothing: str
+
+
+def history_lines(series: SeriesStore, history_root: Path | None, item_id: int,
+                  now: _dt.datetime) -> list[HistoryLine]:
+    """Every window from the ONE reading of the item's price over time (block 41, section 4)."""
+    out = []
+    for label, span in HISTORY_WINDOWS:
+        reading = price_over_time(item_id, series=series, history_root=history_root,
+                                  since=(now - span) if span else None, until=now, now=now)
+        points = reading.points
+        if not points:
+            out.append(HistoryLine(label, None, "", empty_words(reading)))
+            continue
+        sells = [p["sell"] for p in points if p["sell"] is not None]
+        buys = [p["buy"] for p in points if p["buy"] is not None]
+        summed = Range(label, len(points), sells[0] if sells else None, sells[-1] if sells else None,
+                       min(sells) if sells else None, max(sells) if sells else None,
+                       buys[0] if buys else None, buys[-1] if buys else None,
+                       min(buys) if buys else None, max(buys) if buys else None, "")
+        out.append(HistoryLine(label, summed, covers_words(reading), ""))
+    return out
+
+
 def _range_line(rng: Range) -> str:
     sells = (f"listing {format_gold(rng.first_sell)} -> {format_gold(rng.last_sell)} (low {format_gold(rng.low_sell)}, high {format_gold(rng.high_sell)})"
              if rng.last_sell is not None else "no listings")
     buys = (f"buy {format_gold(rng.first_buy)} -> {format_gold(rng.last_buy)}" if rng.last_buy is not None else "no buy orders")
-    return f"  {rng.label:<24} {sells}; {buys}   [{rng.source}, {counted(rng.points, 'point')}]"
+    return f"  {rng.label:<10} {sells}; {buys}"
 
 
-__all__ = ["ItemView", "build", "render"]
+__all__ = ["ItemView", "HistoryLine", "HISTORY_WINDOWS", "build", "history_lines", "render"]

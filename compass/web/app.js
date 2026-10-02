@@ -680,9 +680,9 @@ window.compassMarks = (function () {
       '<span><i style="border-color:' + token("--buy") + '"></i>highest buy order</span>' +
       '<span><b style="background:' + token("--sell") + '"></b>quantity listed</span>' +
       '<span><b style="background:' + token("--buy") + '"></b>quantity wanted</span>' +
-      (h.daily.length ? '<span><i class="dash" style="border-color:' + token("--muted") + '"></i>dashed: gw2.app daily (kept apart from the recorder)</span>' : "") +
-      '<span class="muted">recorder: ' + window.compassMoney.counted(h.recorder.length, "point") + ", gw2.app: " +
-      window.compassMoney.counted(h.daily.length, "day") + "</span>";
+      (h.store.length ? '<span><i class="dash" style="border-color:' + token("--muted") + '"></i>dashed: the history store, before your recorder began</span>' : "") +
+      // Which source answers which part of the range, and the period each really covers (block 41, section 4).
+      (h.covers ? '<span class="muted">' + esc(h.covers) + "</span>" : "");
     // An empty chart with a count beside it never said whether nothing happened
     // or nothing was recorded.  The sentence says which, and since when.
     var box = document.getElementById("history-nothing");
@@ -699,8 +699,8 @@ window.compassMarks = (function () {
     var dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
     canvas.width = W * dpr; canvas.height = H * dpr;
     var ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
-    var series = [{ pts: h.recorder, dash: [] }, { pts: h.daily, dash: [4, 4] }];
-    var all = h.recorder.concat(h.daily);
+    var series = [{ pts: h.recorder, dash: [] }, { pts: h.store, dash: [4, 4] }];
+    var all = h.recorder.concat(h.store);
     chartDrawn = null;
     hideReading();
     ctx.font = "11px Segoe UI, system-ui, sans-serif"; ctx.fillStyle = token("--muted");
@@ -718,7 +718,7 @@ window.compassMarks = (function () {
     // Every recorded moment of both series, in time order, with where it came
     // from: the reading snaps to the nearest one.
     var points = h.recorder.map(function (p) { return { t: Date.parse(p.t), p: p, from: READING.recorder }; })
-      .concat(h.daily.map(function (p) { return { t: Date.parse(p.t), p: p, from: READING.daily }; }))
+      .concat(h.store.map(function (p) { return { t: Date.parse(p.t), p: p, from: p.from || READING.store }; }))
       .sort(function (a, b) { return a.t - b.t; });
     chartDrawn = { L: L, R: R, T: T, B: B, W: W, H: H, t0: t0, t1: t1, x: x, y: y, points: points };
     // grid and price labels
@@ -762,7 +762,7 @@ window.compassMarks = (function () {
      It flips to the other side near the right edge and never leaves the chart;
      outside the plot, or off the chart, all of it hides.  A finger works the
      same way as a mouse. */
-  var READING = { recorder: "from your recorder", daily: "from gw2.app's daily figure",
+  var READING = { recorder: "from your recorder", store: "from the history store",
                   sell: "lowest sell listing", buy: "highest buy order", listed: "quantity listed",
                   wanted: "wanted", none: "none", unknown: "not recorded" };
 

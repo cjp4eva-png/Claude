@@ -1371,10 +1371,17 @@ The screen shows, top to bottom:
   the ledger tracks that are no longer in the account "left another way";
   units in the account with no recorded purchase have **no** cost basis -
   never zero.
-- **History** - the recorder's own five-minute series over 1 h / 6 h / 24 h /
-  7 d / 30 d / 1 y as far back as it has been running, then gw2.app's daily
-  history (30 d / 1 y / all time since 2014), kept apart and labelled
-  third-party-derived.
+- **History** - the price over 1 h / 6 h / 24 h / 7 d / 30 d / 1 y / all
+  time, from the one reading of an item's price over time that the Item tab's
+  chart and the phone read too (`compass/history/over_time.py`): the
+  recorder's own series wherever it reaches (it began on 10 September 2026),
+  and before it the price history store - GW2EI's figures by the minute for a
+  window of two days or less and by the hour for ninety days or less (28 July
+  to 23 September 2026), and the daily figures for the rest (DataWars2's back
+  to 12 October 2012, GW2EI's on a day DataWars2 lacks). Each window says
+  which source answers it and the period it really covers; a window with
+  nothing in it says so ("Compass has no prices of it yet"). gw2.app's price
+  pages are read by nothing.
 - **The order book, walked** - the ten best levels each side with cumulative
   columns; then, for `--qty` units (default: what you can safely sell):
   *sell now* into the buy orders (what fills, at what, net after fees, what

@@ -6,7 +6,7 @@ import datetime as _dt
 import unittest
 
 from compass.archive import SnapshotWriter
-from compass.series import SeriesStore, gw2app_ranges, local_ranges
+from compass.series import SeriesStore
 
 from tests.compass_support import temp_root
 
@@ -52,19 +52,17 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(1, len(fresh.read(1)))
 
     def test_a_window_keeps_the_value_in_force_when_it_opens(self) -> None:
+        """Read through the one reading of a price over time since block 41 (section 4)."""
+        from compass.history.over_time import price_over_time
+
         write_prices(self.archive, T0, {1: (100, 10, 120, 5)}, run="a")
         write_prices(self.archive, T0 + _dt.timedelta(hours=2, minutes=30), {1: (130, 10, 150, 5)}, run="b")
         self.store.fold(self.archive / "prices")
         now = T0 + _dt.timedelta(hours=4)
-        ranges = local_ranges(self.store, 1, now)
-        one_hour = ranges[0]
-        self.assertEqual("1 h", one_hour.label)
-        self.assertEqual(150, one_hour.first_sell, "the 1 h window opens on the value set before it")
-        self.assertEqual(150, one_hour.last_sell)
-        six = ranges[1]
-        self.assertEqual(120, six.first_sell)
-        self.assertEqual(150, six.high_sell)
-        self.assertEqual(2, len(ranges), "the recorder has not run for 24 h yet, so no longer window is offered")
+        hour = price_over_time(1, series=self.store, history_root=None, since=now - _dt.timedelta(hours=1), now=now)
+        self.assertEqual([150], [p["sell"] for p in hour.points], "the 1 h window opens on the value set before it")
+        six = price_over_time(1, series=self.store, history_root=None, since=now - _dt.timedelta(hours=6), now=now)
+        self.assertEqual([120, 150], [p["sell"] for p in six.points])
 
     def test_a_finished_day_is_compressed_when_the_next_day_starts(self) -> None:
         write_prices(self.archive, T0, {1: (100, 10, 120, 5)}, run="a")
@@ -75,21 +73,6 @@ class SeriesTests(unittest.TestCase):
         self.assertFalse((day_one / "1.jsonl").exists())
         self.assertEqual(2, len(self.store.read(1)), "the new day starts with an anchor even though nothing changed")
         self.assertEqual({"files": 2, "days": 2}, {k: self.store.usage()[k] for k in ("files", "days")})
-
-    def test_gw2app_history_is_read_apart_and_labelled(self) -> None:
-        import gzip
-        import json
-        path = self.root / "reference" / "gw2app" / "prices" / "1.json.gz"
-        path.parent.mkdir(parents=True)
-        days = [int((T0 - _dt.timedelta(days=d)).timestamp()) for d in (400, 20, 1)]
-        with gzip.open(path, "wt", encoding="utf-8") as handle:
-            json.dump({"columns": {"date": days, "buy_price": [10, 20, 30], "sell_price": [15, 25, 35]}}, handle)
-        ranges = gw2app_ranges(self.root / "reference", 1, T0)
-        self.assertEqual(["30 d", "1 y", "all time (since 2025-08-06)"], [r.label for r in ranges])
-        self.assertEqual(25, ranges[0].first_sell)
-        self.assertEqual(35, ranges[2].high_sell)
-        self.assertTrue(all(r.source == "gw2.app daily" for r in ranges))
-        self.assertEqual([], gw2app_ranges(self.root / "reference", 2, T0))
 
 
 if __name__ == "__main__":

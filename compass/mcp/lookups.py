@@ -47,6 +47,12 @@ def _now() -> _dt.datetime:
     return utc_now()
 
 
+def _day_words(moment: _dt.datetime, *, year: bool = False) -> str:
+    """"2 September" (or "2 October 2025"): a day as the phone says one, in his time."""
+    local = moment.astimezone()
+    return f"{local.day} {local:%B %Y}" if year else f"{local.day} {local:%B}"
+
+
 def _parse(stamp: Any) -> _dt.datetime | None:
     try:
         taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
@@ -885,94 +891,72 @@ class LookUps:
                 "listed": price.sell_quantity, "at": at,
                 "said": f"from Compass's record of {clock_words(at)}, {age_words(age)}"}, None
 
+    def history_root(self) -> Any:
+        """The price history store this answer reads: the window's own when the state has one, else the folder beside
+        the recorder's series (block 41, section 4)."""
+        own = getattr(self.state, "history_root", None)
+        if callable(own):
+            return own()
+        root = getattr(getattr(self.state, "series", None), "root", None)
+        from pathlib import Path
+
+        return Path(root).parent / "history" if root else None
+
+    def over_time(self, item_id: int, since: _dt.datetime, now: _dt.datetime) -> Any:
+        """The ONE reading of the item's price over time (compass.history.over_time; block 41, section 4)."""
+        from ..history.over_time import price_over_time
+
+        return price_over_time(int(item_id), series=self.state.series, history_root=self.history_root(), since=since,
+                               until=now, now=now)
+
     def averages(self, item_id: int) -> list[dict[str, Any]]:
         """The average price over a day, a week, a month and a year, each with what it really covers.
 
-        Compass's own five-minute record first.  Where it does not reach back the
-        whole period - it began on 10 September - that partial average is kept and
-        said as partial, and gw2.app's daily figures give the whole period beside
-        it, said as gw2.app's and never mixed with Compass's.
+        Each is the mean over what the ONE reading of the item's price over time really holds (block 41, section 4):
+        the recorder's series wherever it reaches, the history store's figures before it - weighted by time, each
+        figure counting for as long as it stood.  A period it does not hold whole says from when it does, and is never
+        said as the whole period.  gw2.app's daily figures are read by nothing.
         """
+        from ..history.over_time import RECORDER, held_from, mean
+
         now = _now()
-        try:
-            points = list(self.state.series.read(int(item_id)))
-        except Exception:                                        # noqa: BLE001 - a missing history is said
-            points = []
-        first = points[0].at if points else None
         out = []
         for label, days in (("a day", 1), ("a week", 7), ("a month", 30), ("a year", 365)):
             since = now - _dt.timedelta(days=days)
-            window = [p for p in points if p.at >= since]
-            if not window or first is None:
+            try:
+                reading = self.over_time(item_id, since, now)
+            except Exception:                                    # noqa: BLE001 - a missing history is said
                 continue
-            sells = [p.sell for p in window if p.sell]
-            buys = [p.buy for p in window if p.buy]
-            whole = first <= since
-            covers = (f"the last {label[2:]}" if whole else
-                      f"since {first.astimezone().strftime('%d %B').lstrip('0')}, "
-                      f"{(now - first).days} days of Compass's record")
-            out.append({"section": "average", "over": label, "covers": covers, "source": "Compass's record",
-                        "points": len(window), "sell": round(sum(sells) / len(sells)) if sells else None,
-                        "buy": round(sum(buys) / len(buys)) if buys else None, "whole": whole})
-        partial = {a["over"] for a in out if not a["whole"]} | ({"a month", "a year"} - {a["over"] for a in out})
-        for daily in self.daily_means(item_id):
-            if daily["over"] in partial:
-                out.append(daily)
+            start = held_from(reading)
+            sell, buy = mean(reading, "sell"), mean(reading, "buy")
+            if start is None or (sell is None and buy is None):
+                continue
+            whole = start <= since
+            local = start.astimezone()
+            year = since.astimezone().year != now.astimezone().year
+            covers = (f"the last {label[2:]}, {_day_words(since, year=year)} to {_day_words(now, year=year)}" if whole else
+                      f"since {local.day} {local:%B}, {(now - start).days} days")
+            source = " and ".join(
+                "Compass's record" if part.kind == RECORDER else
+                f"the history store's {part.kind} figures ({' and '.join(part.sources)})"
+                for part in reading.parts if part.points)
+            out.append({"section": "average", "over": label, "covers": covers, "source": source,
+                        "points": sum(part.points for part in reading.parts),
+                        "sell": round(sell) if sell is not None else None,
+                        "buy": round(buy) if buy is not None else None, "whole": whole})
         return out
 
     @staticmethod
     def average_words(averages: Sequence[Mapping[str, Any]]) -> str:
         """"The lowest listing averaged 18 silver over the last week, 26 silver over the last month and 27
-        silver over the last year" - each figure a whole period, and whose figures they are."""
+        silver over the last year" - each figure a whole period."""
         said = []
         for label in ("a week", "a month", "a year"):
             whole = [a for a in averages if a["over"] == label and a.get("whole") and a.get("sell")]
             if not whole:
                 continue
-            one = whole[0]
-            said.append(f"{words.gold(one['sell'])} over the last {label[2:]}"
-                        + (" by gw2.app's daily figures" if one["source"] == "gw2.app daily" else ""))
+            said.append(f"{words.gold(whole[0]['sell'])} over the last {label[2:]}")
         return ("The lowest listing averaged " + words.listed(said)) if said else ""
-
-    def daily_means(self, item_id: int, days: int = 365) -> list[dict[str, Any]]:
-        """gw2.app's daily figures, averaged properly over a month and a year (not the middle of a range)."""
-        import gzip
-        import json as _json
-        from pathlib import Path
-
-        reference = getattr(getattr(self.world, "his", None), "reference", None)
-        path = Path(getattr(reference, "directory", "") or "") / "gw2app" / "prices" / f"{int(item_id)}.json.gz"
-        if not path.is_file():
-            return []
-        try:
-            with gzip.open(path, "rt", encoding="utf-8") as handle:
-                columns = (_json.load(handle).get("columns") or {})
-        except (OSError, EOFError, ValueError):
-            return []
-        now = _now()
-        out = []
-        for label, span in (("a month", 30), ("a year", 365)):
-            since = (now - _dt.timedelta(days=span)).timestamp()
-            sells, buys = [], []
-            for index, stamp in enumerate(columns.get("date") or []):
-                try:
-                    if int(stamp) < since:
-                        continue
-                except (TypeError, ValueError):
-                    continue
-                sell = (columns.get("sell_price") or [None] * (index + 1))[index]
-                buy = (columns.get("buy_price") or [None] * (index + 1))[index]
-                if sell:
-                    sells.append(int(sell))
-                if buy:
-                    buys.append(int(buy))
-            if sells or buys:
-                out.append({"section": "average", "over": label, "covers": f"gw2.app's daily figures, "
-                                                                          f"{max(len(sells), len(buys))} days",
-                            "source": "gw2.app daily", "points": max(len(sells), len(buys)),
-                            "sell": round(sum(sells) / len(sells)) if sells else None,
-                            "buy": round(sum(buys) / len(buys)) if buys else None, "whole": True})
-        return out
 
     def item(self, text: str) -> dict[str, Any]:
         waiting = self._not_loaded()
@@ -1161,13 +1145,15 @@ class LookUps:
                              "sell_levels_deeper": recorded.sells_beyond.levels,
                              "sell_units_deeper": recorded.sells_beyond.quantity, "from": said})
         rows.extend(self.averages(item.id))
+        # The last day's points, from the same one reading of its price over time (block 41, section 4).
+        now = _now()
         try:
-            points = list(self.state.series.read(int(item.id)))
+            points = self.over_time(item.id, now - _dt.timedelta(days=1), now).points
         except Exception:                                        # noqa: BLE001
             points = []
         for p in points[-48:]:
-            rows.append({"section": "history", "at": p.at.isoformat(), "buy": p.buy, "sell": p.sell,
-                         "wanted": p.demand, "listed": p.supply})
+            rows.append({"section": "history", "at": p["t"].isoformat(), "buy": p["buy"], "sell": p["sell"],
+                         "wanted": p["wanted"], "listed": p["listed"]})
         spoken = []
         if price:
             spoken.append(f"{item.name}: buyers pay {words.gold(price.get('buy'))} for {_one(price.get('wanted'))}, "

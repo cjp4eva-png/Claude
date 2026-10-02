@@ -108,9 +108,11 @@ class ItemScreenTests(unittest.TestCase):
         write_prices(self.root / "archive" / "market", NOW - _dt.timedelta(minutes=30), {1: (300, 10, 400, 5)}, run="y")
         self.series.fold(self.root / "archive" / "market" / "prices")
         view = self.view("Quartz Crystal", with_routes=False)
-        self.assertEqual("1 h", view.local_history[0].label)
-        self.assertEqual(390, view.local_history[0].first_sell)
-        self.assertEqual(400, view.local_history[0].last_sell)
+        # The one reading of its price over time (block 41, section 4): the hour opens on the value in force.
+        self.assertEqual("1 h", view.history[0].label)
+        self.assertEqual(390, view.history[0].range.first_sell)
+        self.assertEqual(400, view.history[0].range.last_sell)
+        self.assertTrue(view.history[0].covers.startswith("your recorder: 3 points, "), view.history[0].covers)
 
 
 class MoneyParsingTests(unittest.TestCase):
@@ -129,29 +131,30 @@ if __name__ == "__main__":
 
 
 class AnEmptyChartSaysSinceWhenTests(unittest.TestCase):
-    """An empty chart with "0 point(s)" beside it is a question, not an answer."""
+    """An empty chart with "0 point(s)" beside it is a question, not an answer - said since block 41 (section 4) by
+    the one reading of a price over time, in compass/everywhere.py's sentences."""
 
-    def words(self, **kw):
-        from compass.server import history_words
+    def words(self, **kw):  # noqa: ANN003, ANN201
+        import datetime as dt
 
-        base = {"recorder": [], "daily": [], "since": "2013-01-01", "until": "2013-06-01",
-                "first_recorded": "2026-08-14", "first_daily": "2014-04-08"}
-        base.update(kw)
-        return history_words(base.pop("recorder"), base.pop("daily"), **base)
+        from compass.history.over_time import OverTime, empty_words
+
+        utc = dt.timezone.utc
+        reading = OverTime(19721, dt.datetime(2013, 1, 1, tzinfo=utc), dt.datetime(2013, 6, 1, tzinfo=utc),
+                           first_known=dt.datetime(2012, 10, 12, tzinfo=utc))
+        for name, value in kw.items():
+            setattr(reading, name, value)
+        return empty_words(reading)
 
     def test_it_says_what_is_missing_and_since_when(self) -> None:
-        self.assertEqual("No prices recorded between 2013-01-01 and 2013-06-01. Compass's "
-                         "recording begins on 2026-08-14; gw2.app's daily history for it "
-                         "begins on 2014-04-08.", self.words())
+        self.assertEqual("No prices recorded between 2013-01-01 and 2013-06-01.", self.words())
 
     def test_with_points_to_draw_it_says_nothing(self) -> None:
         self.assertEqual("", self.words(recorder=[{"t": "2026-09-14T00:00:00+00:00"}]))
-        self.assertEqual("", self.words(daily=[{"t": "2026-09-14T00:00:00+00:00"}]))
+        self.assertEqual("", self.words(store=[{"t": "2026-09-14T00:00:00+00:00"}]))
 
     def test_it_never_invents_a_date_it_does_not_have(self) -> None:
-        said = self.words(first_recorded="", first_daily="")
-        self.assertIn("Compass has not recorded any prices yet", said)
-        self.assertIn("gw2.app has no daily history for it", said)
+        self.assertEqual("Compass has no prices of it yet", self.words(first_known=None))
 
 
 if __name__ == "__main__":  # pragma: no cover

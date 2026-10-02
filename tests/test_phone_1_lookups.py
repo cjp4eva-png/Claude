@@ -184,12 +184,22 @@ class TheAverages(unittest.TestCase):
         look = a_look(temp_root())
         now = _dt.datetime.now(tz=_dt.timezone.utc)
         points = [Point(now - _dt.timedelta(days=d), 1700 + d, 1800 + d, 1, 1) for d in range(10, -1, -1)]
-        look.world.state.series = SimpleNamespace(read=lambda item_id: points)
+
+        def read(item_id, since=None):  # the series' own rule: the value in force when a window opens
+            before = [p for p in points if since is not None and p.at < since]
+            return ([before[-1]] if before else []) + [p for p in points if since is None or p.at >= since]
+
+        # No history store beside it: the record alone (block 41, section 4 reads the one reading of it).
+        look.world.state.series = SimpleNamespace(read=read, root=temp_root() / "series")
+        if hasattr(look.world.state, "history_root"):
+            look.world.state.history_root = lambda: None
         found = {a["over"]: a for a in look.averages(19721)}
         self.assertTrue(found["a day"]["whole"])
         self.assertTrue(found["a week"]["whole"])
         self.assertFalse(found["a month"]["whole"])
-        self.assertIn("days of Compass's record", found["a month"]["covers"])
+        self.assertIn("since ", found["a month"]["covers"])
+        self.assertIn(", 10 days", found["a month"]["covers"])
+        self.assertEqual("Compass's record", found["a month"]["source"])
         said = LookUps.average_words(list(found.values()))
         self.assertIn("over the last week", said)
         self.assertNotIn("over the last month", said)          # never a partial month said as a month
