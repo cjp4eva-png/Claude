@@ -1,7 +1,9 @@
-"""The overlay feed's "rotation" (rotation 1, section 2): the matched build of the character the game says he is on,
-its precast and its loop with each step's key slot and ms, the food and the utility with how many he holds - or the
-sentence why there is none, with the builds to pick from; his pick read from the add-on's own settings file.
-On the samples of tests/test_rotations.py (the survey's page and log, never the network).
+"""The overlay feed's "rotation" (rotation 1, section 2): the build HE PICKED for the character the game says he is
+on - his pick decides, never the match (block 42, section 2(b); his 167) - its precast and its loop with each step's
+key slot and ms, the food and the utility with how many he holds; always his pick list, the builds his bar matches
+first; and with no pick, no strip: "no rotation from Compass yet: pick a build".  His pick is read from the add-on's
+own settings file (or builds.json's, where the game runs on the recording PC).
+On the samples of tests/test_rotations.py (never the network).
 """
 
 from __future__ import annotations
@@ -13,7 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from compass.everywhere import HOLDINGS_NOT_READ, NONE_HELD, NOT_IN_THE_CHARACTERS_RECORD, ROTATION_NOT_READ_YET
+from compass.everywhere import (HOLDINGS_NOT_READ, NONE_HELD, NOT_IN_THE_CHARACTERS_RECORD, PICK_A_BUILD,
+                               ROTATION_NOT_READ_YET)
 from compass.rotations import build as build_module
 from compass.rotations import builds_path, build_path, match
 from compass.rotations.feed import RotationPart
@@ -52,9 +55,32 @@ class TheFeedsRotation(unittest.TestCase):
         state = SimpleNamespace(settings=self.settings, graph=graph)
         return SimpleNamespace(state=state, icons=Icons(self.root / "icons", None), log=None)
 
-    def test_the_matched_build_its_loop_and_his_counts(self) -> None:
+    def pick(self, character: str, slug: str) -> None:
+        """His pick as builds.json carries it where the game runs on the recording PC."""
+        said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
+        for entry in said["characters"]:
+            if entry["character"] == character:
+                entry["pick"] = slug
+        builds_path(self.reference).write_text(json.dumps(said), encoding="utf-8")
+
+    def test_no_pick_no_strip_and_the_list_the_likeliest_first(self) -> None:
+        """Block 42, section 2(b): his bar matches the Antiquary build, and still no rotation until he picks one."""
+        said = RotationPart(self.feed({91878: {"shared": 25}})).answer("Seianyx")
+        self.assertIsNone(said["build"])
+        self.assertEqual(PICK_A_BUILD, said["reason"])
+        self.assertEqual("no rotation from Compass yet: pick a build", said["reason"])
+        self.assertEqual(([], []), (said["loop"], said["precast"]))
+        self.assertEqual((SLUG, True), (said["choices"][0]["slug"], said["choices"][0]["ready"]))
+        self.assertGreater(len(said["choices"]), 1, "every build of his elite specialisation, none left out")
+        self.assertTrue(all(c["ready"] is False for c in said["choices"][1:]), "only the likeliest is read")
+
+    def test_his_pick_gives_the_build_its_loop_and_his_counts(self) -> None:
+        self.pick("Seianyx", SLUG)
         said = RotationPart(self.feed({91878: {"shared": 25}})).answer("Seianyx")
         self.assertEqual("Condition Antiquary - Spear", said["build"]["name"])
+        self.assertTrue(said["build"]["picked"])
+        self.assertEqual("", said["reason"])
+        self.assertEqual(SLUG, said["choices"][0]["slug"], "the list rides along, in its order")
         self.assertEqual(40694, said["build"]["dps"])
         self.assertEqual(10, len(said["loop"]))
         self.assertEqual({"skill_id": 73041, "name": "Mantis Sting", "slot": "weapon2", "set": "A", "ms": 0,
@@ -65,6 +91,7 @@ class TheFeedsRotation(unittest.TestCase):
         self.assertNotIn("price", json.dumps(said))
 
     def test_each_step_slotted_on_his_own_bar(self) -> None:
+        self.pick("Seianyx", SLUG)
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         for character in said["characters"]:
             if character["character"] == "Seianyx":
@@ -76,16 +103,21 @@ class TheFeedsRotation(unittest.TestCase):
         self.assertEqual("utility3", needles["slot"])
 
     def test_holdings_not_read_are_never_none(self) -> None:
+        self.pick("Seianyx", SLUG)
         said = RotationPart(self.feed(None)).answer("Seianyx")
         self.assertEqual((None, HOLDINGS_NOT_READ), (said["food"]["held"], said["food"]["words"]))
 
-    def test_no_match_gives_the_sentence_and_the_list(self) -> None:
+    def test_no_match_no_pick_the_same_sentence_and_the_list(self) -> None:
         said = RotationPart(self.feed({})).answer("El Chavo")
         self.assertIsNone(said["build"])
-        self.assertEqual("no benchmark build matches El Chavo's bar: Thief, Deadeye, Pistol & Pistol / Shortbow",
-                         said["reason"])
+        self.assertEqual(PICK_A_BUILD, said["reason"])
         self.assertTrue(said["choices"])
         self.assertFalse(any(c["ready"] for c in said["choices"]))
+        # builds.json still says why no build is first on his list.
+        entry = next(c for c in json.loads(builds_path(self.reference).read_text(encoding="utf-8"))["characters"]
+                     if c["character"] == "El Chavo")
+        self.assertEqual("no benchmark build matches El Chavo's bar: Thief, Deadeye, Pistol & Pistol / Shortbow",
+                         entry["sentence"])
 
     def test_his_pick_from_the_add_ons_folder(self) -> None:
         folder = self.root / "docs" / "Guild Wars 2" / "addons" / "compass-overlay"
@@ -95,6 +127,14 @@ class TheFeedsRotation(unittest.TestCase):
         with mock.patch.dict(os.environ, {"COMPASS_OVERLAY_DIR": str(folder), "COMPASS_PATHS_ONLY_UNDER": str(self.root)}):
             said = RotationPart(self.feed({})).answer("El Chavo")
         self.assertEqual(ROTATION_NOT_READ_YET.format(build="Power Deadeye - Axe & Dagger / Pistol"), said["reason"])
+
+    def test_his_pick_from_the_add_ons_folder_for_a_character_whose_bar_matches(self) -> None:
+        folder = self.root / "docs" / "Guild Wars 2" / "addons" / "compass-overlay"
+        folder.mkdir(parents=True)
+        (folder / "overlay.json").write_text(json.dumps({"rotation_picks": {"Seianyx": SLUG}}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"COMPASS_OVERLAY_DIR": str(folder), "COMPASS_PATHS_ONLY_UNDER": str(self.root)}):
+            said = RotationPart(self.feed({})).answer("Seianyx")
+        self.assertEqual(("Condition Antiquary - Spear", True), (said["build"]["name"], said["build"]["picked"]))
 
     def test_a_character_not_in_the_record(self) -> None:
         said = RotationPart(self.feed({})).answer("Nobody")

@@ -13,10 +13,15 @@ benchmarks list:
   Damage: a "Condition" build; Power without it: a "Power" build), then a damage build before a boon or
   special one (Quickness, Alacrity, Heal, Kite), then Snow Crows' own order (the benchmark's rank);
 * none matches: the sentence of everywhere.py ("no benchmark build matches <name>'s bar: <profession>,
-  <specialisation>, <weapons>") and the builds of his elite specialisation to pick from (of the
-  profession when the bar has none).  His pick is the add-on's (its settings file's "rotation_picks", on
-  the PC the game runs on); where the game runs on this PC, the pick is read here and written into
-  builds.json.
+  <specialisation>, <weapons>").
+
+HIS PICK DECIDES THE BUILD, NEVER THE MATCH (block 42, section 2(b); his 167: "compass should have the build
+data but I should manually select the builds").  Every character gets its PICK LIST - the builds of his elite
+specialisation (of his profession when the bar has none) - and the match only ORDERS it: the builds his bar
+matches first, in the order above, then the rest in the gear's order - never excluding one.  "matched" keeps the
+likeliest (the first of the list, when the bar matches any) for the status line and for the builds the source
+reads; it decides nothing.  His pick is the add-on's (its settings file's "rotation_picks", on the PC the game
+runs on); where the game runs on this PC, the pick is read here and written into builds.json.
 
 Pure apart from the reads: the record, the reference and the add-on's settings in; builds.json's
 characters out.
@@ -129,7 +134,8 @@ def read_picks(addon_dir: str | Path | None) -> dict[str, str]:
 
 def match(characters: Iterable[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]], ref: Reference,
           picks: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
-    """Each character answered: the build its bar matches, or the sentence and the builds to pick from."""
+    """Each character answered: its pick list, the builds its bar matches first - the likeliest as "matched" - or,
+    when none matches, the sentence that says so; and his pick when it is one of the list."""
     characters = list(characters)
     bars = {str(c["name"]): bar_of(c["value"]) for c in characters}
     items = ref.items({int(i) for bar in bars.values() for i in bar["weapons"].values()})
@@ -141,18 +147,25 @@ def match(characters: Iterable[Mapping[str, Any]], rows: Sequence[Mapping[str, A
         sets = sets_of(bar["weapons"], items, ref)
         kind = ref.stat_kind(bar["stats"])
         mine = [r for r in rows if str(r.get("profession")) == profession.lower()]
-        candidates = [r for r in mine if elite is not None and str(r.get("specialisation")) == str(elite.get("name"))
+        # His pick list: the builds of his elite specialisation, of his profession when the bar has none.
+        pool = [r for r in mine if elite is not None and str(r.get("specialisation")) == str(elite.get("name"))] \
+            or (mine if elite is None else [])
+        candidates = [r for r in pool if elite is not None
                       and sets_match(weapon_sets(str(r.get("weapons") or "")), sets)]
         candidates.sort(key=lambda r: _order(r, kind))
+        # The match only orders it (his 167): the builds his bar matches first, then the rest in the gear's order.
+        matching = {id(r) for r in candidates}
+        rest = sorted((r for r in pool if id(r) not in matching), key=lambda r: _order(r, kind))
         entry: dict[str, Any] = {
             "character": name, "profession": profession, "level": bar["level"],
             "specialisation": str(elite.get("name")) if elite else None,
             "weapons": weapons_words(sets), "gear": kind or None, "bar": bar["bar"],
             "sets": {k: list(v) for k, v in sets.items()},
-            "matched": None, "why": "", "sentence": "", "choices": [], "pick": None}
+            "matched": None, "why": "", "sentence": "", "choices": [_build_of(r) for r in candidates + rest],
+            "pick": None}
         if candidates:
-            best = candidates[0]
-            entry["matched"] = _build_of(best)
+            # The likeliest - first on the list; it decides nothing (his pick does).
+            entry["matched"] = _build_of(candidates[0])
             others = [full_name(r) for r in candidates[1:]]
             entry["why"] = (f"{profession}, {elite.get('name')}, {weapons_words(sets)}"
                             + (f"; {kind} by the gear's stats" if kind else "")
@@ -162,12 +175,9 @@ def match(characters: Iterable[Mapping[str, Any]], rows: Sequence[Mapping[str, A
                 name=name, profession=profession,
                 specialisation=str(elite.get("name")) if elite else NO_ELITE_SPECIALISATION,
                 weapons=weapons_words(sets) or NO_WEAPONS)
-            pool = [r for r in mine if elite is not None and str(r.get("specialisation")) == str(elite.get("name"))] \
-                or (mine if elite is None else [])
-            entry["choices"] = [_build_of(r) for r in pool]
-            picked = picks.get(name)
-            if picked and any(c["slug"] == picked for c in entry["choices"]):
-                entry["pick"] = picked
+        picked = picks.get(name)
+        if picked and any(c["slug"] == picked for c in entry["choices"]):
+            entry["pick"] = picked
         answered.append(entry)
     return answered
 

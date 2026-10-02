@@ -30,9 +30,11 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
         return
     builds = said.get("builds") or {}
     characters = said.get("characters") or []
+    # His pick decides a character's build, the match only orders its list (block 42, section 2(b)).
     yield (f"rotations at game build {said.get('game_build')}, made {_clock(said.get('made_at'))}: "
            f"{counted(sum(1 for b in builds.values() if b.get('file')), 'build')} read, "
-           f"{sum(1 for c in characters if c.get('matched'))} of {counted(len(characters), 'character')} matched; "
+           f"{sum(1 for c in characters if c.get('pick'))} of {counted(len(characters), 'character')} picked, "
+           f"{sum(1 for c in characters if c.get('matched'))} with a build their bar matches first on their list; "
            f"Snow Crows' list of {(said.get('list') or {}).get('rows')} builds read {_clock((said.get('list') or {}).get('read_at'))}")
     for slug, build in sorted(builds.items(), key=lambda kv: (kv[1].get("profession") or "", kv[0])):
         if not build.get("file"):
@@ -48,11 +50,16 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
                f"{build.get('game_build')}; the log's {int(build.get('dps') or 0):,} DPS; loop of "
                f"{counted(int(loop.get('steps') or 0), 'step')}, {loop.get('matched')} timed by the log - {build.get('said')}")
     for character in characters:
-        if character.get("matched"):
-            yield f"  {character['character']}: {character['matched']['name']}"
+        choices = character.get("choices") or []
+        pick = next((c.get("name") for c in choices if c.get("slug") == character.get("pick")), None)
+        if pick:
+            yield f"  {character['character']}: picked {pick}"
+        elif choices:
+            yield (f"  {character['character']}: no pick yet - {counted(len(choices), 'build')} to pick from, "
+                   f"{choices[0].get('name')} first" + ("" if character.get("matched") else
+                                                        f" ({character.get('sentence')})"))
         else:
-            pick = character.get("pick")
-            yield f"  {character['character']}: {character.get('sentence')}" + (f" - picked: {pick}" if pick else "")
+            yield f"  {character['character']}: {character.get('sentence')}"
     log = folder(reference_dir) / REQUESTS_LOG
     if log.is_file():
         rows = log.read_text(encoding="utf-8").splitlines()[1:]

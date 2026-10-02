@@ -3,10 +3,14 @@ by one line in compass.overlay.Feed.keep.
 
 For the character the game says he is on (the feed's "character"):
 
-* ``build``: the Snow Crows build his active bar matched (builds.json, the refresh job's pass on the recording
-  PC) - or, when none did, his pick: the add-on keeps his pick in its own settings file (``rotation_picks`` in
-  overlay.json, written by its one worker), and this window reads that file in the add-on's own folder (the
-  folder it writes its port note in) - the add-on makes no write to Compass;
+* ``build``: the Snow Crows build HE PICKED for this character, and only that (block 42, section 2(b); his 167:
+  "compass should have the build data but I should manually select the builds") - the match never decides: the
+  add-on keeps his pick in its own settings file (``rotation_picks`` in overlay.json, written by its one worker),
+  and this window reads that file in the add-on's own folder (the folder it writes its port note in) - the add-on
+  makes no write to Compass;
+* ``choices``: always, his pick list - the builds of his elite specialisation (builds.json, the refresh job's pass
+  on the recording PC), the builds his active bar matches first, the likeliest at the top: the add-on draws the
+  list in this order; each says whether it is read yet;
 * ``precast`` and ``loop``: every step with its skill id and name, its key slot (``weapon2``, ``profession2``,
   ``utility1`` ... - the add-on turns a slot into his own key), its ms from the loop's start and its cast's
   length from the benchmark log, or the sentence "no cast in the log"; ``pictures`` holds each skill's picture
@@ -14,8 +18,9 @@ For the character the game says he is on (the feed's "character"):
 * ``food`` and ``utility``: the item, its name, its picture and HOW MANY HE HOLDS across his bags, bank, shared
   slots and material storage (the holdings record): "you hold 12", "none in your bags, bank or materials" - NO
   price (his 63);
-* when there is no build to show: ``build`` null and ``reason`` the sentence why (everywhere.py's words), with
-  ``choices`` - the builds of his elite specialisation to pick from, each saying whether it is read yet.
+* when there is no build to show: ``build`` null and ``reason`` the sentence why (everywhere.py's words) - with
+  no pick, "no rotation from Compass yet: pick a build" (no pick, no strip); with no build to pick at all, the
+  sentence that none matches.
 
 Null when the game does not run on this PC.  Nothing here asks the network but the window's own picture fetcher
 (the game's render service, once per skill, as the drop's pictures are fetched).
@@ -29,7 +34,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..everywhere import (HOLDINGS_NOT_READ, NONE_HELD, NO_ROTATIONS_YET, NOT_IN_THE_CHARACTERS_RECORD,
-                          ROTATION_NOT_READ_YET)
+                          PICK_A_BUILD, ROTATION_NOT_READ_YET)
 from . import build_path, builds_path
 from .match import ADDON_SETTINGS, PICKS_KEY
 
@@ -113,18 +118,17 @@ class RotationPart:
             said["reason"] = NOT_IN_THE_CHARACTERS_RECORD.format(name=character)
             return said
         index = builds.get("builds") or {}
-        chosen = entry.get("matched")
-        picked = False
-        if not chosen:
-            pick = self._picks().get(str(entry.get("character"))) or entry.get("pick")
-            chosen = next((c for c in entry.get("choices") or () if c.get("slug") == pick), None)
-            picked = chosen is not None
-            said["choices"] = [{"slug": c.get("slug"), "name": c.get("name"),
-                                "ready": bool((index.get(c.get("slug")) or {}).get("file"))}
-                               for c in entry.get("choices") or ()]
-            if chosen is None:
-                said["reason"] = str(entry.get("sentence") or "")
-                return said
+        # His pick list, always, in builds.json's order - the builds his bar matches first (block 42, section 2(b)).
+        said["choices"] = [{"slug": c.get("slug"), "name": c.get("name"),
+                            "ready": bool((index.get(c.get("slug")) or {}).get("file"))}
+                           for c in entry.get("choices") or ()]
+        # HIS PICK decides the build, never the match: no pick, no strip.
+        pick = self._picks().get(str(entry.get("character"))) or entry.get("pick")
+        chosen = next((c for c in entry.get("choices") or () if c.get("slug") == pick), None)
+        picked = chosen is not None
+        if chosen is None:
+            said["reason"] = PICK_A_BUILD if said["choices"] else str(entry.get("sentence") or "")
+            return said
         document = self.files.read(build_path(self.reference, str(chosen.get("profession")), str(chosen.get("slug"))))
         if not isinstance(document, Mapping):
             said["reason"] = ROTATION_NOT_READ_YET.format(build=chosen.get("name"))

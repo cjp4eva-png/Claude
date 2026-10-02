@@ -1520,9 +1520,10 @@ def _ectoplasm_has_its_whole_history(ctx: Mapping[str, Any]) -> tuple[bool, str,
 
 
 def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
-    """Every character of builds.json has the build its bar matched - whose file was read, or whose refusal is
-    written down - or the sentence that says none does; and every build read times its loop by its own benchmark
-    log (rotation 1).  It waits while the rotations are not read on this PC yet."""
+    """Every character of builds.json has its ordered pick list - the build its bar matches first (whose file was
+    read, or whose refusal is written down) - or the sentence that none exists to pick; and every build read times
+    its loop by its own benchmark log (rotation 1; reworded by block 42, section 2(b): his pick decides the build,
+    the match only orders the list).  It waits while the rotations are not read on this PC yet."""
     from ..rotations import build_path, builds_path
 
     settings = ctx.get("settings")
@@ -1537,12 +1538,17 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
     characters = said.get("characters") or []
     # A pass a test or a truth limited to some builds (the source's ``only``) never asked for the others.
     limited = said.get("limited_to")
+    listed = 0
     for character in characters:
         matched = character.get("matched")
-        if matched is None and not str(character.get("sentence") or "").startswith("no benchmark build matches"):
-            return False, f"{character.get('character')} has neither a build nor the sentence", ""
+        choices = character.get("choices") or []
+        if not choices and not str(character.get("sentence") or "").startswith("no benchmark build matches"):
+            return False, f"{character.get('character')} has neither a pick list nor the sentence that none exists", ""
+        if matched is not None and (not choices or choices[0].get("slug") != matched.get("slug")):
+            return False, f"{character.get('character')}'s pick list does not start with the build its bar matches", ""
         if matched is not None and matched.get("slug") not in builds and (limited is None or matched.get("slug") in limited):
             return False, f"{character.get('character')}'s build {matched.get('name')} is not in the builds read", ""
+        listed += 1 if choices else 0
     timed = 0
     for slug, build in builds.items():
         if not build.get("file"):
@@ -1556,9 +1562,10 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         timed += 1
     from ..words import counted
 
-    return True, (f"yes: {counted(len(characters), 'character')} answered, "
-                  f"{sum(1 for c in characters if c.get('matched'))} matched; {counted(timed, 'build')} read, each loop "
-                  f"timed by its own log"
+    return True, (f"yes: {counted(len(characters), 'character')} answered, {listed} with a pick list "
+                  f"({sum(1 for c in characters if c.get('matched'))} of them led by the build their bar matches), "
+                  f"{len(characters) - listed} with the sentence that none exists; {counted(timed, 'build')} read, "
+                  f"each loop timed by its own log"
                   + (f" (a pass limited to {len(limited)} of them: a test's or a truth's)" if limited is not None else "")), ""
 
 

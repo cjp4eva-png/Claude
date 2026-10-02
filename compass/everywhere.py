@@ -265,6 +265,9 @@ NONE_HELD = "none in your bags, bank or materials"
 HOLDINGS_NOT_READ = "your holdings are not read yet"
 #: No builds.json at all: the refresh job has not made its first pass of the rotations.
 NO_ROTATIONS_YET = "no rotations are read yet: Compass's refresh job reads them at its next pass"
+#: A character he has picked no build for: his pick decides the build, never the match - no pick, no strip (block 42,
+#: section 2(b); his 167).  The add-on's two approved words of rotation 1 (his 168), joined.
+PICK_A_BUILD = "no rotation from Compass yet: pick a build"
 
 
 def no_time(meta: str = "", on_a_timer: bool = True) -> str:
@@ -1703,7 +1706,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NOT_SINCE_WEEKLY_RESET", "READ_BEFORE_DAILY_RESET", "READ_BEFORE_WEEKLY_RESET", "NOT_COUNTED_YET",
            "NOT_SAID_WHERE_FROM", "NO_PRICES_YET", "NO_PRICE_BEFORE", "NO_PRICES_BETWEEN", "DAILY_ONLY_HERE",
            "NAS_HISTORY_UNREAD", "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
-           "NO_KILL_COUNTED_YET",
+           "NO_KILL_COUNTED_YET", "PICK_A_BUILD",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
            "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "NONE_HELD", "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",

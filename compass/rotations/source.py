@@ -13,8 +13,9 @@ ONE PASS (``fetch``):
    ``rotation-sources/benchmarks.json``);
 2. THE MATCH: every character of the newest characters record matched to a build of the list
    (:mod:`compass.rotations.match`) - into ``builds.json``;
-3. THE PULLS: for each build that matters to him - matched, picked, or among the builds of the same elite
-   specialisation offered to a character no build matches (so his pick on the game PC finds it read) -
+3. THE PULLS: for each build that matters to him - the likeliest of a character's list, picked, or among the
+   builds of the same elite specialisation offered to a character no build matches (so his pick on the game PC
+   finds it read; block 42's section 2(b) left this set as it was) -
    its Snow Crows page, its benchmark log's JSON (dps.report) and the simulator's three preset files
    (Kadenar/gw2-combat-simulator: the profession's manifest once per pass, the build's and the rotation's
    files), one request a second, each written in ``requests.log``.  A page or a log that changed shape is
@@ -64,10 +65,10 @@ USER_AGENT = "GW2Compass-rotations/1 (personal use; one read per game build)"
 #: The staging folder's name for the files that go into place when builds.json is adopted.
 NEXT_DIRNAME = "next"
 #: How builds.json's characters are kept apart from its builds.
-WHAT = ("The builds that matter to him: every character of the newest characters record with the Snow Crows "
-        "benchmark build its active bar matches (profession, elite specialisation, weapon sets), or the sentence "
-        "that says none does and the builds of its elite specialisation to pick from; and every build read, at "
-        "which game build.")
+WHAT = ("The builds that matter to him: every character of the newest characters record with its pick list - the "
+        "Snow Crows benchmark builds of its elite specialisation, the ones its active bar matches (profession, elite "
+        "specialisation, weapon sets) first, the likeliest as 'matched' - or the sentence that says none matches; "
+        "his pick decides the build, never the match; and every build read, at which game build.")
 
 
 def _now() -> _dt.datetime:
@@ -272,8 +273,12 @@ class SnowCrowsRotationsSource(ReferenceSource):
         for entry in answered:
             if entry.get("matched"):
                 wanted[entry["matched"]["slug"]] = dict(entry["matched"])
+            # The builds read stay as rotation 1 read them (block 42, section 2(b)): every character has its pick
+            # list now, but the list of a character whose bar matches a build is read at its likeliest (above) and
+            # at his pick; the whole list of a character no build matches, as before.
             for choice in entry.get("choices") or ():
-                if choice["slug"] == entry.get("pick") or (self.pull_the_choices and entry.get("specialisation")):
+                if choice["slug"] == entry.get("pick") or (self.pull_the_choices and entry.get("specialisation")
+                                                           and not entry.get("matched")):
                     wanted.setdefault(choice["slug"], dict(choice))
         if self.only is not None:
             wanted = {slug: row for slug, row in wanted.items() if slug in self.only}
