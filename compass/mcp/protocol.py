@@ -36,7 +36,8 @@ LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_NAME = "compass"
 SERVER_TITLE = "GW2 Compass"
 #: Raised when the tools a client sees change: "12" with block 42 (section 3: start and rows on every tool; section 4:
-#: trades_totals; section 5: the trades' filters) - one number for the block, installed at once.
+#: trades_totals; section 5: the trades' filters; section 6: the descriptions say how to ask) - one number for the
+#: block, installed at once.
 SERVER_VERSION = "12"
 
 INSTRUCTIONS = (
@@ -45,7 +46,8 @@ INSTRUCTIONS = (
     "knows - his projects and their plans, prices over time, his trade history, his drops, where he and "
     "his characters have been, and where things come from. Combine the tools to answer any question "
     "about his account: 'account' for any area, 'find' to turn a name into ids, 'item' for one item "
-    "whole, 'unlock' for what a thing still needs, 'story' for story progress, 'game_api' for any other "
+    "whole, 'unlock' for what a thing still needs, 'story' for story progress, 'trades_totals' for anything "
+    "about his trades that adds up ('trades' for the individual trades), 'game_api' for any other "
     "address. Every answer has 'spoken', plain words to say aloud, and 'rows', the lines behind them; "
     "read the spoken part to him first, and say where it came from and how old it is. Always pass his "
     "question word for word in 'question'. An answer that leaves rows out says 'Rows N to M of T' and carries "

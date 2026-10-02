@@ -288,10 +288,13 @@ class Questions:
                   "required": ["item"], "additionalProperties": False},
                  lambda a: self.look.item(_text(a, "item"))),
             Tool("trades", "My trading post trades",
-                 "His trading post buys and sells: the game's servers for its last 90 days, Compass's own record "
-                 "for anything older. Optional: one item, a list of items, the item type and rarity (combined: type "
-                 "Weapon with rarity Exotic is every exotic weapon), one side, how many days back - or from and to "
-                 "dates.",
+                 "His trading post buys and sells, one row per trade, newest first: the game's servers for its last "
+                 "90 days, Compass's own record for anything older; its first sentence sums every trade of the range. "
+                 "For 'how much did I spend on X' and for anything that adds up, use trades_totals - one line per item "
+                 "over every trade; page through these raw rows with start only when the individual trades are "
+                 "wanted. Every answer says what it left out. Optional: one item, a list of items, the item type and "
+                 "rarity (combined: type Weapon with rarity Exotic is every exotic weapon), one side, how many days "
+                 "back - or from and to dates.",
                  {"type": "object", "properties": {
                      "side": {"type": "string", "enum": ["both", "bought", "sold"], "default": "both"},
                      "days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 30,

@@ -1511,6 +1511,35 @@ the data it answers from sits on a copy of the state folder that goes when
 the server goes, and it holds no API key. `tools\ask_compass.py` asks it a
 question by hand.
 
+**Every answer is whole, or says what it left out.** Each tool answers with
+every row it found, and Compass hands them over a page at a time: every
+tool takes `start` (the first row's number, 1 when left out) and `rows` (how
+many, the page when left out, never more), and every answer with rows
+carries `rows_shown` (from, to, of). When an answer stops before its last
+row its words say so: "Rows 1 to 500 of 28,645; ask again with start=501 for
+the next." The page is the setting `door.rows_per_answer` (500: the most
+trade rows that fit one answer, measured on your own trades - see "Every
+setting explained"). An answer still too long for the phone's assistant is
+cut to fit, and its words say how many rows it left out. A sum or a count
+in the words is always worked out over every row, never over a page.
+
+**Your trades have two tools.** `trades` gives the trades themselves, one
+row each, newest first - the game's servers for their newest 200 a side
+within their 90 days, Compass's own record of your trades for everything
+else - and its first sentence sums every trade of the range.
+`trades_totals` adds them up, one line per item (its name and id, how many
+trades, the quantity, the coins in all and the average each), largest coins
+first, with a grand total over every item that is never paged and is always
+the same sum the `trades` sentence says for the same question: it is the
+one for "how much did I spend on X" and anything else that adds up. Both
+take a range (days back, or from and to dates), a side (bought, sold or
+both) and the same filters, combined: `item` (a name or an id), `items` (a
+list of ids), `type` (the game's item type: Weapon, Armor, Trinket,
+Consumable, CraftingMaterial and the rest) and `rarity` (Junk to
+Legendary); type Weapon with rarity Exotic is every exotic weapon. An
+unknown type or rarity is refused with the known ones; a name that matches
+several items asks which.
+
 ```
 python -m compass door setup
 python -m compass door off
@@ -1531,9 +1560,14 @@ changing the pass phrase (on the page, with the old one) ends every login.
 `door off` and `door on` flip it, `door status` says what its files say, and
 `door run` is the door process itself. Its files beside the state are
 `door.json`, `login.json` (the pass phrase's hash, the clients, the logins,
-each only as a hash), `questions.jsonl` (who asked which tool when, never the
-answers) and `health.json`, which the health window reads for its Door row:
-closed, open and waiting for the tunnel, or open with the last question.
+each only as a hash), `questions.jsonl` and `health.json`, which the health
+window reads for its Door row: closed, open and waiting for the tunnel, or
+open with the last question. `questions.jsonl` is the question log: one line
+per question - when (in UTC and your own clock), which tool, what it looked
+for (`start` and `rows` included), your question in your own words when
+Claude passed it, where the answer came from and how old it was, how long it
+took, how many rows it carried and which login asked; never an answer,
+never the key.
 
 **Words on the screens are the game's words.** Buy orders and sell listings,
 not an order book; cost of what you hold, not a basis; average cost, worth
