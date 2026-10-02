@@ -408,6 +408,7 @@ window.compassMarks = (function () {
     // the page filled in for a Glob of Ectoplasm while an Ancient Bone was on
     // screen, and "Watch this item" did nothing because it was still disabled.
     closeTheWatchForm();
+    clearChart();
     working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
     // Keep the plan context in the address only while it is this item's.
     var keep = keeps && /[?&]for=/.test(location.search) ? location.search : "";
@@ -423,7 +424,7 @@ window.compassMarks = (function () {
     var button = $("watch-this");
     if (button) button.disabled = false;
   }
-  window.addEventListener("popstate", function (e) { if (e.state && e.state.id) { state.id = e.state.id; state.qty = null; loadItem(); } });
+  window.addEventListener("popstate", function (e) { if (e.state && e.state.id) { state.id = e.state.id; state.qty = null; clearChart(); loadItem(); } });
 
   function loadItem() {
     if (!state.id) return;
@@ -672,9 +673,31 @@ window.compassMarks = (function () {
 
   // ------------------------------------------------------------ history --
   function loadHistory() {
-    api("/api/item/" + state.id + "/history?" + spanQuery({ span: state.historySpan, from: state.historyFrom, to: state.historyTo })).then(function (h) {
-      if (h.error) return; drawChart($("chart"), h); legend(h);
+    var asked = state.id;
+    api("/api/item/" + asked + "/history?" + spanQuery({ span: state.historySpan, from: state.historyFrom, to: state.historyTo })).then(function (h) {
+      // An answer for an item no longer open is dropped: never another item's chart (block 43, section 1(i)).
+      if (h.error || asked !== state.id) return;
+      drawChart($("chart"), h); legend(h);
+      $("chart").dataset.drawnFor = String(asked);
     });
+  }
+  // An item change empties the chart, its legend, its "no prices" sentence and the unread words at once; the next
+  // item's history draws when it lands - never the last item's chart, or "Compass has no prices of it yet", under
+  // another item's buy orders and sell listings (block 43, section 1(i); his 251: a still caught Mystic Clover's
+  // empty chart under Glob of Ectoplasm's book for a few seconds).
+  function clearChart() {
+    var canvas = $("chart");
+    if (!canvas) return;
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.dataset.drawnFor = "";
+    chartDrawn = null;
+    hideReading();
+    $("legend").innerHTML = "";
+    var box = document.getElementById("history-nothing");
+    if (box) { box.textContent = ""; box.hidden = true; }
+    var source = document.getElementById("history-source");
+    if (source && source.dataset.sources !== undefined) source.textContent = source.dataset.sources;
   }
   rangeBar($("range-history"), "30d", function (r) { state.historySpan = r.span; state.historyFrom = r.from; state.historyTo = r.to; loadHistory(); });
   function legend(h) {
