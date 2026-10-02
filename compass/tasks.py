@@ -504,19 +504,46 @@ def the_daily_crafts(seen: Seen) -> list[tuple[str, Any]]:
     return sorted(found, key=lambda pair: str(getattr(pair[1], "name", "") or pair[0]))
 
 
-class _Named:
-    """An item the reference does not hold, by its slug's words."""
+def craft_names(reference_dir: str | Path | None) -> dict[int, str]:
+    """The daily crafts' own names from the game's item list on disk, for a row worked out before the items are
+    loaded - the reference's daily crafting list holds ids, not names (block 40, section 6: the door asked in its
+    first minute said "None made yet today:." with no names).  graph.loaders.items_names_and_rarities, about 0.6 s
+    once, kept while the file is unchanged."""
+    if not reference_dir:
+        return {}
+    return _kept(Path(reference_dir) / "api-items" / "items.jsonl", _craft_names) or {}
 
-    def __init__(self, slug: str) -> None:
+
+def _craft_names(path: Path) -> dict[int, str]:
+    from .account import DAILY_CRAFT_ITEMS
+    from .graph.loaders import items_names_and_rarities
+
+    every = items_names_and_rarities(path.parent.parent)
+    return {item_id: every[item_id][0] for item_id in DAILY_CRAFT_ITEMS.values() if every.get(item_id, ("",))[0]}
+
+
+def craft_name(slug: str, names: Mapping[int, str]) -> str:
+    """A daily craft's name: the game's item list's, else its id's words."""
+    from .account import DAILY_CRAFT_ITEMS
+
+    return str(names.get(DAILY_CRAFT_ITEMS.get(slug, 0)) or "") or slug.replace("_", " ").title()
+
+
+class _Named:
+    """An item the loaded items do not hold: its name from the game's item list on disk, else its slug's words."""
+
+    def __init__(self, slug: str, names: Mapping[int, str] | None = None) -> None:
         self.id, self.icon, self.rarity = 0, "", ""
-        self.name = slug.replace("_", " ").title()
+        self.name = craft_name(slug, names or {})
 
 
 def daily_crafting(seen: Seen, ident: str = "") -> dict[str, Any]:
     from .resets import next_daily_reset
 
     when = BACK_AT.format(clock=clock(next_daily_reset(seen.now)))
-    crafts = [(slug, item if item is not None else _Named(slug)) for slug, item in the_daily_crafts(seen)]
+    found = the_daily_crafts(seen)
+    on_disk = craft_names(seen.reference_dir) if any(item is None for _, item in found) else {}
+    crafts = [(slug, item if item is not None else _Named(slug, on_disk)) for slug, item in found]
     every = [item for _, item in crafts]
     read = seen.read_at("dailycrafting")
     if not seen.observed("dailycrafting"):
@@ -716,4 +743,4 @@ __all__ = ["Task", "KIND", "PREFIX", "CLOCK", "TICK", "OFFERED", "BY_KEY", "ROWS
            "wvw_match", "next_skirmish", "next_matchup", "back_when", "his_tick", "in_his_words", "plain", "clock",
            "agents_count", "the_daily_crafts", "TICK_IT_YOURSELF", "TICKED_BY_YOU", "OWN_WORDS",
            "THE_GAME_TICKS_IT", "GOODS", "search_note", "offered", "NOTE_WEEKLY_RESET", "crafts_pieces",
-           "read_at_words", "READ_AT"]
+           "read_at_words", "READ_AT", "craft_names", "craft_name"]

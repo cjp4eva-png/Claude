@@ -655,11 +655,15 @@ class LookUps:
         from ..account import DAILY_CRAFT_ITEMS
         from ..words import number_words
 
+        on_disk: dict[int, str] = {}
+
         def named(slug: str) -> str:
             try:
                 return self.item_name(DAILY_CRAFT_ITEMS[slug])
-            except Exception:                    # noqa: BLE001 - no world loaded: the reference's own name
-                return str(self.names.name("daily craft", slug, slug.replace("_", " ").title()))
+            except Exception:                    # noqa: BLE001 - no world loaded yet: the game's item list on disk
+                if not on_disk:                  # (the daily crafting list holds ids, not names), as the box does
+                    on_disk.update(tasks.craft_names(self.names.root))
+                return tasks.craft_name(slug, on_disk)
 
         slugs = [s for s in tasks.daily_craft_slugs(self.names.root) if s in DAILY_CRAFT_ITEMS] or list(DAILY_CRAFT_ITEMS)
         crafts = sorted(((slug, SimpleNamespace(id=0, icon="", rarity="", name=named(slug))) for slug in slugs),

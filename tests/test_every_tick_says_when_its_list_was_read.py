@@ -6,7 +6,9 @@ subline; and the phone's done-today and this-week answers say the box's sentence
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from compass import tasks
@@ -21,8 +23,22 @@ LISTS_READ = "2026-10-01T23:51:48+00:00"          # the account job's read of th
 HOLDINGS_READ = "2026-10-01T23:53:18+00:00"       # a ten-minute holdings read after it
 
 
+CRAFTS = {43772: "Charged Quartz Crystal", 46744: "Glob of Elder Spirit Residue", 46742: "Lump of Mithrillium",
+          46740: "Spool of Silk Weaving Thread", 46745: "Spool of Thick Elonian Cord"}
+
+
 def local(stamp: str) -> str:
     return f"{_dt.datetime.fromisoformat(stamp).astimezone():%H:%M}"
+
+
+def a_reference_with_the_crafts() -> Path:
+    """A made reference: the game's item list holding the five daily crafts, the refresh job's way (its header line
+    first).  The daily crafting list itself holds ids only ("lump_of_mithrilium", one l short of the item's name)."""
+    root = temp_root() / "reference"
+    (root / "api-items").mkdir(parents=True)
+    rows = [{"_compass": {"endpoint": "items"}}] + [{"id": i, "name": n, "rarity": "Ascended"} for i, n in CRAFTS.items()]
+    (root / "api-items" / "items.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return root
 
 
 def an_account() -> AccountState:
@@ -60,6 +76,13 @@ class TheBoxSaysIt(unittest.TestCase):
         self.assertTrue(tasks.daily_crafting(seen)["said"].endswith(f"Read at {local(LISTS_READ)}."))
         self.assertEqual(f"Read at {local(LISTS_READ)}.", tasks.read_at_words(LISTS_READ))
 
+    def test_before_the_items_are_loaded_the_crafts_keep_their_own_names(self) -> None:
+        seen = tasks.Seen(a_reference_with_the_crafts(), an_account(), {}, {}, NOW)
+        self.assertEqual("One made today: Charged Quartz Crystal. Not yet: Glob of Elder Spirit Residue, Lump of "
+                         "Mithrillium, Spool of Silk Weaving Thread and Spool of Thick Elonian Cord. "
+                         f"Read at {local(LISTS_READ)}.", tasks.daily_crafting(seen)["said"],
+                         "the game's item list's names - never the ids' words (\"Glob Of ...\", \"Mithrilium\")")
+
 
 class ThePhoneSaysTheBoxsSentences(unittest.TestCase):
     def test_the_crafts_sentence_and_the_lists_read(self) -> None:
@@ -78,6 +101,21 @@ class ThePhoneSaysTheBoxsSentences(unittest.TestCase):
                          "Mithrillium, Spool of Silk Weaving Thread and 1 more", said,
                          "the box's own words, its lists said the phone's way: three at most in one breath")
         self.assertEqual(f"Read at {local(LISTS_READ)}.", LookUps._own_read(look, "daily crafting"))
+
+    def test_asked_before_its_world_is_loaded_the_phone_still_names_the_crafts(self) -> None:
+        """Found by the section's truth: the door asked in its first minute, before its world was loaded, said "None
+        made yet today:." - the fallback read the daily crafting list, which holds ids, not names."""
+        from compass.mcp.live import Reading
+        from compass.mcp.lookups import LookUps
+
+        def not_loaded(item_id: object) -> str:
+            raise AttributeError("'NoneType' object has no attribute 'reference'")
+
+        reading = Reading(address="account/dailycrafting", template="account/dailycrafting", value=[],
+                          source="record", at=LISTS_READ)
+        look = SimpleNamespace(names=SimpleNamespace(root=a_reference_with_the_crafts()), item_name=not_loaded)
+        self.assertEqual("None made yet today: Charged Quartz Crystal, Glob of Elder Spirit Residue, Lump of "
+                         "Mithrillium and 2 more", LookUps._crafts_sentence(look, reading))
 
 
 if __name__ == "__main__":
