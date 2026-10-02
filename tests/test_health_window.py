@@ -230,7 +230,9 @@ class EverythingRunningTests(HealthBase):
         self.assertEqual("gw2.app puller", row["name"])
         self.assertEqual("idle", row["chip"])
         self.assertEqual(f"Everything cached; checks again at {at(0, 50, day=13)}", row["saying"])
-        self.assertEqual("103,210 pages read · 607 items gw2.app does not have · 93 MB", row["notes"][0])
+        # What it does now (block 41, section 7): its item pages, each read again after a game update.
+        self.assertEqual("74,101 item pages, each read again after a game update · 103,210 pages read since it "
+                         "started · 607 items gw2.app does not have · 93 MB", row["notes"][0])
 
     def test_the_refresh_row_when_it_is_waiting(self) -> None:
         row = self.row(self.picture(), "refresh")

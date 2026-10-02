@@ -460,7 +460,10 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
     left = int(health.get("re_read_left") or 0)
     cached = health.get("cached") or {}
     missing = int((health.get("missing") or {}).get("item") or 0)
-    notes = [f"{int(health.get('requests') or 0):,} pages read · "
+    # What it does now (block 41, section 7): the item pages, each read again after a game update - no price, no
+    # feed, no Peu lane any more.
+    notes = [f"{int(cached.get('items') or 0):,} item pages, each read again after a game update · "
+             f"{int(health.get('requests') or 0):,} pages read since it started · "
              f"{missing:,} items gw2.app does not have · "
              f"{_megabytes(running.memory_mb if running else None)}"]
     if re_read and not left:

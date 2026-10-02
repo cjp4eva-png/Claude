@@ -593,6 +593,7 @@ never by scraping pages):
 | `gemstore-catalogue` | the gem store as the game itself knows it: 2,036 things with their official store pictures and what is in each bundle, and the rotation schedule with its start and end days (thatshaman's gemstore.json, read from the game's data files); every version is kept, because the schedule is the only place a past rotation date survives | weekly, and daily for the week after a game update | yes |
 | `wiki-gemstore-history` | every gem store thing's own wiki page: each period it was in the store with its discount and sale, a rename, a bundle's store text, and the wiki's icon file for a thing with no item of its own name. A full read first (about 80 requests), then each day only the pages the wiki has edited since (one request on a quiet day), and a full read again after a game update | daily | yes |
 | `gw2efficiency-blacklist` | items the trading post lists that cannot really be traded | **pinned** — only with `--force` | **No** |
+| `peu-research` | Peu Research Center: what the community has measured - the gold an hour of node farms, a node's worth per gather, hero's choice chests, salvage, and what 17 currencies and 12 exchangeables are worth in gold - **estimates**; 33 pages, one every two seconds, read by the refresh job and nothing else; the same figures make the same file, so an unchanged read is never adopted as new | once, and again at every game update, then daily for the 7 days after it - never on a clock | yes |
 
 For `estreya` and `wardrobe`, the copy on the NAS is used the first time if
 the download fails, so a fresh install still works offline. After that a
@@ -1610,8 +1611,12 @@ through the merchant's full catalogue; a vendor's own waypoint is preferred
 over the nearest-by-coordinates guess, with the difference logged; guaranteed
 container contents are deterministic edges; a Mystic Forge expectation that
 disagrees with the wiki research is logged, never adopted; Wizard's Vault
-listings rate astral acclaim; the timers are compared with the Estreya
-schedule by name. Difference logs live under `state/gw2app/`.
+listings rate astral acclaim. Difference logs live under `state/gw2app/`.
+
+The health window's puller row says what it does: how many item pages it keeps,
+each read again after a game update, how many pages it has read since it started,
+how many items gw2.app has no page for, and its memory - or, with the setting off,
+"switched off in the settings".
 
 ## For developers
 
