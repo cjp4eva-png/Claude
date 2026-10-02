@@ -236,6 +236,73 @@ class TheCopyOfHisState(unittest.TestCase):
         self.assertEqual(before, after)
 
 
+class TheCopyTakesOnlyTheNewTail(unittest.TestCase):
+    """Block 43, section 1(k) (the facts' PART 7): a top-up re-copied whole files - the 20 MB drops record, the day's
+    position files - up to every 30 s while he plays.  A file of his state that only grows now gives the copy its new
+    tail alone, once the copy is seen to be the start of his file; a file written anew is copied whole."""
+
+    def setUp(self):
+        self.root = temp_root()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.his = self.root / "his" / "state"
+        for folder in ("drops", "positions", "projects"):
+            (self.his / folder).mkdir(parents=True)
+        self.drops = self.his / "drops" / "drops.jsonl"
+        self.day = self.his / "positions" / "2026-10-02.jsonl"
+        self.drops.write_bytes(b"".join(b'{"id": "%d", "item": 19721}\n' % n for n in range(5000)))
+        self.day.write_bytes(b'{"x": 1}\n' * 2000)
+        (self.his / "projects" / "projects.json").write_text('{"projects": []}', encoding="utf-8")
+        self.target = self.root / "copy" / "state"
+        self.copy = StateCopy(self.his, self.target)
+        self.copy.top_up()
+        self.first = self.copy.bytes_copied
+
+    def grow(self, path, data):
+        time.sleep(0.02)
+        with path.open("ab") as out:
+            out.write(data)
+
+    def test_the_append_only_files_are_named(self):
+        for relative in (("drops", "drops.jsonl"), ("positions", "2026-10-02.jsonl"), ("positions", "game-sessions.jsonl"),
+                         ("positions", "own", "CHINO-DESKTOP", "2026-10-02.jsonl"), ("karma", "2026-09-30.jsonl"),
+                         ("drf", "raw", "DEDICATED-PC", "2026-09-27.log"), ("alerts", "log.jsonl")):
+            self.assertTrue(StateCopy.append_only(relative), relative)
+        for relative in (("projects", "projects.json"), ("positions", "latest.json"), ("market", "published-archive.jsonl"),
+                         ("drops", "drops.jsonl.before-maps-filled-20260927-190403"), ("alerts", "alerts.json")):
+            self.assertFalse(StateCopy.append_only(relative), relative)
+
+    def test_a_grown_file_gives_the_copy_only_its_new_tail(self):
+        new = b'{"id": "5000", "item": 24277}\n{"id": "5001", "item": 19976}\n'
+        self.grow(self.drops, new)
+        self.grow(self.day, b'{"x": 2}\n')
+        self.assertEqual(2, self.copy.top_up())
+        self.assertEqual(len(new) + 9, self.copy.bytes_copied - self.first, "the two tails, nothing more")
+        self.assertEqual((2, 3), (self.copy.tails, self.copy.whole_copies))
+        self.assertEqual(self.drops.read_bytes(), (self.target / "drops" / "drops.jsonl").read_bytes())
+        self.assertEqual(self.day.read_bytes(), (self.target / "positions" / "2026-10-02.jsonl").read_bytes())
+
+    def test_a_file_written_anew_is_copied_whole(self):
+        time.sleep(0.02)
+        # The map fill's way (27 September): every line written again, larger.
+        self.drops.write_bytes(b"".join(b'{"id": "%d", "item": 19721, "map": 1517}\n' % n for n in range(5000)))
+        self.assertEqual(1, self.copy.top_up())
+        self.assertEqual(self.drops.stat().st_size, self.copy.bytes_copied - self.first)
+        self.assertEqual(self.drops.read_bytes(), (self.target / "drops" / "drops.jsonl").read_bytes())
+
+    def test_a_copy_the_door_wrote_into_is_copied_whole_again(self):
+        with (self.target / "positions" / "2026-10-02.jsonl").open("ab") as out:
+            out.write(b'{"x": "the copy\'s own"}\n')
+        self.grow(self.day, b'{"x": 3}\n' * 10)
+        self.copy.top_up()
+        self.assertEqual(self.day.read_bytes(), (self.target / "positions" / "2026-10-02.jsonl").read_bytes())
+
+    def test_a_file_that_is_not_append_only_is_copied_whole(self):
+        time.sleep(0.02)
+        (self.his / "projects" / "projects.json").write_text('{"projects": ["one more"]}', encoding="utf-8")
+        self.copy.top_up()
+        self.assertEqual((0, 4), (self.copy.tails, self.copy.whole_copies))
+
+
 class TheHistoryStoreIsNeverCopied(unittest.TestCase):
     """Block 35, section 1 (the check of caffc04, Finding 1): his History run fills state\\market\\history
     with 9 to 14 GB in about 87,500 files; the door's copy must hold none of it and never walk it, and a

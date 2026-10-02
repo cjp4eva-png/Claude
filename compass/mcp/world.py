@@ -67,6 +67,25 @@ SKIPPED_MARKS = (".damaged-",)
 #: file changes every second, and is read fresh for the question that needs it.
 TOP_UP_SECONDS = 30.0
 
+#: The files of his state that only ever grow - a line appended, none rewritten, by
+#: their writers (block 43, section 1(k); the facts' PART 7: a top-up re-copied the
+#: 20 MB drops record and the day's two 5 MB position files whole, up to every 30 s
+#: while he plays): the drops record (records.KINDS "drops", appended by each PC's
+#: listener), the position day files and the game sessions (compass/maps/position.py,
+#: records "game-sessions"), the playing PC's own track (compass/maps/own.py), the
+#: karma day files (records.DAY_KINDS), the raw DRF day files (compass/drf.py) and the
+#: alerts' log (compass/alerts.py: "Append-only: what the alerts did is a record").
+#: A top-up takes only their new tail - once the copy is seen to be the start of his
+#: file (its first bytes and its last bytes still where they were); a file written
+#: anew (the map fill of 27 September rewrote the drops record once) is copied whole,
+#: as every other file is.  The publisher's ledgers (published-*.jsonl) are appended
+#: but compacted now and then: copied whole.
+APPEND_ONLY = (("drops", "drops.jsonl"), ("positions", "*.jsonl"), ("positions", "own", "*", "*.jsonl"),
+               ("karma", "*.jsonl"), ("drf", "raw", "*", "*.log"), ("alerts", "log.jsonl"))
+#: How much of the copy's start and of its end must match his file before only the tail is taken.
+GUARD_HEAD_BYTES = 4096
+GUARD_TAIL_BYTES = 65536
+
 
 def scratch_settings(settings: Settings, into: Path) -> Settings:
     """His settings, with every place the window writes moved into ``into``.
@@ -147,6 +166,50 @@ class StateCopy:
         self.target = Path(target)
         self._seen: dict[str, tuple[int, int]] = {}
         self._lock = threading.Lock()
+        #: What the top-ups moved, counted (block 43, section 1(k)): every byte written into the copy, the files
+        #: copied whole, and the append-only files that took only their new tail.
+        self.bytes_copied = 0
+        self.whole_copies = 0
+        self.tails = 0
+
+    @staticmethod
+    def append_only(relative: tuple[str, ...]) -> bool:
+        """Whether this file of his state only ever grows (APPEND_ONLY)."""
+        from fnmatch import fnmatch
+
+        return any(len(relative) == len(shape) and all(fnmatch(part, want) for part, want in zip(relative, shape))
+                   for shape in APPEND_ONLY)
+
+    @staticmethod
+    def take_the_tail(source: Path, destination: Path, size: int) -> int | None:
+        """Append his file's bytes after the copy's end, up to ``size``, when the copy is the start of his file - its
+        first bytes and its last bytes where they were in his; returns how many bytes were added.  None when it is not
+        (a file written anew, a copy the door wrote into, no copy yet): the caller copies the file whole."""
+        try:
+            have = destination.stat().st_size
+        except OSError:
+            return None
+        if have <= 0 or have > size:
+            return None
+        with source.open("rb") as mine, destination.open("r+b") as copy:
+            first = min(GUARD_HEAD_BYTES, have)
+            if mine.read(first) != copy.read(first):
+                return None
+            last = min(GUARD_TAIL_BYTES, have)
+            mine.seek(have - last)
+            copy.seek(have - last)
+            if mine.read(last) != copy.read(last):
+                return None
+            mine.seek(have)
+            copy.seek(have)
+            added = 0
+            while added < size - have:
+                chunk = mine.read(min(1 << 20, size - have - added))
+                if not chunk:
+                    break
+                copy.write(chunk)
+                added += len(chunk)
+        return added
 
     def _skipped(self, relative: tuple[str, ...]) -> bool:
         if any(relative[:len(folder)] == folder for folder in SKIPPED_FOLDERS):
@@ -194,6 +257,18 @@ class StateCopy:
                         if self._seen.get(key) == mark:
                             continue
                         destination = self.target.joinpath(*relative)
+                        # A file that only grows takes its new tail alone (block 43, section 1(k)).
+                        if key in self._seen and self.append_only(relative):
+                            try:
+                                added = self.take_the_tail(path, destination, stat.st_size)
+                            except OSError:
+                                continue
+                            if added is not None:
+                                self._seen[key] = mark
+                                self.bytes_copied += added
+                                self.tails += 1
+                                copied += 1
+                                continue
                         try:
                             destination.parent.mkdir(parents=True, exist_ok=True)
                             partial = destination.with_name(destination.name + ".copying")
@@ -202,6 +277,8 @@ class StateCopy:
                         except OSError:
                             continue
                         self._seen[key] = mark
+                        self.bytes_copied += stat.st_size
+                        self.whole_copies += 1
                         copied += 1
         return copied
 
@@ -327,4 +404,4 @@ class World:
 
 
 __all__ = ["World", "StateCopy", "scratch_settings", "remove_abandoned", "PREFIX", "OWNER_FILE",
-           "SKIPPED_FOLDERS", "SKIPPED_SUFFIXES", "SKIPPED_MARKS", "TOP_UP_SECONDS"]
+           "SKIPPED_FOLDERS", "SKIPPED_SUFFIXES", "SKIPPED_MARKS", "TOP_UP_SECONDS", "APPEND_ONLY"]
