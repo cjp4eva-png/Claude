@@ -169,7 +169,11 @@ def page_headers(state: Any, port: int) -> dict:
 
 
 def temp_root() -> Path:
-    return Path(tempfile.mkdtemp(prefix="compass-test-"))
+    """A test's own folder in the run's folder: "t" and five random letters (block 42, section 2(c)) where it was
+    "compass-test-" and eight - a long Temp folder must still leave a test's deepest path under Windows' 260."""
+    from tests import short_folder
+
+    return Path(short_folder(tempfile.gettempdir(), "t", 5))
 
 
 def paths_inside(root: Path) -> dict:

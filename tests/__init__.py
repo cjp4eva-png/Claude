@@ -21,19 +21,43 @@ import time
 
 logging.lastResort = logging.NullHandler()
 
-#: The name every run's own folder starts with - the only folders of the Temp folder this package ever removes.
-RUN_PREFIX = "compass-run-"
+#: The name every run's own folder starts with - the only folders of the Temp folder this package ever removes - and
+#: the length of its random part.  Short (block 42, section 2(c); the rotation check's question 169): every path a test
+#: makes lies under the run's folder and a test's own (compass_support.temp_root, "t" and five), and with "compass-run-"
+#: and "compass-test-" and eight random letters each, a Temp folder longer than about 113 characters put the deepest
+#: test paths past Windows' 260 - 169 tests failed from a Temp of 140.  Now no chat has a Temp rule to remember.
+RUN_PREFIX = "cpr-"
+RUN_NAME_LENGTH = 4
+#: ...and the names of the runs before block 42, removed the same way.
+EARLIER_RUN_PREFIXES = ("compass-run-",)
 #: A folder of an earlier run written to more recently than this may be a run still going - another chat's suite -
 #: and stays: a running suite makes a folder in its own every few seconds, and the whole suite takes about ten minutes.
 #: A day since block 40 (section 1g; THE list item 189: "older than a day"), where block 36 kept half an hour.
 LIVE_RUN_SECONDS = 24 * 3600
 
 
+def short_folder(parent: str, prefix: str, length: int) -> str:
+    """A new folder in ``parent`` named ``prefix`` and ``length`` random letters and digits - ``tempfile.mkdtemp``'s
+    way (made, never taken over: a name already there is tried again), with a shorter random part."""
+    import secrets
+
+    letters = "abcdefghijklmnopqrstuvwxyz0123456789"
+    for _ in range(10_000):
+        path = os.path.join(parent, prefix + "".join(secrets.choice(letters) for _ in range(length)))
+        try:
+            os.mkdir(path, 0o700)
+        except FileExistsError:
+            continue
+        return os.path.abspath(path)
+    raise FileExistsError(f"no free name for a folder of {prefix!r} in {parent}")
+
+
 def clear_earlier_runs(temp: str, *, now: float | None = None) -> list[str]:
-    """Every compass-run-* folder an earlier run left in the Temp folder, removed at the start of a run (block 36,
-    section 6; THE list item 189): each run left about 2 MB behind - its windows' log files were still open when its
-    folder went - and 506 of them had gathered by 30 September.  A folder written to in the last day may be a run
-    still going and stays; nothing in Temp but this package's own folders is ever looked at.  The names removed."""
+    """Every run folder (cpr-*, and compass-run-* of the runs before block 42) an earlier run left in the Temp folder,
+    removed at the start of a run (block 36, section 6; THE list item 189): each run left about 2 MB behind - its
+    windows' log files were still open when its folder went - and 506 of them had gathered by 30 September.  A folder
+    written to in the last day may be a run still going and stays; nothing in Temp but this package's own folders is
+    ever looked at.  The names removed."""
     removed: list[str] = []
     try:
         entries = list(os.scandir(temp))
@@ -42,7 +66,7 @@ def clear_earlier_runs(temp: str, *, now: float | None = None) -> list[str]:
     now = time.time() if now is None else now
     for entry in entries:
         try:
-            if not entry.name.startswith(RUN_PREFIX) or not entry.is_dir(follow_symlinks=False):
+            if not entry.name.startswith((RUN_PREFIX, *EARLIER_RUN_PREFIXES)) or not entry.is_dir(follow_symlinks=False):
                 continue
             if now - entry.stat(follow_symlinks=False).st_mtime < LIVE_RUN_SECONDS:
                 continue
@@ -150,7 +174,7 @@ def remove_run_folder(folder: str, *, shutdown=None, wait: float = 1.0, tries: i
 # temporary folder by 17 September, and making one more folder in a directory that
 # size is slow, so the suite was paying for every run it had ever done.
 EARLIER_RUNS_REMOVED = clear_earlier_runs(tempfile.gettempdir())
-_RUN_FOLDER = tempfile.mkdtemp(prefix=RUN_PREFIX)
+_RUN_FOLDER = short_folder(tempfile.gettempdir(), RUN_PREFIX, RUN_NAME_LENGTH)
 tempfile.tempdir = _RUN_FOLDER
 os.environ["TMP"] = os.environ["TEMP"] = _RUN_FOLDER
 atexit.register(remove_run_folder, _RUN_FOLDER)

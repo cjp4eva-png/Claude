@@ -54,6 +54,29 @@ class TheStartClearsEarlierRuns(unittest.TestCase):
         self.assertIsInstance(tests.EARLIER_RUNS_REMOVED, list)
         self.assertTrue(Path(tempfile.gettempdir()).name.startswith(tests.RUN_PREFIX))
 
+    def test_the_folders_have_short_names_so_a_long_temp_still_fits(self) -> None:
+        """Block 42, section 2(c) (the rotation check's 169): the run's folder "cpr-" and four, a test's "t" and five
+        - 15 characters with their two separators where "compass-run-" and "compass-test-" and eight each took 43."""
+        run = Path(tempfile.gettempdir()).name
+        self.assertRegex(run, r"^cpr-[a-z0-9]{4}$")
+        self.assertRegex(temp_root().name, r"^t[a-z0-9]{5}$")
+        self.assertEqual(("compass-run-",), tests.EARLIER_RUN_PREFIXES)
+
+    def test_a_folder_of_the_runs_before_and_of_this_naming_both_go(self) -> None:
+        temp = temp_root()
+        before, now_named = temp / "compass-run-oldname1", temp / "cpr-ab12"
+        for folder in (before, now_named):
+            folder.mkdir()
+            long_ago = time.time() - 2 * 24 * 3600
+            os.utime(folder, (long_ago, long_ago))
+        self.assertEqual(["compass-run-oldname1", "cpr-ab12"], sorted(tests.clear_earlier_runs(str(temp))))
+
+    def test_a_short_folder_is_never_one_already_there(self) -> None:
+        parent = temp_root()
+        made = {tests.short_folder(str(parent), "t", 1) for _ in range(30)}
+        self.assertEqual(30, len(made), "one letter of 36: tried again until a free one, never taken over")
+        self.assertTrue(all(Path(p).is_dir() for p in made))
+
 
 class TheEndClosesFirstThenRemoves(unittest.TestCase):
     def a_folder_with_an_open_log(self) -> tuple[Path, logging.Handler]:
@@ -184,7 +207,7 @@ class TheEndClosesFirstThenRemoves(unittest.TestCase):
         self.assertIn("atexit.register(remove_run_folder, _RUN_FOLDER)", source)
         self.assertNotIn("atexit.register(shutil.rmtree", source)
         self.assertIn("EARLIER_RUNS_REMOVED = clear_earlier_runs(tempfile.gettempdir())", source)
-        self.assertLess(source.index("EARLIER_RUNS_REMOVED ="), source.index("_RUN_FOLDER = tempfile.mkdtemp"),
+        self.assertLess(source.index("EARLIER_RUNS_REMOVED ="), source.index("_RUN_FOLDER = short_folder("),
                         "the earlier runs go before this run makes its own folder")
         self.assertTrue(callable(atexit.register))
 
