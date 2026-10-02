@@ -171,8 +171,8 @@ class TheProgramTests(unittest.TestCase):
                     mock.patch.object(cli, "configure_logging"), \
                     mock.patch.object(cli, "_keep_the_refresh_job_running", keeper), \
                     mock.patch.object(Gw2AppPuller, "run", ran), \
-                    mock.patch.object(Gw2AppPuller, "wait_switched_off", waited), \
-                    mock.patch("compass.sources.peu.PeuLane.run", lambda self, stop: None):
+                    mock.patch.object(Gw2AppPuller, "wait_switched_off", waited):
+                # No Peu lane to stand in for since block 41 (section 6): the refresh job reads that site.
                 heard["code"] = cli.cmd_gw2app_run(args)
         finally:
             cli.LAST_WORDS[:] = words
@@ -188,6 +188,14 @@ class TheProgramTests(unittest.TestCase):
     def test_switched_on_it_pulls_as_it_did(self) -> None:
         heard = self.run_it(True)
         self.assertEqual({"keeper": 1, "run": 1, "waited": 0, "code": 0}, heard)
+
+    def test_and_it_starts_no_peu_lane_either_way(self) -> None:
+        """Block 41, section 6 (his 163): the refresh job's own source is the one reader of Peu Research Center."""
+        import inspect
+
+        said = inspect.getsource(cli.cmd_gw2app_run)
+        self.assertNotIn("PeuLane", said)
+        self.assertNotIn("peu.run", said)
 
 
 class TheWordsTests(unittest.TestCase):

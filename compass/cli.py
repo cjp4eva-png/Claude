@@ -615,8 +615,8 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
                               name="compass-refresh-keeper", daemon=True)
     keeper.start()
     if not settings.market.gw2app_enabled:
-        # The setting means what it says (block 41, section 3): nothing is pulled, no Peu lane, the refresh job
-        # still kept running, and the health file says so while the program waits.
+        # The setting means what it says (block 41, section 3): nothing is pulled, the refresh job still kept
+        # running, and the health file says so while the program waits.
         log.info("gw2app puller switched off in the settings %s",
                  fields(setting="market.gw2app_enabled", note="nothing is pulled; the refresh job is still kept running"))
         print(f"{INFO} The gw2.app puller is switched off in the settings (market.gw2app_enabled is false): nothing "
@@ -628,14 +628,8 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
         return 0
     print(f"{OK} Pulling gw2.app into {puller.root} at up to "
           f"{settings.market.gw2app_rate_per_second:g} requests a second. Press Ctrl+C to stop.")
-    # And the Peu Research Center lane, beside the gw2.app one: a different site
-    # at a different pace, one request every two seconds, in the same process so
-    # that one background program answers for all the slow fetching.
-    from .sources.peu import PeuLane
-
-    peu = PeuLane(settings)
-    puller.lanes["peu"] = peu.status
-    threading.Thread(target=peu.run, args=(stop,), name="compass-peu-lane", daemon=True).start()
+    # No Peu Research Center lane here since block 41 (section 6; his 163): the refresh job's own source reads it,
+    # at a game update and never on a weekly clock - the one place Compass asks that site anything.
     try:
         puller.run(stop)
     except KeyboardInterrupt:

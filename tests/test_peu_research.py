@@ -1,4 +1,4 @@
-"""Peu Research Center: the lane that fetches it, and the dataset it becomes.
+"""Peu Research Center: the reader that asks it at a game update, and the dataset it becomes.
 
 The site has no published API; it has one it uses for itself, and every URL
 here was taken from its own page requests.  These tests hold the two things
@@ -9,17 +9,21 @@ was discovered and nothing invented, and that we ask politely.
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
-import threading
+import logging
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from compass.sources.peu import (CURRENCIES, EXCHANGEABLES, GLYPHS, PROVENANCE, PeuLane,
+from compass import sources
+from compass.pipeline import ReferenceStore, RefreshError, write_last_build
+from compass.sources import peu
+from compass.sources.peu import (CURRENCIES, EXCHANGEABLES, GLYPHS, PROVENANCE, PeuReader,
                                  PeuResearchSource, load_peu, pages)
 
-from tests.compass_support import make_settings, temp_root
+from tests.compass_support import FakeClock, make_settings, temp_root
 
 
 class Answer:
@@ -61,169 +65,173 @@ class WhatItAsksFor(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
 
-class TheLaneTests(unittest.TestCase):
+def the_site(asked: list[str], *, value: float = 2341.0):  # noqa: ANN201
+    """A stand-in for the site: every page answers the same two measurements."""
+    http = mock.Mock()
+
+    def answer(url: str) -> Answer:
+        asked.append(url)
+        return Answer({"benchmarks": [{"name": "Rich Orichalcum Vein", "value": value},
+                                      {"name": "Orichalcum Ore", "value": 683.0}]})
+
+    http.get.side_effect = answer
+    return http
+
+
+class TheReaderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()
         self.settings = make_settings(self.root)
         self.asked: list[str] = []
-        self.http = mock.Mock()
-        self.http.get.side_effect = lambda url: self._answer(url)
+        self.http = the_site(self.asked)
         self.logger = mock.Mock()
-        self.lane = PeuLane(self.settings, http=self.http, logger=self.logger)
+        self.reader = PeuReader(self.settings, http=self.http, logger=self.logger)
 
     def logged(self) -> list[str]:
-        """Every line the lane wrote, rendered as the log file would hold it."""
+        """Every line the reader wrote, rendered as the log file would hold it."""
         said = []
         for call in self.logger.info.call_args_list + self.logger.warning.call_args_list:
             shape, *rest = call.args
             said.append(shape % tuple(rest) if rest else shape)
         return said
 
-    def _answer(self, url: str) -> Answer:
-        self.asked.append(url)
-        return Answer({"benchmarks": [{"name": "Rich Orichalcum Vein", "value": 2341.0}]})
+    def test_it_asks_once_every_two_seconds_and_never_on_a_clock(self) -> None:
+        """Block 41, section 6 (his 163): once, and again at every game update - the weekly lane went."""
+        self.assertEqual(2.0, PeuReader.SECONDS_BETWEEN)
+        self.assertEqual((0, True), (PeuResearchSource.default_cadence_days, PeuResearchSource.refresh_on_game_build))
+        self.assertFalse(hasattr(peu, "PeuLane"), "the puller's weekly lane went")
+        self.assertFalse(hasattr(PeuReader, "EVERY_DAYS"))
 
-    def test_it_asks_once_every_two_seconds(self) -> None:
-        # The site is one person's.  Thirty-three requests at this pace is about
-        # a minute of their time, once a week.
-        self.assertEqual(2.0, PeuLane.SECONDS_BETWEEN)
-        self.assertEqual(7.0, PeuLane.EVERY_DAYS)
-
-    def test_a_page_is_kept_with_its_provenance(self) -> None:
+    def test_a_page_is_kept_with_its_provenance_and_the_build_it_was_read_under(self) -> None:
         page = next(p for p in pages() if p.section == "nodes")
-        self.assertTrue(self.lane.fetch_one(page))
-        held = json.loads(self.lane.path_of(page).read_text(encoding="utf-8"))
-        self.assertEqual(PROVENANCE, held["source"])
-        self.assertEqual(page.url, held["url"])
+        self.assertTrue(self.reader.fetch_one(page, 207970))
+        held = json.loads(self.reader.path_of(page).read_text(encoding="utf-8"))
+        self.assertEqual((PROVENANCE, page.url, 207970), (held["source"], held["url"], held["read_under_build"]))
         self.assertIn("fetched_at", held)
 
-    def test_a_page_read_this_week_is_not_asked_for_again(self) -> None:
-        page = next(p for p in pages() if p.section == "nodes")
-        self.lane.fetch_one(page)
-        self.assertNotIn(page, self.lane.due())
-        # And a week later it is.
-        later = _dt.datetime.now(tz=_dt.timezone.utc) + _dt.timedelta(days=8)
-        self.assertIn(page.url, [p.url for p in self.lane.due(later)])
-
-    def test_the_cache_is_the_resume_point(self) -> None:
-        # A run that stops half way costs nothing but the pages it had not
-        # reached: there is no separate progress file to lose.
-        first = pages()[0]
-        self.lane.fetch_one(first)
-        again = PeuLane(self.settings, http=self.http)
-        self.assertEqual(len(pages()) - 1, len(again.due()))
+    def test_a_whole_read_asks_every_page_once(self) -> None:
+        self.assertEqual([], self.reader.read_all(207970))
+        self.assertEqual([p.url for p in pages()], self.asked)
 
     def test_every_request_is_written_down(self) -> None:
         # Thirty-three requests to somebody else's site left no record at all on
         # 2026-09-13, and a pace nobody can read off a log is a pace nobody can
         # hold us to.  Url, status, bytes, seconds, and which page it was for.
         page = next(p for p in pages() if p.section == "nodes")
-        self.assertTrue(self.lane.fetch_one(page))
-        lines = [line for line in self.logged() if line.startswith("peu ")]
+        self.assertTrue(self.reader.fetch_one(page, 207970))
+        lines = [line for line in self.logged() if line.startswith("peu page")]
         self.assertEqual(1, len(lines), self.logged())
-        for wanted in (f"page={page.section}/{page.key}", f"url={page.url}",
-                       "status=200", "bytes=", "seconds="):
+        for wanted in (f"page={page.section}/{page.key}", f"url={page.url}", "status=200", "bytes=", "seconds="):
             self.assertIn(wanted, lines[0])
 
     def test_a_request_the_site_refused_is_written_down_too(self) -> None:
         self.http.get.side_effect = RuntimeError("429 Too Many Requests")
-        self.assertFalse(self.lane.fetch_one(pages()[0]))
-        line = next(line for line in self.logged() if line.startswith("peu "))
+        self.assertFalse(self.reader.fetch_one(pages()[0], 207970))
+        line = next(line for line in self.logged() if line.startswith("peu page"))
         self.assertIn("status=error", line)
         self.assertIn("429", line)
         self.assertIn("seconds=", line)
 
-    def test_one_line_per_request_and_no_page_written_twice(self) -> None:
-        for page in pages()[:3]:
-            self.lane.fetch_one(page)
-        self.assertEqual(3, len([line for line in self.logged() if line.startswith("peu ")]))
-
     def test_the_downloader_does_not_write_the_same_request_again(self) -> None:
-        # The lane writes the request line itself; the downloader's own identical
+        # The reader writes the request line itself; the downloader's own identical
         # line is turned down to warnings so the log holds it once.
-        import logging
+        reader = PeuReader(self.settings)
+        self.assertEqual(logging.WARNING, reader.http.log.level)
+        self.assertTrue(reader.http.log.name.endswith("gw2app.peu.http"))
 
-        lane = PeuLane(self.settings)
-        self.assertEqual(logging.WARNING, lane.http.log.level)
-        self.assertTrue(lane.http.log.name.endswith("gw2app.peu.http"))
+    def test_it_stands_off_for_the_rest_of_the_pass_when_the_site_says_too_many(self) -> None:
+        def refuse(url: str) -> Answer:
+            self.asked.append(url)
+            raise RuntimeError("429 Too Many Requests")
 
-    def test_it_stands_off_when_the_site_says_too_many(self) -> None:
-        self.http.get.side_effect = RuntimeError("429 Too Many Requests")
-        self.assertFalse(self.lane.fetch_one(pages()[0]))
-        self.assertGreater(self.lane.backoff_until, 0)
-        self.assertEqual(1, self.lane.errors)
+        self.http.get.side_effect = refuse
+        missed = self.reader.read_all(207970)
+        self.assertEqual(1, len(self.asked), "not one more request after the 429")
+        self.assertEqual(33, len(missed))
+        self.assertIn("429", self.reader.stood_off)
+        self.assertTrue(any(line.startswith("peu standing off") for line in self.logged()), self.logged())
 
     def test_an_answer_that_is_not_json_is_not_kept(self) -> None:
         bad = mock.Mock()
         bad.body = b"<html>the site is down</html>"
         self.http.get.side_effect = lambda url: bad
         page = pages()[0]
-        self.assertFalse(self.lane.fetch_one(page))
-        self.assertFalse(self.lane.path_of(page).is_file())
-
-    def test_one_pass_fetches_everything_due_and_says_where_it_got_to(self) -> None:
-        stop = threading.Event()
-        with mock.patch.object(threading.Event, "wait", return_value=False):
-            self.lane._one_pass(stop)
-        self.assertEqual(len(pages()), len(self.asked))
-        status = self.lane.status()
-        self.assertEqual({"working": False, "pages": 33, "done": 33},
-                         {k: status[k] for k in ("working", "pages", "done")})
-        self.assertEqual(2.0, status["seconds_between"])
+        self.assertFalse(self.reader.fetch_one(page, 207970))
+        self.assertFalse(self.reader.path_of(page).is_file())
 
 
 class TheDatasetTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()
         self.settings = make_settings(self.root)
-        self.source = PeuResearchSource()
+        write_last_build(self.settings, 207970, "2026-10-01T00:00:00+00:00")
+        self.asked: list[str] = []
+        self.source = PeuResearchSource(http=the_site(self.asked))
         self.staging = self.root / "staging"
-        http = mock.Mock()
-        http.get.side_effect = lambda url: Answer(
-            {"benchmarks": [{"name": "Rich Orichalcum Vein", "value": 2341.0},
-                            {"name": "Orichalcum Ore", "value": 683.0}]})
-        lane = PeuLane(self.settings, http=http)
-        for page in pages():
-            lane.fetch_one(page)
 
-    def test_it_assembles_what_the_lane_cached_and_asks_the_site_for_nothing(self) -> None:
+    def header(self, path: Path) -> dict:
+        with path.open(encoding="utf-8") as handle:
+            return json.loads(handle.readline())["_compass"]
+
+    def test_it_reads_the_33_pages_under_the_build_and_assembles_them(self) -> None:
         fetched = self.source.fetch(self.staging, self.settings)
-        with fetched.path.open(encoding="utf-8") as handle:
-            header = json.loads(handle.readline())["_compass"]
+        self.assertEqual(33, len(self.asked))
+        header = self.header(fetched.path)
         self.assertEqual(PROVENANCE, header["provenance"])
-        self.assertEqual(33, header["requested"])
-        self.assertEqual(33, header["returned"])
-        self.assertEqual([], header["missing_ids"])
+        self.assertEqual((33, 33, []), (header["requested"], header["returned"], header["missing_ids"]))
         # Every URL asked, written down, so what was asked is never a matter of memory.
         self.assertEqual(sorted(p.url for p in pages()), sorted(header["urls"]))
+        page = json.loads((Path(self.settings.reference.directory) / "peu-research" / "nodes" / "all.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(207970, page["read_under_build"], "each page file records the build it was read under")
+
+    def test_the_same_figures_make_the_same_bytes(self) -> None:
+        """An unchanged read is "unchanged" to the refresh job: never adopted or published as new."""
+        first = self.source.fetch(self.staging, self.settings).path.read_bytes()
+        again = self.source.fetch(self.root / "staging-again", self.settings).path.read_bytes()
+        self.assertEqual(66, len(self.asked), "the pages were read twice")
+        self.assertEqual(hashlib.sha256(first).hexdigest(), hashlib.sha256(again).hexdigest())
+        for word in (b"request_id", b"fetched_at", b"read_under_build"):
+            self.assertNotIn(word, first)
 
     def test_every_row_carries_where_it_came_from(self) -> None:
         fetched = self.source.fetch(self.staging, self.settings)
         rows = [json.loads(l) for l in fetched.path.read_text(encoding="utf-8").splitlines()[1:]]
-        self.assertTrue(rows)
+        self.assertEqual(33, len(rows))
         for row in rows:
-            self.assertEqual(PROVENANCE, row["provenance"])
-            self.assertIn("pulled_at", row)
+            self.assertEqual((PROVENANCE, "peu_research"), (row["provenance"], row["source"]))
 
-    def test_a_page_the_lane_never_got_is_named_not_passed_over(self) -> None:
+    def test_a_page_that_could_not_be_read_makes_the_pass_a_failure(self) -> None:
+        def one_refused(url: str) -> Answer:
+            self.asked.append(url)
+            if "salvageables" in url:
+                raise RuntimeError("timed out")
+            return Answer({"benchmarks": [{"name": "Rich Orichalcum Vein", "value": 2341.0}]})
+
+        self.source.http.get.side_effect = one_refused
+        with self.assertRaises(RefreshError) as said:
+            self.source.fetch(self.staging, self.settings)
+        self.assertIn("1 page of 33 could not be read from Peu Research Center", str(said.exception))
+        self.assertIn("salvageables/all", str(said.exception))
+        self.assertEqual(33, len(self.asked), "every other page was still asked once")
+
+    def test_a_page_file_that_is_missing_is_named_not_passed_over(self) -> None:
+        self.source.fetch(self.staging, self.settings)
         page = next(p for p in pages() if p.section == "salvageables")
         (Path(self.settings.reference.directory) / "peu-research" / page.section / page.filename).unlink()
-        fetched = self.source.fetch(self.staging, self.settings)
-        with fetched.path.open(encoding="utf-8") as handle:
-            header = json.loads(handle.readline())["_compass"]
-        self.assertEqual(32, header["returned"])
-        self.assertEqual(["salvageables/all"], header["missing_ids"])
+        header = self.header(self.source.assemble(self.root / "staging-2", self.settings).path)
+        self.assertEqual((32, ["salvageables/all"]), (header["returned"], header["missing_ids"]))
 
     def test_a_page_that_answered_with_nothing_is_refused(self) -> None:
         # A name the site does not know answers with nothing - which is what a
         # guessed name looks like, and is never adopted quietly.
+        self.source.fetch(self.staging, self.settings)
         page = pages()[0]
         path = Path(self.settings.reference.directory) / "peu-research" / page.section / page.filename
         held = json.loads(path.read_text(encoding="utf-8"))
         held["data"] = []
         path.write_text(json.dumps(held), encoding="utf-8")
-        fetched = self.source.fetch(self.staging, self.settings)
-        result = self.source.validate(fetched.path)
+        result = self.source.validate(self.source.assemble(self.root / "staging-2", self.settings).path)
         self.assertTrue(result.problems)
         self.assertIn("came back with no measurements", result.problems[0])
 
@@ -238,11 +246,99 @@ class TheDatasetTests(unittest.TestCase):
         self.assertEqual(17, len(sections["currencies-to-gold"]))
 
     def test_it_refuses_to_make_a_dataset_out_of_nothing(self) -> None:
-        import shutil
-        shutil.rmtree(Path(self.settings.reference.directory) / "peu-research")
-        from compass.pipeline import RefreshError
         with self.assertRaises(RefreshError):
-            self.source.fetch(self.staging, self.settings)
+            self.source.assemble(self.staging, self.settings)
+
+
+class TheGameUpdateTests(unittest.TestCase):
+    """The two weekly tests, as game-update tests (block 41, section 6): due at a new build, never on a clock - and
+    daily for the week after an update, the rule of every source an update touches."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        self.clock = FakeClock(_dt.datetime(2026, 10, 1, 0, 0, tzinfo=_dt.timezone.utc))
+        self.asked: list[str] = []
+        self.source = PeuResearchSource(http=the_site(self.asked))
+
+    def store(self) -> ReferenceStore:
+        return ReferenceStore(self.settings, [self.source], clock=self.clock, logger=logging.getLogger("t"))
+
+    def read_under(self, build: int) -> ReferenceStore:
+        store = self.store()
+        store.note_game_build(build)
+        outcome = store.refresh("peu-research")
+        self.assertIn(outcome.action, ("adopted", "unchanged"), outcome)
+        return store
+
+    def due(self, build: int) -> tuple[bool, str]:
+        store = self.store()
+        store.note_game_build(build)
+        return store.is_due("peu-research")
+
+    def test_read_under_this_build_it_is_not_due_however_old(self) -> None:
+        self.read_under(207970)
+        self.clock.advance(days=30)
+        self.assertEqual((False, "refreshes only with --force"), self.due(207970))
+
+    def test_a_new_game_build_makes_it_due(self) -> None:
+        self.read_under(207890)
+        self.clock.advance(days=3)
+        self.assertEqual((True, "game build changed 207890 -> 207970"), self.due(207970))
+
+    def test_and_daily_for_the_week_after_the_update(self) -> None:
+        self.read_under(207890)
+        self.clock.advance(days=1)
+        self.read_under(207970)                                # the update, read at once
+        self.assertEqual(66, len(self.asked))
+        self.clock.advance(seconds=6 * 3600)
+        self.assertFalse(self.due(207970)[0], "not twice in a day")
+        self.clock.advance(seconds=19 * 3600)
+        self.assertEqual((True, "refreshed daily for the week after the update (7 days)"), self.due(207970))
+        self.clock.advance(days=8)
+        self.assertEqual((False, "refreshes only with --force"), self.due(207970))
+
+    def test_an_unchanged_read_is_not_adopted_again(self) -> None:
+        self.read_under(207890)
+        self.clock.advance(days=1)
+        store = self.store()
+        store.note_game_build(207970)
+        self.assertEqual("unchanged", store.refresh("peu-research").action, "the same figures: the same bytes")
+        self.assertEqual(207970, store.manifest.get("peu-research").game_build, "stamped with the build it read under")
+
+    def test_the_refresh_job_reads_it_among_its_web_sources(self) -> None:
+        self.assertIn("peu-research", sources.web_source_names())
+
+
+class TheHealthWordsTests(unittest.TestCase):
+    """The Peu words left the puller's row with its lane, and the refresh job's row names the source (section 6)."""
+
+    def test_the_refresh_job_s_row_names_it_read_with_the_reference_data(self) -> None:
+        from compass import health
+
+        settings = make_settings(temp_root())
+        manifest = Path(settings.reference.directory) / "manifest.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.assertEqual("Peu Research Center: read with the reference data at a game update; not read yet",
+                         health._peu_words(settings))
+        manifest.write_text(json.dumps({"sources": {"peu-research": {
+            "game_build": 207318, "adopted_at": "2026-09-27T06:46:06+00:00",
+            "last_verified": "2026-09-27T12:00:00+00:00"}}}), encoding="utf-8")
+        self.assertEqual("Peu Research Center: read with the reference data at a game update; last read 27 September, "
+                         "build 207318", health._peu_words(settings))
+
+    def test_the_puller_s_row_says_nothing_of_it_any_more(self) -> None:
+        from compass import health
+        from compass.processes import Running
+
+        now = _dt.datetime(2026, 10, 2, 6, 3, tzinfo=_dt.timezone.utc)
+        said = {"written_at": now.isoformat(), "requests": 10, "queued": 0, "cached": {"items": 74311},
+                "missing": {}, "peu": {"working": False, "pages": 33, "done": 33,
+                                       "checked_at": "2026-09-27T05:54:20+00:00"}}
+        with mock.patch.object(health, "_read_json", return_value=(said, "")), \
+                mock.patch.object(health, "_running", return_value=Running(2, now, 60.0)):
+            row = health._puller_row(make_settings(temp_root()), now)
+        self.assertFalse([note for note in row.notes if "Peu" in note], row.notes)
 
 
 if __name__ == "__main__":  # pragma: no cover

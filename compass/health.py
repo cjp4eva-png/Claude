@@ -465,9 +465,6 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
              f"{_megabytes(running.memory_mb if running else None)}"]
     if re_read and not left:
         notes.insert(0, re_read)                 # the one that just finished
-    lane = health.get("peu") or {}
-    if lane:
-        notes.insert(0, _peu_words(lane))
     # What it is on this minute, while its start-up work runs: reading its cache,
     # preparing a re-read, bundling the pages.  That work is minutes long and it
     # used to be silent, so the row called a working program frozen and told him
@@ -511,14 +508,20 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
     return _with_write_faults(Row("puller", "gw2.app puller", chip, saying, notes), health)
 
 
-def _peu_words(lane: Mapping[str, Any]) -> str:
-    """The Peu Research Center lane, on the puller's row while it runs."""
-    done, total = int(lane.get("done") or 0), int(lane.get("pages") or 0)
-    if lane.get("working") and total:
-        every = float(lane.get("seconds_between") or 2)
-        return f"Peu: {done:,} of {total:,} pages, one every {every:g} s"
-    checked = lane.get("checked_at")
-    return f"Peu current, checked {day_and_month(checked)}" if checked else "Peu not pulled yet"
+#: The Peu Research Center source on the refresh job's row (block 41, section 6): the puller's lane went, and the
+#: refresh job is the one place that reads the site - with the reference data, at a game update.
+PEU_READ = "Peu Research Center: read with the reference data at a game update"
+
+
+def _peu_words(settings: Settings) -> str:
+    """"Peu Research Center: read with the reference data at a game update; last read 27 September, build 207318"."""
+    manifest, _ = _read_json(Path(settings.reference.directory) / MANIFEST_FILENAME)
+    entry = ((manifest or {}).get("sources") or {}).get("peu-research") or {}
+    checked = entry.get("last_verified") or entry.get("adopted_at") or entry.get("fetched_at")
+    if not checked:
+        return f"{PEU_READ}; not read yet"
+    build = entry.get("game_build")
+    return f"{PEU_READ}; last read {day_and_month(checked)}" + (f", build {build}" if build else "")
 
 
 def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
@@ -548,6 +551,8 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     routes = routes_words(health.get("currency_routes"))
     if routes:
         notes.append(routes)
+    # The one place Compass reads Peu Research Center (block 41, section 6).
+    notes.append(_peu_words(settings))
     # A manifest read from its last good copy, and datasets put back at start.
     if health.get("manifest_problem"):
         notes.insert(0, str(health["manifest_problem"]))

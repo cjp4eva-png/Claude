@@ -19,18 +19,31 @@ Two of the names could not have been guessed from the page addresses - the page
 is ``/exchangeables/writ-of-dragons-end`` and the request is ``Writ of
 Dragon's End`` - which is why they are written down rather than derived.
 
-**How politely.**  One request every two seconds, in a lane of the puller's
-process beside the gw2.app one, resumable page by page, and a stand-off the
-moment the site says 429 or 5xx.  A whole pull is thirty-three requests; it
-takes about a minute of the site's time once a week.
+**When.**  Once, and again at every game update - never on a weekly clock (block 41,
+section 6; his 163, and his rule of 28 September: a site only for what the game does
+not publish, read once and at a game update).  ONE place asks: the refresh job's own
+source below, under the rule of every reference source a game update touches - due
+when the game build differs from the one its copy was read under, and daily for the
+seven days after an update, since the community's measured numbers can move in the
+days after a patch.  A pull is thirty-three requests, so an update costs 33 at the
+update and 33 a day for the seven days after it.  The puller's weekly lane went.
 
-**And provably politely.**  Every request writes a line in the puller's own log
+**How politely.**  One request every two seconds, and a stand-off the moment the
+site says 429 or 5xx: the rest of that pass waits for the next.
+
+**And provably politely.**  Every request writes a line in the refresh job's log
 - url, status, bytes, seconds, and which page it was for - so the pacing is
 read off the clock in the log rather than taken on trust.  The first pull, on
 2026-09-13, was made from a one-off script whose logging never reached a file,
 and thirty-three requests to somebody else's site left no record anywhere; the
-line is written by the lane itself now, so it does not depend on who built the
+line is written by the reader itself, so it does not depend on who built the
 downloader or how that process was started.
+
+**The same bytes for the same data.**  Each page's file records when it was read and
+the game build it was read under; the dataset assembled from them carries neither,
+nor a request id, and writes its keys in order - so a read that brought the same
+figures makes the same file, is "unchanged" to the refresh job, and is never adopted
+or published as new (its manifest entry still takes the build it was read under).
 """
 
 from __future__ import annotations
@@ -38,18 +51,15 @@ from __future__ import annotations
 from ..words import counted
 
 import datetime as _dt
-import hashlib
 import json
 import logging
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Iterable, Mapping
 from urllib.parse import quote
 
 from gw2api.observability import fields, get_logger
-from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically, replace_patiently
 
@@ -60,7 +70,6 @@ from .arenanet import HEADER_KEY, read_header, read_rows
 BASE = "https://peuresearchcenter.com/api"
 FILENAME = "peu-research.jsonl"
 CACHE_DIRNAME = "peu-research"
-STATUS_FILENAME = "peu.json"
 
 #: What every row says about where it came from.  The site's figures are
 #: community measurements, not the game's own numbers, and a plan that ever
@@ -156,61 +165,36 @@ def _quiet_downloader() -> Any:
     return quiet
 
 
-# --------------------------------------------------------------- the lane --
+# ------------------------------------------------------------- the reader --
 
-class PeuLane:
-    """The puller's second lane: one Peu page at a time, one every two seconds.
+class PeuReader:
+    """The one reader of the site: the refresh job's source, one page every two seconds.
 
-    Resumable in the only way that matters - the cache *is* the progress.  A
-    page whose file is younger than the week is skipped, so a run that stops
-    half way costs nothing but the pages it had not reached.
+    It asks every page in turn - the 33 of ``pages()`` - writes each answer to its own file with the moment it was
+    read and the game build it was read under, and stands off for the rest of the pass the moment the site says 429
+    or 5xx.  What could not be read is named, and the pass is then a failure the refresh job writes down: nothing is
+    assembled out of half a read.
     """
 
     #: The site is one person's, and a whole pull is thirty-three requests.
     SECONDS_BETWEEN = 2.0
-    #: How long a cached page is believed before it is asked for again.
-    EVERY_DAYS = 7.0
-    #: A stand-off when the site says it has had enough, doubling to an hour.
-    BACKOFF_SECONDS = 300.0
-    MAX_BACKOFF_SECONDS = 3600.0
 
     def __init__(self, settings: Settings, *, http: HttpClient | None = None, logger: Any = None) -> None:
         self.settings = settings
-        self.log = logger or get_logger("gw2app")
+        self.log = logger or get_logger("refresh")
         self.http = http or HttpClient.from_settings(settings, throttle_seconds=self.SECONDS_BETWEEN,
                                                     logger=_quiet_downloader())
         self.root = Path(settings.reference.directory) / CACHE_DIRNAME
-        self.state_dir = Path(settings.storage.state_directory) / "gw2app"
         self.requests = 0
         self.errors = 0
         self.last_error: str | None = None
-        self.working = False
-        self.done_this_pass = 0
-        self.backoff_until = 0.0
-        self._backoff = self.BACKOFF_SECONDS
-
-    # -- where a page lives -------------------------------------------------
+        #: Why the rest of the pass was not asked: the site said 429 or 5xx.
+        self.stood_off = ""
 
     def path_of(self, page: Page) -> Path:
         return self.root / page.section / page.filename
 
-    def due(self, now: _dt.datetime | None = None) -> list[Page]:
-        """The pages worth asking for: never read, or read more than a week ago."""
-        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
-        wanted = []
-        for page in pages():
-            path = self.path_of(page)
-            if not path.is_file():
-                wanted.append(page)
-                continue
-            age = now - _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc)
-            if age.total_seconds() >= self.EVERY_DAYS * 86400:
-                wanted.append(page)
-        return wanted
-
-    # -- one page -----------------------------------------------------------
-
-    def fetch_one(self, page: Page) -> bool:
+    def fetch_one(self, page: Page, build: int | None) -> bool:
         """Ask for one page and keep it.  False when the site would not answer.
 
         Every outcome is logged, success or not, before anything is decided
@@ -220,12 +204,14 @@ class PeuLane:
         started = time.monotonic()
         try:
             response = self.http.get(page.url)
-        except Exception as exc:  # noqa: BLE001 - one page's failure is not the lane's
+        except Exception as exc:  # noqa: BLE001 - one page's failure is not the pass's
             self._log_request(page, started, status="error", reason=str(exc))
             self.errors += 1
             self.last_error = f"{page.section}/{page.key}: {exc}"
             if any(code in str(exc) for code in ("429", "500", "502", "503", "504")):
-                self._stand_off(str(exc))
+                self.stood_off = str(exc)[:160]
+                self.log.warning("peu standing off %s", fields(reason=str(exc)[:120],
+                                                               note="the rest of this pass waits for the next"))
             return False
         self.requests += 1
         self._log_request(page, started, status=getattr(response, "status", None),
@@ -235,115 +221,41 @@ class PeuLane:
         except (UnicodeDecodeError, ValueError) as exc:
             self.errors += 1
             self.last_error = f"{page.section}/{page.key}: not JSON ({exc})"
-            self.log.warning("peu answer was not JSON %s",
-                             fields(url=page.url, reason=str(exc)[:120]))
+            self.log.warning("peu answer was not JSON %s", fields(url=page.url, reason=str(exc)[:120]))
             return False
         path = self.path_of(page)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomically(path, {
             "section": page.section, "key": page.key, "url": page.url,
             "fetched_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+            # The game build it was read under (block 41, section 6): what a read at the next update is measured by.
+            "read_under_build": build,
             "source": PROVENANCE, "confidence": "estimated", "data": body,
         })
-        self._backoff = self.BACKOFF_SECONDS
         return True
+
+    def read_all(self, build: int | None) -> list[str]:
+        """Every page, in order; the ones not read ("section/key"), or none."""
+        missed: list[str] = []
+        self.log.info("peu reading %s", fields(pages=len(pages()), every=f"{self.SECONDS_BETWEEN:g}s", build=build))
+        for page in pages():
+            if self.stood_off or not self.fetch_one(page, build):
+                missed.append(f"{page.section}/{page.key}")
+        return missed
 
     def _log_request(self, page: Page, started: float, *, status: Any = None,
                      size: int | None = None, reason: str = "") -> None:
-        """One line per request, the same facts the gw2.app lane's lines carry."""
+        """One line per request: url, status, bytes, seconds and which page it was for."""
         self.log.info("peu %s", fields(page=f"{page.section}/{page.key}", url=page.url,
                                        status=status if status is not None else "?",
                                        bytes=size, seconds=round(time.monotonic() - started, 3),
                                        reason=reason[:120]))
 
-    def _stand_off(self, reason: str) -> None:
-        self.backoff_until = time.monotonic() + self._backoff
-        self.log.warning("peu lane standing off %s", fields(seconds=self._backoff, reason=reason[:120]))
-        self._backoff = min(self._backoff * 2, self.MAX_BACKOFF_SECONDS)
-
-    # -- the loop -----------------------------------------------------------
-
-    def run(self, stop: threading.Event) -> None:
-        """Wake, ask for whatever is due, one page every two seconds, sleep."""
-        self.log.info("peu lane starting %s", fields(pages=len(pages()),
-                                                     every=f"{self.SECONDS_BETWEEN:g}s"))
-        while not stop.is_set():
-            try:
-                self._one_pass(stop)
-            except Exception as exc:  # noqa: BLE001 - the lane outlives one bad pass
-                self.errors += 1
-                self.last_error = str(exc)
-                self.log.warning("peu lane pass failed: %s", exc)
-            self.write_status()
-            if stop.wait(3600.0):
-                return
-
-    def _one_pass(self, stop: threading.Event) -> None:
-        due = self.due()
-        self.done_this_pass = 0
-        if not due:
-            self.working = False
-            self.write_status()
-            return
-        self.working = True
-        self.write_status()
-        self.log.info("peu lane %s", fields(due=len(due)))
-        for page in due:
-            if stop.is_set():
-                break
-            wait = self.backoff_until - time.monotonic()
-            if wait > 0:
-                if stop.wait(min(wait, 60.0)):
-                    break
-                continue
-            if self.fetch_one(page):
-                self.done_this_pass += 1
-            self.write_status()
-            if stop.wait(self.SECONDS_BETWEEN):
-                break
-        self.working = False
-        self.write_status()
-
-    # -- what the health window shows --------------------------------------
-
-    def status(self) -> dict[str, Any]:
-        total = len(pages())
-        cached = sum(1 for page in pages() if self.path_of(page).is_file())
-        newest = max((self.path_of(p).stat().st_mtime for p in pages() if self.path_of(p).is_file()),
-                     default=None)
-        return {
-            "working": self.working,
-            "pages": total,
-            "done": cached,
-            "fetched_this_pass": self.done_this_pass,
-            "seconds_between": self.SECONDS_BETWEEN,
-            "requests": self.requests,
-            "errors": self.errors,
-            "last_error": self.last_error,
-            "checked_at": (_dt.datetime.fromtimestamp(newest, tz=_dt.timezone.utc).isoformat()
-                           if newest else None),
-            "standing_off": max(0.0, self.backoff_until - time.monotonic()) or None,
-        }
-
-    def write_status(self) -> Path:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        return write_json_atomically(self.state_dir / STATUS_FILENAME, self.status())
-
-
-def read_status(settings: Settings) -> dict[str, Any] | None:
-    path = Path(settings.storage.state_directory) / "gw2app" / STATUS_FILENAME
-    if not path.is_file():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
 
 # ------------------------------------------------------------- the source --
 
 class PeuResearchSource(ReferenceSource):
-    """The cache the lane fills, assembled into one dataset and adopted weekly."""
+    """The site's 33 pages, read by the refresh job alone at a game update, assembled into one dataset."""
 
     name = "peu-research"
     kind = "http"
@@ -351,9 +263,11 @@ class PeuResearchSource(ReferenceSource):
     confidence = "estimated"
     description = "community benchmarks: node farms, nodes, chests, salvage, currency values (Peu Research Center)"
     live_filename = FILENAME
-    #: A week, matching the lane's own clock: the site's figures move when
-    #: somebody submits more samples, not by the hour.
-    default_cadence_days = 7
+    #: Never on a clock (block 41, section 6; his 163): once, and again when the game build changes - and daily for
+    #: the seven days after an update, the rule of every source an update touches (pipeline.py
+    #: DAILY_AFTER_A_BUILD_CHANGE_DAYS) - the maps-without-tiles way.  Zero: only then, or with --force.
+    default_cadence_days = 0
+    refresh_on_game_build = True
     default_auto_adopt = True
 
     def __init__(self, http: HttpClient | None = None) -> None:
@@ -363,16 +277,27 @@ class PeuResearchSource(ReferenceSource):
         return Path(settings.reference.directory) / CACHE_DIRNAME
 
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
-        """Assemble what the lane has cached.  This asks the site for nothing.
+        """Read the 33 pages - the one place Compass asks the site anything - then assemble them.
 
-        The lane in the puller does the asking, one page every two seconds; by
-        the time this runs the answers are on disk.  Where a page has never been
-        fetched it is named in the header rather than passed over in silence.
+        Each page is read under the game build this computer last wrote down; a page that could not be read makes
+        the pass a failure the refresh job writes down, and nothing is assembled out of half a read.
         """
+        from ..pipeline import read_last_build
+
+        build = read_last_build(settings)
+        reader = PeuReader(settings, http=self.http)
+        missed = reader.read_all(build)
+        if missed:
+            why = f"standing off: {reader.stood_off}" if reader.stood_off else (reader.last_error or "no answer")
+            raise RefreshError(f"{counted(len(missed), 'page')} of {len(pages())} could not be read from Peu Research "
+                               f"Center ({why}): " + ", ".join(missed[:6]) + ("..." if len(missed) > 6 else ""))
+        return self.assemble(staging, settings)
+
+    def assemble(self, staging: Path, settings: Settings) -> Fetched:
+        """The page files as one dataset, the same bytes for the same figures: no read time, no build, no request id,
+        the keys in order.  Where a page file is missing it is named in the header rather than passed over."""
         staging.mkdir(parents=True, exist_ok=True)
         root = self.cache_root(settings)
-        request_id = new_request_id()
-        observed = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
         rows: list[dict[str, Any]] = []
         asked: list[str] = []
         missing: list[str] = []
@@ -393,20 +318,15 @@ class PeuResearchSource(ReferenceSource):
                 "rows": _count(held.get("data")),
                 "data": held.get("data"),
                 "url": page.url,
-                "pulled_at": held.get("fetched_at") or observed,
-                "request_id": request_id,
                 "source": "peu_research", "provenance": PROVENANCE,
                 "confidence": self.confidence,
             })
             per_section[page.section] = per_section.get(page.section, 0) + 1
         if not rows:
-            raise RefreshError(
-                "nothing from Peu Research Center is cached yet; the puller's lane fetches it one "
-                "page every two seconds, and this assembles what it has")
+            raise RefreshError("no page of Peu Research Center is on this computer to assemble")
         target = staging / FILENAME
         header = {HEADER_KEY: {
-            "endpoint": "Peu Research Center", "api_url": BASE, "fetched_at": observed,
-            "request_id": request_id, "requested": len(asked), "returned": len(rows),
+            "endpoint": "Peu Research Center", "api_url": BASE, "requested": len(asked), "returned": len(rows),
             "missing_ids": missing, "invalid_ids": [],
             "provenance": PROVENANCE,
             # Every URL asked, so what was asked is never a matter of memory.
@@ -416,10 +336,10 @@ class PeuResearchSource(ReferenceSource):
             "sections": per_section,
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")
-        with tmp.open("w", encoding="utf-8") as out:
-            out.write(json.dumps(header) + "\n")
+        with tmp.open("w", encoding="utf-8", newline="\n") as out:
+            out.write(stable(header) + "\n")
             for row in rows:
-                out.write(json.dumps(row, default=str) + "\n")
+                out.write(stable(row) + "\n")
         replace_patiently(tmp, target)
         return Fetched(path=target, origin=BASE, upstream_version=f"{len(rows):,} pages")
 
@@ -441,7 +361,7 @@ class PeuResearchSource(ReferenceSource):
             if not measured:
                 empty.append(f"{section}/{row.get('key')}")
         result.counts = counts
-        result.version = str(header.get("fetched_at") or "")[:10]
+        result.version = f"{counts['pages']} pages"
         if empty:
             # A name the site does not know answers with nothing, and a page
             # that answers with nothing is a name that was guessed rather than
@@ -451,6 +371,11 @@ class PeuResearchSource(ReferenceSource):
                 f"{counted(len(empty), 'page')} came back with no measurements at all: "
                 + ", ".join(empty[:6]) + ("..." if len(empty) > 6 else ""))
         return result
+
+
+def stable(value: Any) -> str:
+    """One line of the dataset, the same bytes for the same figures: keys in order, no spaces to drift."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
 def _count(data: Any) -> int:
@@ -476,6 +401,6 @@ def load_peu(reference_dir: str | Path) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
-__all__ = ["PeuResearchSource", "PeuLane", "Page", "pages", "load_peu", "read_status",
+__all__ = ["PeuResearchSource", "PeuReader", "Page", "pages", "load_peu", "stable",
            "SECTIONS", "PROVENANCE", "BASE", "FILENAME", "CACHE_DIRNAME", "CURRENCIES",
            "EXCHANGEABLES", "GLYPHS"]
