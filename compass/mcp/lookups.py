@@ -892,8 +892,18 @@ class LookUps:
                 "said": f"from Compass's record of {clock_words(at)}, {age_words(age)}"}, None
 
     def history_reading(self) -> tuple[Any, tuple[str, ...], Any]:
-        """The price history store this answer reads: the window's own reading of it when the state has one, else the
-        folder beside the recorder's series, every kind (block 41, sections 4 and 5)."""
+        """The price history store this answer reads (block 41, sections 4 and 5).
+
+        Where his own settings keep it: the question server works on a copy of his state, and that copy leaves the
+        history store out (compass/mcp/world.py SKIPPED_FOLDERS: 6.28 GB), so the copy's own reading would find no
+        store at all - the truth of section 4 heard the phone's month say "since 10 September" for it.  The store is
+        read, never written, by every reader.  Without his settings (a test's world): the state's own reading, else
+        the folder beside the recorder's series."""
+        his = getattr(self.world, "his", None)
+        if str(getattr(getattr(his, "storage", None), "state_directory", "") or ""):
+            from ..viewer import history_for_reading
+
+            return history_for_reading(his)
         own = getattr(self.state, "history_reading", None)
         if callable(own):
             return own()

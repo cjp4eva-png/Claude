@@ -229,6 +229,23 @@ class TheReadersTests(unittest.TestCase):
         self.assertNotIn("gw2.app", said)
 
 
+    def test_the_phone_reads_the_store_where_his_settings_keep_it(self) -> None:
+        """The question server's world works on a copy of his state that leaves the history store out (6.28 GB): the
+        truth of section 4 heard the phone's month say "since 10 September, 22 days" on the copy's own reading."""
+        from compass.mcp.lookups import LookUps
+        from tests.compass_support import make_settings
+
+        his = make_settings(self.root)                         # his state: <root>/state, the store in it
+        copy = the_recorder(temp_root())                       # the copy: the series, no history store beside it
+        look = LookUps.__new__(LookUps)
+        look.world = SimpleNamespace(his=his, state=SimpleNamespace(series=copy))
+        self.assertEqual(self.store, look.history_reading()[0])
+        with mock.patch("compass.mcp.lookups._now", return_value=NOW):
+            month = {a["over"]: a for a in look.averages(ITEM)}["a month"]
+        self.assertTrue(month["whole"])
+        self.assertEqual("the history store's hourly figures (GW2EI) and Compass's record", month["source"])
+
+
 class NothingReadsGw2AppsPricePagesTests(unittest.TestCase):
     def test_no_code_reads_them(self) -> None:
         import compass
