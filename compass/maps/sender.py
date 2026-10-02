@@ -215,12 +215,17 @@ class Sender:
 
     def stop(self) -> None:
         self._stop.set()
+        # A thread start() has made but not started yet is never joined - "cannot join thread before it is started",
+        # stop() racing start() (block 42, section 2(g); the rotation check's question 178): once it starts it sees the
+        # stop, or the None below, and ends by itself.
         if self._thread is not None:
-            self._thread.join(timeout=3.0)
+            if self._thread.is_alive():
+                self._thread.join(timeout=3.0)
             self._thread = None
         if self._after_thread is not None:
             self._after.put(None)
-            self._after_thread.join(timeout=3.0)
+            if self._after_thread.is_alive():
+                self._after_thread.join(timeout=3.0)
             self._after_thread = None
         if self._sock is not None:
             try:
