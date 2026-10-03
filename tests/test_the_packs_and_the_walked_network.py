@@ -209,6 +209,18 @@ class TheNetworkTests(unittest.TestCase):
         self.assertEqual(0, len(walking_lines(fly)), "20 m a second is not walking")
         self.assertEqual(0, len(walking_lines(climb)), "5 m a second up is not walking")
 
+    def test_since_the_mount_is_recorded_gliding_and_falling_are_not_walking_either(self) -> None:
+        # Block 45, 1(e) (his 288; the check of block 44, T23): the game says mount 0 while he glides or falls - 1,924
+        # such steps had joined the walked ground.  The same pace as the older rows: 10 m a second, 2 up or down.
+        walk = [("A", float(t), float(t) * 6.0, 0.0, 0.0, 0) for t in range(5)]
+        glide = [("B", float(t), float(t) * 18.0, 100.0 - t * 1.5, 50.0, 0) for t in range(5)]
+        fall = [("C", float(t), float(t) * 2.0, 100.0 - t * 6.0, 100.0, 0) for t in range(5)]
+        self.assertEqual(1, len(walking_lines(walk)))
+        self.assertEqual(0, len(walking_lines(glide)), "18 m a second with mount 0: gliding, not walking")
+        self.assertEqual(0, len(walking_lines(fall)), "6 m a second down with mount 0: falling, not walking")
+        mixed = walk + [("A", 5.0 + t, 24.0 + (t + 1) * 18.0, 0.0, 0.0, 0) for t in range(3)]
+        self.assertEqual([25], [len(line) for line in walking_lines(mixed)], "the walk joined, the glide after it not")
+
     def test_a_waypoint_joins_the_ground_and_is_his_within_thirty_metres(self) -> None:
         rows = [("A", float(t), 10.0 + t, 0.0, 0.0, 0) for t in range(3)]
         built = build_map(1, ground=[[(float(x), 0.0, 0.0) for x in range(0, 41)]], rows=rows,

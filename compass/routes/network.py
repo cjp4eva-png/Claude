@@ -8,9 +8,10 @@ Built by the refresh job after the packs are read, one compact file a map, ``ref
   own steps are trusted (a stair, a jump down); a step longer than 5 m inside a section is not walked ground (a cut,
   a drawn gap, a teleport) and is not joined;
 * HIS OWN ON-FOOT ROWS (the positions record) joined the same way: two rows of one character on one map at most 3 s
-  and 25 m apart, both on foot - mount 0 since 23 September; before that the record has no mount, and a step counts
-  as walking only when it says so (at most 10 m a second over the ground - his on-foot 90th percentile is 9.91 - and
-  at most 2 m a second up or down - his on-foot climb stays within -1.06 and +0.74 for 80 % of his seconds);
+  and 25 m apart, both on foot - mount 0 since 23 September; before that the record has no mount - and every step at
+  a walking pace (at most 10 m a second over the ground - his on-foot 90th percentile is 9.91 - and at most 2 m a
+  second up or down - his on-foot climb stays within -1.06 and +0.74 for 80 % of his seconds): gliding and falling
+  read mount 0 in the game's block too (block 45, section 1(e));
 * JOINS: neighbouring nodes whose heights are within 2 m are one ground;
 * LINKS: a zipline, launch pad or portal section from its first point to its last, one way as drawn - both ways
   when its category says "bidirectional", and a portal always;
@@ -51,7 +52,7 @@ MAX_STEP_M = 5.0
 #: His rows joined into lines: at most 3 s and 25 m apart (the route facts' prototype).
 ROW_GAP_S = 3.0
 ROW_STEP_M = 25.0
-#: A step of rows with no mount value counts as walking only within these (his own on-foot numbers).
+#: A step of his rows counts as walking only within these (his own on-foot numbers) - mount 0 or no mount at all.
 WALKING_MPS = 10.0
 WALKING_CLIMB_MPS = 2.0
 #: A waypoint joins the nearest node within 10 m across and 6 m of height.
@@ -250,8 +251,8 @@ class Builder:
 
 def walking_lines(rows: Sequence[tuple[str, float, float, float, float, Any]]) -> list[list[tuple[float, float, float]]]:
     """His on-foot lines on one map, from his rows (character, seconds, x, y, z, mount) in time order per character:
-    two rows at most 3 s and 25 m apart whose step is walking - both on foot (mount 0), or, before the record had a
-    mount, a step at most 10 m a second across and 2 m a second up or down.  Each line filled every metre."""
+    two rows at most 3 s and 25 m apart whose step is walking - both on foot (mount 0, or no mount before the record
+    had one) and the step at most 10 m a second across and 2 m a second up or down.  Each line filled every metre."""
     lines: list[list[tuple[float, float, float]]] = []
     current: list[tuple[float, float, float]] = []
 
@@ -268,11 +269,14 @@ def walking_lines(rows: Sequence[tuple[str, float, float, float, float, Any]]) -
         gap = c[1] - a[1]
         across = math.hypot(c[2] - a[2], c[4] - a[4])
         walking = a[0] == c[0] and 0 < gap <= ROW_GAP_S and across <= ROW_STEP_M
+        if walking and (a[5] is not None or c[5] is not None):
+            # Since 23 September the row says the mount: a step with a mount is never his feet.
+            walking = a[5] == 0 and c[5] == 0
         if walking:
-            if a[5] is not None or c[5] is not None:
-                walking = a[5] == 0 and c[5] == 0
-            else:
-                walking = across / gap <= WALKING_MPS and abs(c[3] - a[3]) / gap <= WALKING_CLIMB_MPS
+            # ...and every step at a walking pace, mount 0 or no mount at all (block 45, section 1(e); his 288): the
+            # game says mount 0 while he glides or falls - the check of block 44 found 1,924 such steps joined to the
+            # walked ground, most of them on Sandswept Isles.
+            walking = across / gap <= WALKING_MPS and abs(c[3] - a[3]) / gap <= WALKING_CLIMB_MPS
         if walking:
             if not current:
                 current.append((a[2], a[3], a[4]))
