@@ -576,16 +576,50 @@ def leg_words(leg: Mapping[str, Any]) -> str:
     if kind == "portal":
         return "through a portal"
     if kind == "teleport":
-        name = str(leg.get("waypoint") or "").split(" [&")[0]
-        return "teleport to " + (name or "a waypoint")
+        return "teleport to " + (waypoint_name(leg.get("waypoint")) or "a waypoint")
     if kind == "air":
         return said + "in the air"
     return said + "on foot"
 
 
+def waypoint_name(waypoint: Any) -> str:
+    """A teleport leg's waypoint as its name: "<name> [&code]" cut at its LAST " [&", and only when it ends with "]" -
+    the add-on's own cut (words.cpp read_way), so a name the two read differently never shows (the check of block 44,
+    T49)."""
+    text = str(waypoint or "")
+    cut = text.rfind(" [&")
+    return text[:cut] if cut != -1 and text.endswith("]") else text
+
+
+def said_legs(legs: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any] | str]:
+    """The way's legs as its line says them (block 45, section 1(j); his 292's 7): two legs of the same kind in a row
+    - and on a mount, the same mount - are one, their metres added; a swap marker at a leg's start is named before it
+    ("swap to Griffon") and keeps the legs apart, but never a swap to the mount he already rides.  A teleport is never
+    joined.  Each item a leg (a dict) or the swap's words."""
+    said: list[Mapping[str, Any] | str] = []
+    last: dict[str, Any] | None = None
+    for leg in legs:
+        kind = str(leg.get("kind") or "foot")
+        mount = str(leg.get("mount") or "")
+        swap = str(leg.get("swap") or "")
+        if swap and kind == "mount" and swap.strip().lower() == mount.strip().lower():
+            swap = ""
+        if swap:
+            said.append(f"swap to {swap}")
+            last = None
+        elif last is not None and kind != "teleport" and kind == last["kind"] and mount == last.get("mount", ""):
+            last["metres"] = float(last.get("metres") or 0) + float(leg.get("metres") or 0)
+            continue
+        last = dict(leg, kind=kind)
+        said.append(last)
+    return said
+
+
 def way_words(way: Mapping[str, Any] | None) -> str:
-    """"the way: 323 m, about 50 s - 17 m in the air, then 305 m on foot" - the way's line (the add-on's way_line,
-    word for word: the Command Center's map box says the same sentence under the Next line)."""
+    """"the way: 323 m, about 50 s - 17 m in the air, then 305 m on foot" - the way's line, the add-on's words leg by
+    leg (overlay 5's words.cpp way_line, word for word), its legs as ``said_legs`` says them: "... then 171 m on foot,
+    then swap to Griffon, then 1115 m on foot" (block 45, section 1(j); overlay 6 gives the add-on the same).
+    "you are there" for a way of no leg (section 1(c))."""
     if not way:
         return ""
     if not way.get("legs"):
@@ -594,11 +628,13 @@ def way_words(way: Mapping[str, Any] | None) -> str:
     seconds = max(0, int(way.get("seconds") or 0))
     about = f"about {seconds} s" if seconds < 60 else f"about {whole(seconds / 60.0)} min"
     return (f"the way: {int(way.get('metres') or 0)} m, {about} - "
-            + ", then ".join(leg_words(leg) for leg in way.get("legs") or ()))
+            + ", then ".join(item if isinstance(item, str) else leg_words(item)
+                               for item in said_legs(way.get("legs") or ())))
 
 
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
            "TELEPORT_SAVES_S", "AIR_WEIGHT", "HOP_KIND", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
            "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "FLYING_MOUNTS",
            "speed_of", "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints",
-           "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "way_words"]
+           "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "waypoint_name", "said_legs",
+           "way_words"]

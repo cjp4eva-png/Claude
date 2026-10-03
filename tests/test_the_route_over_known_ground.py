@@ -316,9 +316,43 @@ class TheWaysWordsTests(unittest.TestCase):
     def test_every_kind_and_what_a_missing_name_says(self) -> None:
         self.assertEqual("on foot", leg_words({"kind": "foot", "metres": 0.4}))
         self.assertEqual("12 m by launch pad", leg_words({"kind": "launch", "metres": 12}))
+        self.assertEqual("by launch pad", leg_words({"kind": "launch", "metres": 0.4}))
         self.assertEqual("through a portal", leg_words({"kind": "portal", "metres": 3}))
         self.assertEqual("8 m on a mount", leg_words({"kind": "mount", "metres": 8}))
         self.assertEqual("teleport to a waypoint", leg_words({"kind": "teleport"}))
+
+    def test_two_legs_of_one_kind_are_one_and_a_swap_is_named(self) -> None:
+        # Block 45, 1(j) (his 292's 7): block 44's line read "then 171 m on foot, then 1115 m on foot" at a griffon
+        # marker - the check's T44.
+        def line(*legs: dict) -> str:
+            return way_words({"metres": 1, "seconds": 1, "legs": list(legs)}).split(" - ", 1)[1]
+
+        self.assertEqual("43 m in the air, then 171 m on foot, then swap to Griffon, then 1115 m on foot",
+                         line({"kind": "air", "metres": 43}, {"kind": "foot", "metres": 171},
+                              {"kind": "foot", "metres": 1115, "swap": "Griffon"}))
+        self.assertEqual("60 m in the air, then 300 m on foot",
+                         line({"kind": "air", "metres": 40}, {"kind": "air", "metres": 20},
+                              {"kind": "foot", "metres": 100}, {"kind": "foot", "metres": 200}),
+                         "an air end and a hop beside it are one stretch in the air")
+        self.assertEqual("50 m on Raptor", line({"kind": "mount", "mount": "Raptor", "metres": 20},
+                                                {"kind": "mount", "mount": "Raptor", "metres": 30, "swap": "Raptor"}),
+                         "a swap to the mount he rides is no swap")
+        self.assertEqual("swap to Raptor, then 20 m on foot", line({"kind": "foot", "metres": 20, "swap": "Raptor"}))
+        self.assertEqual("teleport to Made Waypoint, then teleport to Made Waypoint",
+                         line({"kind": "teleport", "waypoint": "Made Waypoint [&BK4OAAA=]"},
+                              {"kind": "teleport", "waypoint": "Made Waypoint [&BK4OAAA=]"}), "a teleport never joins")
+        self.assertEqual("through a portal, then 5 m on foot",
+                         line({"kind": "portal", "metres": 3}, {"kind": "portal", "metres": 4}, {"kind": "foot",
+                                                                                               "metres": 5}))
+
+    def test_the_waypoints_name_cut_as_the_add_on_cuts_it(self) -> None:
+        # The check of block 44, T49: Compass cut at the FIRST " [&", the add-on at the LAST and only before a "]".
+        self.assertEqual("Harvest Den Waypoint", route.waypoint_name("Harvest Den Waypoint [&BK4OAAA=]"))
+        self.assertEqual("A [&made] Waypoint", route.waypoint_name("A [&made] Waypoint [&BK4OAAA=]"))
+        self.assertEqual("No Code Waypoint", route.waypoint_name("No Code Waypoint"))
+        self.assertEqual("Odd [&BK4OAAA=] words", route.waypoint_name("Odd [&BK4OAAA=] words"))
+        self.assertEqual("teleport to A [&made] Waypoint",
+                         leg_words({"kind": "teleport", "waypoint": "A [&made] Waypoint [&BK4OAAA=]"}))
 
     def test_a_minute_and_more_in_minutes_a_half_away_from_nought(self) -> None:
         def said(seconds: int) -> str:
