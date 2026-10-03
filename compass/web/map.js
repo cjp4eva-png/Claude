@@ -1389,8 +1389,8 @@
                              d.this_map.source));
     wayLine(d.way);
     // "every waypoint here is yours" (block 44, section 3): one click marks the map shown - the way to anything on
-    // it may then begin with a teleport to any of its waypoints.  Under the map's name, where the box's fixed room
-    // for its lines (76 px) still shows it: the lines after it scroll.
+    // it may then begin with a teleport to any of its waypoints.  Under the map's name and the way; the box's room
+    // holds every line (block 45, section 1(b)): nothing scrolls, nothing is cut.
     if (d.unlocked) {
       var mark = node("label", "mapline unlocked clickable");
       var box = document.createElement("input");

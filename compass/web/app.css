@@ -482,13 +482,15 @@ dialog .err{color:var(--down);font-size:12px}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:stretch}
 .cols > .panel, .rightcol > .panel{margin-bottom:0}
 .rightcol{display:flex;flex-direction:column;gap:14px;min-height:0}
-/* The map's own size, fixed: the square picture, the room for its lines, and
-   its button.  Nothing it says or fails to say changes it. */
+/* The map's own size: the square picture, the room for its lines, and its
+   button - 380 wide.  Nothing it says or fails to say changes it. */
 .rightcol > .panel.map{flex:0 0 auto}
 .rightcol > .panel.map .mapengine{aspect-ratio:1/1;width:100%}
-/* Its room for lines keeps its size; the lines that do not fit scroll (block 44: the timed row, the pin and the
-   trails stood below the room unseen, and its new rows would have too). */
-.rightcol > .panel.map .maplines{height:76px;overflow-x:hidden;overflow-y:auto}
+/* Its room holds EVERY line the box has (block 45, section 1(b); his 283 and 285): the map's name, the way on two
+   lines, "every waypoint here is yours", your position, the timed row, the pin and the trails - 296 px, where the
+   room of 76 px showed two of them and cut the third in half.  Nothing scrolls and nothing is cut: a map with more
+   timed rows than one grows the box for them; the gauges below give up the space. */
+.rightcol > .panel.map .maplines{min-height:296px;overflow:visible}
 /* And the gauges take the rest of it, down to the foot of Do next. */
 .rightcol > .panel.gauges{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
 .rightcol > .panel.gauges #cc-gauges{flex:1 1 auto;min-height:0}
