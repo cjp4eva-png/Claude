@@ -379,11 +379,11 @@ class ThePass(unittest.TestCase):
                       "by its own log, every other with its reason (a pass limited to 1 of them", got)
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         said["limited_to"] = None
-        said["builds"] = {}                       # a build of a list neither read nor refused, an unlimited pass
+        said["builds"] = {}                       # no build at all in an unlimited pass: the one refusal (block 44)
         builds_path(self.reference).write_text(json.dumps(said), encoding="utf-8")
         ok, got, _ = ask({"settings": self.settings})
         self.assertFalse(ok)
-        self.assertIn("neither read nor refused with its reason", got)
+        self.assertEqual("the copy holds no build: not one build of the pick lists was read", got)
         said.pop("counts")                        # a builds.json older code made: the question waits
         builds_path(self.reference).write_text(json.dumps(said), encoding="utf-8")
         ok, got, waits = ask({"settings": self.settings})

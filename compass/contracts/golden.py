@@ -1544,40 +1544,54 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
                           "at its next pass")
     # A pass a test or a truth limited to some builds (the source's ``only``) never asked for the others.
     limited = said.get("limited_to")
-    listed = 0
+    from ..rotations.source import loop_timed
+    from ..rotations.status import rotations_counts
+    from ..words import counted
+
+    # The copy is REFUSED for one reason only (block 44, section 1(h)): it holds no build at all.  One build's trouble
+    # - "Condition Evoker Specialized Elements - Scepter & Focus's loop is not timed by its log" refused the whole copy
+    # of 2 October 22:05 and kept the older code's 11 builds - is said on its own row and counted here, never a refusal.
+    if characters and not any(build.get("file") for build in builds.values()) and limited is None:
+        return False, "the copy holds no build: not one build of the pick lists was read", ""
+    listed, unlisted, unordered, unsaid = 0, 0, 0, 0
     for character in characters:
         matched = character.get("matched")
         choices = character.get("choices") or []
         if not choices and not str(character.get("sentence") or "").startswith("no benchmark build matches"):
-            return False, f"{character.get('character')} has neither a pick list nor the sentence that none exists", ""
+            unlisted += 1
         if matched is not None and (not choices or choices[0].get("slug") != matched.get("slug")):
-            return False, f"{character.get('character')}'s pick list does not start with the build its bar matches", ""
+            unordered += 1
         for choice in choices:
             build = builds.get(choice.get("slug")) or {}
             if limited is not None and choice.get("slug") not in limited:
                 continue
             if not build.get("file") and not build.get("cannot_read"):
-                return False, (f"{character.get('character')}'s pick list holds {choice.get('name')}, neither read nor "
-                               f"refused with its reason"), ""
+                unsaid += 1
         listed += 1 if choices else 0
-    timed = 0
+    timed, untimed, unreadable = 0, 0, 0
     for slug, build in builds.items():
         if not build.get("file"):
             continue
         try:
             made = json.loads(build_path(reference, build["profession"], slug).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return False, f"{build.get('name')}'s file does not read", ""
-        if not (made.get("loop_in_the_log") or {}).get("matched") or not (made.get("log") or {}).get("dps"):
-            return False, f"{build.get('name')}'s loop is not timed by its log", ""
-        timed += 1
-    from ..rotations.status import rotations_counts
-    from ..words import counted
-
+            unreadable += 1
+            continue
+        if loop_timed(made):
+            timed += 1
+        else:
+            untimed += 1
+    notes = [words for count, words in (
+        (untimed, f"{counted(untimed, 'build')} whose loop is not timed by its log, said on its row"),
+        (unsaid, f"{counted(unsaid, 'build')} of the pick lists not read yet, said on its row"),
+        (unreadable, f"{counted(unreadable, 'build file')} that does not read"),
+        (unlisted, f"{counted(unlisted, 'character')} with neither a pick list nor the sentence that none exists"),
+        (unordered, f"{counted(unordered, 'pick list')} not led by the build its bar matches")) if count]
     return True, (f"yes: {counted(len(characters), 'character')} answered, {listed} with a pick list "
                   f"({sum(1 for c in characters if c.get('matched'))} of them led by the build their bar matches), "
                   f"{len(characters) - listed} with the sentence that none exists; {rotations_counts(counts)}; "
                   f"{counted(timed, 'build')} read, each loop timed by its own log, every other with its reason"
+                  + "".join(f"; {note}" for note in notes)
                   + (f" (a pass limited to {len(limited)} of them: a test's or a truth's)" if limited is not None else "")), ""
 
 

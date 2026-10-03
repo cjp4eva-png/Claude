@@ -268,6 +268,10 @@ ROTATION_NOT_READ_YET = "{build}: its rotation is not read yet"
 #: A build of his pick list whose page none of Compass's readers can read (block 43, section 3; his 241 and 256):
 #: never silent - the pick list row says so, with the reader's own reason in plain words.
 CANNOT_READ_THE_PAGE = "Compass cannot read this build's page: {reason}"
+#: A build read whose loop the benchmark log does not time (block 44, section 1(h): "Condition Evoker Specialized
+#: Elements - Scepter & Focus" refused the whole copy of 2 October 22:05): kept, with these words on its own row -
+#: never a reason to refuse the copy.
+LOOP_NOT_TIMED = "its loop is not timed by its log"
 #: The food or the utility of a build, none held anywhere the holdings record reads.
 NONE_HELD = "none in your bags, bank or materials"
 #: ...and the same row while this window has not read his holdings yet: never "none" for a count not read.
@@ -1717,7 +1721,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NAS_HISTORY_UNREAD", "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
            "NO_KILL_COUNTED_YET", "PICK_A_BUILD",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
-           "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "CANNOT_READ_THE_PAGE", "NONE_HELD",
+           "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "CANNOT_READ_THE_PAGE", "LOOP_NOT_TIMED", "NONE_HELD",
            "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",

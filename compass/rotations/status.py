@@ -65,7 +65,9 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
         kind = " (a priority)" if made.get("loop_kind") == "priority" else ""
         yield (f"  {build.get('name')} ({build.get('profession')}): read {_clock(build.get('read_at'))} at game build "
                f"{build.get('game_build')}; the log's {int(build.get('dps') or 0):,} DPS; loop{kind} of "
-               f"{counted(int(loop.get('steps') or 0), 'step')}, {loop.get('matched')} timed by the log - {build.get('said')}")
+               f"{counted(int(loop.get('steps') or 0), 'step')}, {loop.get('matched')} timed by the log - {build.get('said')}"
+               # A build kept whose loop its log does not time says so on its row (block 44, section 1(h)).
+               + (f" - {build['not_timed']}" if build.get("not_timed") else ""))
     for character in characters:
         choices = character.get("choices") or []
         pick = next((c.get("name") for c in choices if c.get("slug") == character.get("pick")), None)

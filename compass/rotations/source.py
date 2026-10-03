@@ -43,6 +43,7 @@ from urllib.parse import urlparse
 from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
 
+from ..everywhere import LOOP_NOT_TIMED
 from ..http import HttpClient, HttpError
 from ..words import counted
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
@@ -173,6 +174,12 @@ class WaitsFor(shapes.ShapeChanged):
         self.dataset = dataset
 
 
+def loop_timed(document: Mapping[str, Any]) -> bool:
+    """Whether a build read has its loop timed by its own benchmark log: some step of the loop found among the log's
+    casts, and the log's DPS read (the golden question's own test since rotation 1)."""
+    return bool((document.get("loop_in_the_log") or {}).get("matched")) and bool((document.get("log") or {}).get("dps"))
+
+
 def pick_list_counts(answered: list[Mapping[str, Any]], builds: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
     """Every build of every pick list (the matched one with them), counted once: how many, how many read (a file),
     how many Compass cannot read (a refusal written down) - block 43, section 3."""
@@ -263,6 +270,12 @@ class SnowCrowsRotationsSource(ReferenceSource):
 
     def is_due(self, entry: Any, now: _dt.datetime, store: Any) -> tuple[bool, str] | None:
         self.game_build = store.game_build or store.last_build_seen
+        # A copy refused or failed is tried again at the NEXT GAME UPDATE - or with newer code - never at the next
+        # hourly pass (block 44, section 1(h); keep it internal): the copy refused at 22:05 on 2 October was asked
+        # for again every hour, 352 requests to the three sites the first time.
+        waits = store.failed_at_this_build(entry, self) if hasattr(store, "failed_at_this_build") else ""
+        if waits:
+            return False, waits
         live = store.live_path(self)
         said = _read_json(live)
         if not isinstance(said, Mapping):
@@ -405,8 +418,10 @@ class SnowCrowsRotationsSource(ReferenceSource):
                                 {"slug": slug, "name": shapes.full_name(row), "profession": row["profession"],
                                  "file": None, "said": f"not read yet: {exc}"})
                 if silent >= SILENT_BUILDS_GIVE_UP:
+                    # ...and tried again at the next game update, never at the next hourly pass (block 44, section
+                    # 1(h); keep it internal): a failed copy waits for the build to move (``is_due``).
                     raise RefreshError(f"{counted(silent, 'build')} in a row could not be downloaded: gave up after "
-                                       f"three in a row; tried again at the next pass (the last: {exc})") from None
+                                       f"three in a row; tried again at the next game update (the last: {exc})") from None
                 continue
             except (shapes.ShapeChanged, RefreshError, ValueError) as exc:
                 silent = 0
@@ -462,10 +477,13 @@ class SnowCrowsRotationsSource(ReferenceSource):
                        upstream_version=f"{len(builds)} builds, {len(answered)} characters, game build {game_build}")
 
     def _index(self, row: Mapping[str, Any], document: Mapping[str, Any], said: str) -> dict[str, Any]:
+        # A build whose loop its log does not time is KEPT, with its own words on its row (block 44, section 1(h)):
+        # "Condition Evoker Specialized Elements - Scepter & Focus" refused the whole copy of 2 October 22:05.
         return {"slug": row["slug"], "name": document.get("name") or shapes.full_name(row),
                 "profession": row["profession"], "file": f"{row['profession']}/{row['slug']}.json",
                 "game_build": document.get("game_build"), "read_at": document.get("read_at"),
-                "dps": (document.get("log") or {}).get("dps"), "said": said}
+                "dps": (document.get("log") or {}).get("dps"), "said": said,
+                **({} if loop_timed(document) else {"not_timed": LOOP_NOT_TIMED})}
 
     def _one(self, row: Mapping[str, Any], ref: Reference, puller: Puller, manifests: dict[str, Any],
              kept_dir: Path, now: _dt.datetime, game_build: int | None, *, offline: bool) -> tuple[dict, dict]:
@@ -547,6 +565,11 @@ class SnowCrowsRotationsSource(ReferenceSource):
         result.notes = {"matched", "builds", "refused"}
         if not characters:
             result.problems.append("no character in the characters record")
+        elif not any(b.get("file") for b in builds.values()) and said.get("limited_to") is None:
+            # The ONE reason a copy of builds is refused (block 44, section 1(h)): it holds no build at all.  One
+            # build's trouble - a page no reader reads, a log that does not time its loop - is said on its own row.
+            # (A pass a test or a truth limited to some builds never asked for the others: never refused for that.)
+            result.problems.append("the copy holds no build: not one build of the pick lists was read")
         nxt = path.parent / NEXT_DIRNAME
         for build in builds.values():
             if build.get("said") == "read now" and not (nxt / build["file"]).is_file():

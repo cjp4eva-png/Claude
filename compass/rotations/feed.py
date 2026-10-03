@@ -33,7 +33,7 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..everywhere import (CANNOT_READ_THE_PAGE, HOLDINGS_NOT_READ, NONE_HELD, NO_ROTATIONS_YET,
+from ..everywhere import (CANNOT_READ_THE_PAGE, HOLDINGS_NOT_READ, LOOP_NOT_TIMED, NONE_HELD, NO_ROTATIONS_YET,
                           NOT_IN_THE_CHARACTERS_RECORD, PICK_A_BUILD, ROTATION_NOT_READ_YET)
 from . import build_path, builds_path
 from .match import ADDON_SETTINGS, PICKS_KEY
@@ -121,9 +121,12 @@ class RotationPart:
 
         def cannot(slug: Any) -> str:
             """"Compass cannot read this build's page: <reason>" for a build of the list no reader reads, never
-            silent (block 43, section 3); "" for every other."""
+            silent (block 43, section 3); "its loop is not timed by its log" for a build read whose loop its log does
+            not time (block 44, section 1(h)); "" for every other."""
             found = index.get(slug) or {}
-            reason = "" if found.get("file") else str(found.get("cannot_read") or "")
+            if found.get("file"):
+                return LOOP_NOT_TIMED if found.get("not_timed") else ""
+            reason = str(found.get("cannot_read") or "")
             return CANNOT_READ_THE_PAGE.format(reason=reason) if reason else ""
 
         # His pick list, always, in builds.json's order - the builds his bar matches first (block 42, section 2(b));

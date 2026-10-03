@@ -92,6 +92,9 @@ class SourceEntry:
     pending: dict[str, Any] | None = None
     failure_reason: str | None = None
     failed_at: str | None = None
+    #: The last failure's game build, the code that failed (its builder version) and how - "refused" or "failed" -
+    #: so a source can wait for the next game update instead of trying every hour (block 44, section 1(h)).
+    failed_under: dict[str, Any] | None = None
 
     @property
     def has_copy(self) -> bool:

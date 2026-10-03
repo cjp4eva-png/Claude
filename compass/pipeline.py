@@ -627,6 +627,23 @@ class ReferenceStore:
         # every hour for ever, because an empty build reads as a changed one.
         return reported if reported is not None else (self.game_build or self.last_build_seen)
 
+    def failed_at_this_build(self, entry: SourceEntry | None, source: ReferenceSource) -> str:
+        """The words that say a copy refused or failed at the game build in hand, by the code in hand, waits for the
+        next game update - "refused at game build 208039: tried again at the next game update" - or "" when it does
+        not wait (block 44, section 1(h); keep it internal: the rotations copy refused at 22:05 on 2 October was
+        asked for again at every hourly pass, 352 requests to the three sites the first time).  A source opts in by
+        asking (the rotations' ``is_due``); a copy refused by older code, or at another build, is tried again."""
+        under = getattr(entry, "failed_under", None) if entry is not None else None
+        if not isinstance(under, dict) or entry.status not in ("stale", "failed"):
+            return ""
+        build = self.game_build or self.last_build_seen
+        if build is None or under.get("game_build") is None or int(under["game_build"]) != int(build):
+            return ""
+        if int(getattr(source, "builder_version", 0) or 0) > int(under.get("builder_version") or 0):
+            return ""
+        kept = " (the copy in use kept)" if entry.has_copy else ""
+        return f"{under.get('how') or 'failed'} at game build {build}{kept}: tried again at the next game update"
+
     def follows_the_build(self, name: str) -> bool:
         """Whether a game update is a reason to refresh this one."""
         source = self.sources.get(name)
@@ -820,6 +837,7 @@ class ReferenceStore:
             entry.status = "current"
             entry.failure_reason = None
             entry.failed_at = None
+            entry.failed_under = None
             # It looked, under this build, and found the same data.  Writing the
             # build down is what stops it looking again every hour.
             entry.game_build = self._build_for(source, fetched.game_build) or entry.game_build
@@ -867,6 +885,7 @@ class ReferenceStore:
             entry.status = "needs_review"
             entry.failure_reason = None
             entry.failed_at = None
+            entry.failed_under = None
             self._clear_staging(staging)
             self._save()
             self.log.warning(
@@ -1064,6 +1083,7 @@ class ReferenceStore:
         entry.status = "current"
         entry.failure_reason = None
         entry.failed_at = None
+        entry.failed_under = None
 
     def _failure(self, entry: SourceEntry, staging: Path, reason: str, now: _dt.datetime,
                  started: float, *, rejected: bool = False, counts: dict[str, int] | None = None,
@@ -1074,6 +1094,12 @@ class ReferenceStore:
         """
         entry.failure_reason = reason
         entry.failed_at = now.isoformat()
+        # Under which game build and by which code (block 44, section 1(h)): a source that asks to wait tries again
+        # at the next game update - or with newer code - never at the next hourly pass (``failed_at_this_build``).
+        source = self.sources.get(entry.name)
+        entry.failed_under = {"game_build": self.game_build or self.last_build_seen,
+                              "builder_version": int(getattr(source, "builder_version", 0) or 0),
+                              "how": "refused" if rejected else "failed"}
         if entry.has_copy:
             entry.status = "needs_review" if entry.pending else "stale"
         else:

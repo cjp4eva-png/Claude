@@ -117,7 +117,11 @@ class EveryBuildOfEveryPickList(unittest.TestCase):
         choice = next(c for c in answer["choices"] if c["slug"] == REFUSED)
         self.assertEqual(CANNOT_READ_THE_PAGE.format(reason=WHY), choice["says"])
         self.assertEqual("Compass cannot read this build's page: " + WHY, choice["says"])
-        self.assertFalse([c for c in answer["choices"] if c["slug"] != REFUSED and "says" in c], "the others read")
+        # The others read - the revenant's loop, timed by a thief's made log, says so on its row (block 44, 1(h)).
+        self.assertFalse([c for c in answer["choices"] if c["slug"] not in (REFUSED, LEGENDARY) and "says" in c],
+                         "the others read")
+        self.assertEqual("its loop is not timed by its log",
+                         next(c for c in answer["choices"] if c["slug"] == LEGENDARY)["says"])
         # Picked, the strip says it in place of "not read yet".
         builds = self.builds()
         for entry in builds["characters"]:
@@ -202,7 +206,7 @@ class OneBuildNotDownloadedTests(EveryBuildOfEveryPickList):
         outcome = self.store(208039).refresh("snowcrows-rotations")
         self.assertEqual("failed", outcome.action)
         self.assertIn("3 builds in a row could not be downloaded: gave up after three in a row; tried again at the "
-                      "next pass", outcome.message)
+                      "next game update", outcome.message)
         pages = [u for u in self.sites.asked if "/builds/" in u]
         self.assertEqual(3, len(pages), "the fourth build is never asked")
         self.assertFalse(builds_path(self.reference).is_file(), "nothing adopted out of a pass that gave up")
