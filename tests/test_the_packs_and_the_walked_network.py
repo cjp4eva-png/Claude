@@ -367,6 +367,42 @@ class TheSourcesTests(unittest.TestCase):
         self.assertEqual("adopted", store.refresh("blish-packs").action)
         self.assertEqual((True, "the packs were read again"), self.store().is_due("routes"))
 
+    def test_a_pack_gone_from_his_blish_folders_leaves_the_copy_and_the_network(self) -> None:
+        # Block 45, 1(k) (his 292's 11): the copy here follows the lists the PCs he plays on write beside their packs.
+        a_pack(self.packs / "Gone.taco", map_id=1551, mtime=time.time() - 3600)
+        store = self.store()
+        store.refresh("blish-packs")
+        store.refresh("routes")
+        routes = self.reference / "routes"
+        self.assertTrue((routes / "1551.bin").is_file())
+        self.assertFalse(self.store().is_due("blish-packs")[0], "no PC has listed its packs yet: nothing leaves")
+        folder = Path(self.settings.storage.published_directory) / "peers" / "CHINO-DESKTOP" / "markers"
+        folder.mkdir(parents=True)
+        (folder / "packs-in-blish.json").write_text(json.dumps({"packs": {"Made.taco": [1, 1]}}), encoding="utf-8")
+        due, why = self.store().is_due("blish-packs")
+        self.assertTrue(due)
+        self.assertTrue(why.startswith("a pack left his Blish folders: 2 packs"), why)
+        self.assertEqual("adopted", self.store().refresh("blish-packs").action)
+        self.assertFalse((self.packs / "Gone.taco").exists(), "taken out of the copy here")
+        self.assertTrue((self.packs / "Made.taco").is_file(), "listed, not carried yet: the copy here stands")
+        said = json.loads((self.packs / "packs.json").read_text(encoding="utf-8"))
+        self.assertEqual(["Gone.taco"], said["taken out this time"])
+        self.assertEqual(["Made.taco"], [p["name"] for p in said["packs"]])
+        self.assertEqual((True, "the packs were read again"), self.store().is_due("routes"))
+        self.assertEqual("adopted", self.store().refresh("routes").action)
+        self.assertFalse((routes / "1551.bin").exists(), "the map of its trails built no more")
+        self.assertTrue((routes / "1550.bin").is_file())
+
+    def test_a_list_that_does_not_read_takes_nothing_out(self) -> None:
+        from compass.routes.source import held_by_blish, newest_packs
+
+        a_pack(self.packs / "Kept.taco", map_id=1551)
+        folder = Path(self.settings.storage.published_directory) / "peers" / "CHINO-DESKTOP" / "markers"
+        folder.mkdir(parents=True)
+        (folder / "packs-in-blish.json").write_text("{half a lis", encoding="utf-8")
+        self.assertIsNone(held_by_blish(self.settings))
+        self.assertEqual(["Kept.taco", "Made.taco"], sorted(newest_packs(self.settings)))
+
     def test_the_network_is_built_again_when_his_trails_change(self) -> None:
         store = self.store()
         store.refresh("blish-packs")
@@ -429,6 +465,37 @@ class TheRoadTests(unittest.TestCase):
             self.assertEqual(first.stat().st_mtime_ns, sent.stat().st_mtime_ns, "its own date travels with it")
             os.utime(first, (time.time(), time.time()))
             self.assertEqual(1, copy._publish_the_markers(), "Blish's updater rewrote it: sent again")
+            # Block 45, 1(k) (his 292's 11): the list of what Blish's folders hold, beside the packs on the NAS ...
+            folder = mirror / "peers" / "CHINO-DESKTOP" / "markers"
+            listed = json.loads((folder / "packs-in-blish.json").read_text(encoding="utf-8"))
+            self.assertEqual(["A.taco", "B.taco"], sorted(listed["packs"]))
+            self.assertEqual("CHINO-DESKTOP", listed["machine"])
+            # ... and a pack he deleted from Blish: the list says so, and the NAS's copy goes (the keeper kept it).
+            (blish / "B.taco").unlink()
+            self.assertEqual(0, copy._publish_the_markers())
+            listed = json.loads((folder / "packs-in-blish.json").read_text(encoding="utf-8"))
+            self.assertEqual(["A.taco"], sorted(listed["packs"]))
+            self.assertEqual(["A.taco", "packs-in-blish.json"], sorted(p.name for p in folder.iterdir()))
+            self.assertNotIn("B.taco", copy.record["markers_sent"])
+            self.assertTrue(any("taken off the NAS" in line for line in copy.log.lines), copy.log.lines)
+
+    def test_no_blish_folder_here_no_list_and_nothing_taken_off(self) -> None:
+        from compass.local_copy import LocalCopy
+
+        from tests.test_the_viewer import Heard
+
+        root = temp_root()
+        self.addCleanup(shutil.rmtree, root, True)
+        addon = root / "Documents" / "Guild Wars 2" / "addons" / "compass-overlay"
+        addon.mkdir(parents=True)
+        mirror = root / "mirror"
+        kept = a_pack(mirror / "peers" / "DEDICATED-PC" / "markers" / "A.taco")
+        copy = LocalCopy.__new__(LocalCopy)
+        copy.settings, copy.mirror, copy.log, copy.record = make_settings(root), mirror, Heard(), {}
+        with mock.patch.dict(os.environ, {"COMPASS_OVERLAY_DIR": str(addon), "COMPASS_MACHINE_NAME": "DEDICATED-PC"}):
+            self.assertEqual(0, copy._publish_the_markers())
+        self.assertTrue(kept.is_file(), "no game here: nothing listed, nothing taken off")
+        self.assertFalse((kept.parent / "packs-in-blish.json").exists())
 
     def test_the_keeper_keeps_every_version_dated_and_the_mirror_never_carries_the_packs(self) -> None:
         from compass.keeper import DATED_KINDS, KINDS, dated, kind_of

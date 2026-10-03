@@ -45,6 +45,10 @@ ROUTES_SOURCE = "routes"
 BLISH_MARKER_FOLDERS = ("markers", "gw2ei-markers")
 #: An archive is a pack.
 PACK_SUFFIXES = (".taco", ".zip")
+#: The list of the packs Blish's folders hold on a PC he plays on, written by its window beside the packs it carries to
+#: the NAS (peers\\<PC>\\markers): the PC that builds the network follows it, so a pack he deletes from Blish leaves
+#: Compass's copy and the network (block 45, section 1(k); his 292's 11).
+PACKS_LIST_FILENAME = "packs-in-blish.json"
 
 
 def packs_folder(reference_dir: str | Path) -> Path:
@@ -64,4 +68,5 @@ def is_a_pack(path: Path) -> bool:
 
 
 __all__ = ["PACKS_DIRNAME", "ROUTES_DIRNAME", "PACKS_FILENAME", "ROUTES_FILENAME", "PACKS_SOURCE", "ROUTES_SOURCE",
-           "BLISH_MARKER_FOLDERS", "PACK_SUFFIXES", "packs_folder", "routes_folder", "map_file", "is_a_pack"]
+           "BLISH_MARKER_FOLDERS", "PACK_SUFFIXES", "PACKS_LIST_FILENAME", "packs_folder", "routes_folder", "map_file",
+           "is_a_pack"]

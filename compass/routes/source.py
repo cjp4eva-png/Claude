@@ -4,10 +4,12 @@
 DEDICATED-PC the copy at ``reference\\blish-packs`` (the 28 September copy moved there once by the install), with every
 newer copy that arrives by the whole-file road (2(b): the window on the PC he plays on carries Blish's markers folders
 to the NAS, ``peers\\<PC>\\markers``, whole) copied in first; and Blish's own folders where the game is installed on
-this PC.  DUE when a pack's date changed (a stat of each folder, no copy to find out), and at a game update.  Its file,
-``packs.json``: every pack with its counts, every trail with its map, its category path and its kind, every mount
-marker with its place.  The packs never travel in the reference mirror (published_parts.REFERENCE_SKIPPED_DIRS): the
-NAS has them already.
+this PC.  The copy here FOLLOWS HIS BLISH FOLDERS (block 45, section 1(k); his 292's 11): once a PC he plays on has
+listed the packs its Blish folders hold (``packs-in-blish.json`` beside them on the NAS), a pack in no list - one he
+deleted - leaves the copy here, so the network.  DUE when a pack's date changed or a pack left (a stat of each
+folder, no copy to find out), and at a game update.  Its file, ``packs.json``: every pack with its counts, every
+trail with its map, its category path and its kind, every mount marker with its place.  The packs never travel in
+the reference mirror (published_parts.REFERENCE_SKIPPED_DIRS): the NAS has them already.
 
 ``routes`` (2(c)): one walked network per map (:mod:`compass.routes.network`), built after the packs are read (it
 reads them first in a pass: ``reads_first``), from the packs' ground trails and links, his own on-foot rows and the
@@ -107,15 +109,62 @@ def _stat(folder: Path) -> list[tuple[str, int, int, Path]]:
         return []
 
 
+def held_by_blish(settings: Settings, nas_folders: list[Path] | None = None) -> set[str] | None:
+    """The packs his Blish folders hold (block 45, section 1(k); his 292's 11): the lists the PCs he plays on wrote
+    beside their packs on the NAS (``packs-in-blish.json``, by compass.local_copy) and Blish's own folders on this PC,
+    joined.  None - follow nothing, take nothing out - while no PC has listed its packs yet, when the NAS does not
+    answer, or when a list is there that does not read."""
+    from .. import nas
+    from . import PACKS_LIST_FILENAME
+
+    names: set[str] = set()
+    listed = False
+    for folder in nas_marker_folders(settings) if nas_folders is None else nas_folders:
+        def read(_: str, folder: Path = folder) -> list[str] | None:
+            path = folder / PACKS_LIST_FILENAME
+            if not path.is_file():
+                return None
+            said = json.loads(path.read_text(encoding="utf-8"))
+            packs = said.get("packs") if isinstance(said, dict) else None
+            if not isinstance(packs, dict):
+                raise ValueError(f"{path} holds no list of packs")
+            return [str(name) for name in packs]
+
+        try:
+            found = nas.look(folder, read)
+        except (OSError, ValueError, nas.NasNotAnswering):
+            return None
+        if found is not None:
+            listed = True
+            names |= set(found)
+    for folder in blish_folders():
+        listed = True
+        names |= {name for name, _, _, _ in _stat(folder)}
+    return names if listed else None
+
+
 def newest_packs(settings: Settings) -> dict[str, tuple[int, int, Path]]:
-    """Each pack by its name: the newest copy among the folders - the copy here, the NAS's, Blish's own on this PC."""
+    """Each pack by its name: the newest copy among the folders - the copy here, the NAS's, Blish's own on this PC - of
+    the packs his Blish folders hold: once a PC he plays on has listed them, a pack in no list is in none of his Blish
+    folders any more and leaves Compass's copy, so the network (block 45, section 1(k)).  Before any list, every pack
+    of the folders."""
+    nas_folders = nas_marker_folders(settings)
     newest: dict[str, tuple[int, int, Path]] = {}
-    for folder in [packs_folder(settings.reference.directory)] + nas_marker_folders(settings) + blish_folders():
+    for folder in [packs_folder(settings.reference.directory)] + nas_folders + blish_folders():
         for name, size, mtime, path in _stat(folder):
             held = newest.get(name)
             if held is None or (mtime, size) > (held[1], held[0]):
                 newest[name] = (size, mtime, path)
+    kept = held_by_blish(settings, nas_folders)
+    if kept is not None:
+        newest = {name: found for name, found in newest.items() if name in kept}
     return newest
+
+
+def _count(mark: str) -> int:
+    """How many packs a mark counts ("18 packs, the newest dated ..."); 0 for one that does not say."""
+    head = str(mark or "").split(" ", 1)[0]
+    return int(head) if head.isdigit() else 0
 
 
 def packs_mark(newest: Mapping[str, tuple[int, int, Path]]) -> str:
@@ -151,6 +200,17 @@ def copy_in(settings: Settings, newest: Mapping[str, tuple[int, int, Path]]) -> 
         os.replace(part, target)
         copied.append(name)
     return copied
+
+
+def take_out(settings: Settings, newest: Mapping[str, tuple[int, int, Path]]) -> list[str]:
+    """Every pack of the copy here that is no longer among the packs read - gone from his Blish folders (block 45,
+    section 1(k)) - taken out of the copy (the keeper keeps its versions on the NAS).  Returns the names taken out."""
+    here = packs_folder(settings.reference.directory)
+    gone = sorted(path.name for path in here.iterdir() if path.is_file() and is_a_pack(path)
+                  and path.name not in newest) if here.is_dir() else []
+    for name in gone:
+        (here / name).unlink()
+    return gone
 
 
 # ---------------------------------------------------------------- blish-packs --
@@ -199,6 +259,8 @@ class BlishPacksSource(ReferenceSource):
             return False, "no pack in any folder this time: the packs read before stay"
         mark = packs_mark(newest)
         if entry.upstream_version and mark != entry.upstream_version:
+            if _count(mark) < _count(entry.upstream_version):
+                return True, f"a pack left his Blish folders: {entry.upstream_version} -> {mark}"
             return True, f"a pack's date changed: {entry.upstream_version} -> {mark}"
         return False, f"no pack changed ({mark})"
 
@@ -207,6 +269,8 @@ class BlishPacksSource(ReferenceSource):
 
         newest = newest_packs(settings)
         copied = copy_in(settings, newest)
+        # A pack gone from his Blish folders leaves the copy here, so the network (block 45, section 1(k)).
+        taken_out = take_out(settings, newest)
         folder = packs_folder(settings.reference.directory)
         paths = the_packs(folder)
         if not paths:
@@ -215,7 +279,8 @@ class BlishPacksSource(ReferenceSource):
         started = time.monotonic()
         packs, _ = read_packs(paths, with_points=False)
         said = {"what": PACKS_WHAT, "read_at": _utc().isoformat(), "folder": str(folder),
-                "copied in this time": copied, "seconds": round(time.monotonic() - started, 1),
+                "copied in this time": copied, "taken out this time": taken_out,
+                "seconds": round(time.monotonic() - started, 1),
                 "packs": [{"name": p.name, "bytes": p.bytes, **p.counts(), "problems": p.problems[:20]}
                           for p in packs],
                 "trails": [t.to_row() for p in packs for t in p.trails],
@@ -236,13 +301,18 @@ class BlishPacksSource(ReferenceSource):
         result.counts = {"packs": len(said.get("packs") or []), "trails": len(trails),
                          "trail_files": len({(t[0], t[1]) for t in trails}),
                          "maps": len({t[2] for t in trails}), "markers": len(said.get("markers") or [])}
+        if said.get("taken out this time"):
+            # Packs he deleted from his Blish folders left this read (block 45, section 1(k)): its counts fall by
+            # their trails and markers - news, never a collapse (the contract's floors still stand).
+            result.notes = set(result.counts)
         if not trails:
             result.problems.append("no trail in any pack")
         return result
 
     def content_hash(self, path: Path) -> str:
         said = json.loads(path.read_text(encoding="utf-8"))
-        slim = {k: v for k, v in said.items() if k not in ("read_at", "seconds", "copied in this time")}
+        slim = {k: v for k, v in said.items() if k not in ("read_at", "seconds", "copied in this time",
+                                                            "taken out this time")}
         return "sha256:" + hashlib.sha256(json.dumps(slim, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -348,6 +418,15 @@ def his_saved_trails(settings: Settings, maps: Mapping[int, Any],
             by_map.setdefault(trail.map_id, []).append({"id": trail.id, "name": trail.name, "loop": bool(trail.loop),
                                                         "points": points})
     return by_map
+
+
+def _taken_out(settings: Settings) -> list[str]:
+    """The packs the last read of the packs took out of the copy here (packs.json's "taken out this time")."""
+    try:
+        said = json.loads((packs_folder(settings.reference.directory) / PACKS_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [str(name) for name in (said.get("taken out this time") or [])] if isinstance(said, dict) else []
 
 
 def trails_mark(settings: Settings) -> str:
@@ -507,7 +586,10 @@ class RoutesSource(ReferenceSource):
         if not made["maps"]:
             raise RefreshError("no map has a network: no pack trail, no on-foot row of his, no saved trail")
         document = {"what": ROUTES_WHAT, "built_at": _utc().isoformat(), "built_from": built_from,
-                    "limited_to": sorted(self.only) if self.only is not None else None, **made}
+                    "limited_to": sorted(self.only) if self.only is not None else None,
+                    # The packs he deleted from Blish that left the read this network is built from (block 45,
+                    # section 1(k)): the network may shrink by their trails, and says why.
+                    "packs taken out": _taken_out(settings), **made}
         path = staging / ROUTES_FILENAME
         path.write_text(json.dumps(document, ensure_ascii=False, indent=1), encoding="utf-8")
         return Fetched(path=path, origin="built here from the packs, his positions, the map data and his trails",
@@ -526,6 +608,10 @@ class RoutesSource(ReferenceSource):
                          "markers": sum(int(m.get("markers") or 0) for m in maps.values()),
                          "bytes": int(said.get("bytes") or 0)}
         result.notes = {"markers"}
+        if said.get("packs taken out"):
+            # Built without the packs he deleted (block 45, section 1(k)): fewer maps and nodes is news, never a
+            # collapse.
+            result.notes = set(result.counts)
         if not maps:
             result.problems.append("no map has a network")
         nxt = path.parent / NEXT_DIRNAME
@@ -557,4 +643,5 @@ class RoutesSource(ReferenceSource):
 
 
 __all__ = ["BlishPacksSource", "RoutesSource", "blish_folders", "nas_marker_folders", "newest_packs", "packs_mark",
-           "copy_in", "his_rows", "his_saved_trails", "trails_mark", "build_networks", "map_file"]
+           "held_by_blish", "take_out", "copy_in", "his_rows", "his_saved_trails", "trails_mark", "build_networks",
+           "map_file"]

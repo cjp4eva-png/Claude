@@ -1000,30 +1000,67 @@ class LocalCopy:
         written beside and renamed in, with its own date.  Only a pack whose size or date moved since it was sent;
         ONE a pass (a pass a minute: the first send of his 18 packs, 168 MB, takes 18 passes; Tekkit's update is one).
         The keeper on DEDICATED-PC keeps every version; the refresh job's blish-packs source reads the newest.  No
-        game here (no Blish folder): nothing.  Returns how many packs were sent (0 or 1)."""
+        game here (no Blish folder): nothing.  Returns how many packs were sent (0 or 1).
+
+        And the list of the packs Blish's folders hold, beside them (``packs-in-blish.json``, written when it changed):
+        the PC that builds the network follows it - a pack he deletes from Blish leaves Compass's copy and the network
+        (block 45, section 1(k); his 292's 11) - and such a pack is taken off the NAS here (the keeper keeps its
+        versions)."""
         from . import records
         from .keeper import SLOWEST_BYTES_PER_SECOND
         from .publish import FILE_SECONDS, PEERS_DIRNAME
-        from .routes import is_a_pack
+        from .routes import PACKS_LIST_FILENAME, is_a_pack
         from .routes.source import blish_folders
 
+        folders = blish_folders()
+        if not folders:
+            return 0
         sent = dict(self.record.get("markers_sent") or {})
         waiting: list[tuple[Path, os.stat_result, list[int]]] = []
         names: set[str] = set()
-        for folder in blish_folders():
+        held: dict[str, list[int]] = {}
+        for folder in folders:
             for path in sorted(folder.iterdir()):
                 if not path.is_file() or not is_a_pack(path) or path.name in names:
                     continue
                 names.add(path.name)
                 stat = path.stat()
+                held[path.name] = [stat.st_size, int(stat.st_mtime)]
                 mark = [stat.st_size, stat.st_mtime_ns]
                 if sent.get(path.name) != mark:
                     waiting.append((path, stat, mark))
+        target_dir = self.mirror / PEERS_DIRNAME / records.machine_now() / MARKERS_DIRNAME
+        if self.record.get("markers_listed") != held:
+            listed = target_dir / PACKS_LIST_FILENAME
+
+            def put_the_list(_: str) -> None:
+                self._folder_in_the_mirror(target_dir)
+                landing = listed.with_name(f"{listed.name}.{uuid.uuid4().hex[:8]}{COPYING}")
+                landing.write_text(json.dumps({"what": "the packs Blish's folders hold on this PC (block 45, 1(k))",
+                                               "machine": records.machine_now(),
+                                               "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+                                               "packs": held}, indent=1), encoding="utf-8")
+                replace_patiently(landing, listed, tries=4, seconds=2.0, log=self.log)
+
+            def take_off_the_gone(_: str) -> list[str]:
+                gone = sorted(path.name for path in target_dir.iterdir()
+                              if path.is_file() and is_a_pack(path) and path.name not in held) \
+                    if target_dir.is_dir() else []
+                for name in gone:
+                    (target_dir / name).unlink(missing_ok=True)
+                return gone
+
+            nas.look(target_dir, put_the_list, seconds=FILE_SECONDS, again=True)
+            gone = list(nas.look(target_dir, take_off_the_gone, seconds=FILE_SECONDS, again=True) or [])
+            for name in gone:
+                sent.pop(name, None)
+                self.log.info("a marker pack gone from Blish's folders taken off the NAS %s", fields(pack=name))
+            self.record["markers_sent"] = sent
+            self.record["markers_listed"] = held
         self.record["markers_waiting"] = len(waiting)
         if not waiting:
             return 0
         path, stat, mark = waiting[0]
-        target_dir = self.mirror / PEERS_DIRNAME / records.machine_now() / MARKERS_DIRNAME
         target = target_dir / path.name
 
         def put(_: str) -> None:
