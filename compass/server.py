@@ -475,6 +475,8 @@ class AppState:
             "places": screen.places_card(found),
             "follow": screen.follow_card(self._away_from_him(found, position, maps)),
             "trails": self.trails_card(found),
+            # "every waypoint here is yours" for the map shown (block 44, section 3): one click marks it.
+            "unlocked": screen.unlocked_row(found, self._marked_maps()),
             "at": now.isoformat(),
         }
         if found is None:
@@ -4606,6 +4608,13 @@ class AppState:
         """His pins and his list.  Read fresh: it is small, and only he writes it."""
         return Mine.load(self.settings.storage.state_directory)
 
+    def _marked_maps(self) -> set[int]:
+        """The maps he marked "every waypoint here is yours" (block 44, section 3); none when his list does not read."""
+        try:
+            return self.mine().unlocked_maps()
+        except Exception:                            # noqa: BLE001 - a row's tick, never the map
+            return set()
+
     #: Nothing prices a parking spot any more.  The owner decided on
     #: 2026-09-14 that the gold beside one is Fast Farming's own figure,
     #: which rides on the spot itself - so there is no walk to run behind
@@ -5375,6 +5384,21 @@ class AppState:
             made = mine.add(str(body.get("what") or ""), kind=kind, cadence=cadence,
                             at=str(body.get("at") or ""), key=str(body.get("key") or ""))
             return {"ok": True, "activity": made.to_dict()}
+        if what == "waypoints":
+            # "every waypoint here is yours" (block 44, section 3): one click on the map box marks the map, one more
+            # takes the mark away; the route counts every waypoint of a marked map as his.
+            from .maps import maps_on_disk
+
+            try:
+                map_id = int(body.get("map_id"))
+            except (TypeError, ValueError):
+                raise ValueError("which map? its id") from None
+            found = maps_on_disk(str(self.settings.reference.directory)).get(map_id)
+            if found is None:
+                raise ValueError(f"there is no map {map_id} in the game's map data")
+            on = bool(body.get("on", True))
+            mine.mark_unlocked(map_id, found.name, on)
+            return {"ok": True, "map_id": map_id, "on": map_id in mine.unlocked_maps()}
         if what == "park":
             # A spot he parks at is an activity on his list, daily, so it is
             # ticked and taken off exactly like everything else he chose.

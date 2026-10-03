@@ -41,6 +41,13 @@ OWN_WORDS = "your own words"
 WHAT = ("What you pinned to the Command Center, and the activities you listed. Yours: nothing "
         "Compass fetches ever changes this file.")
 
+#: A map he marked "every waypoint here is yours" on the Command Center's map box (block 44, section 3): a pin of its
+#: own kind, keyed "map:<id>" - his own word, kept with his pins and travelling between his PCs as they do (no new
+#: record kind) - never an appointment.  The route counts every waypoint of such a map as his.
+WAYPOINTS_KIND = "waypoints"
+#: ...and the pin's own name: one per map.
+WAYPOINTS_WHAT = "every waypoint here is yours: {map}"
+
 
 #: The game's resets, which his own list follows (his decision, 16 September):
 #: the daily at 00:00 UTC and the weekly on Monday at 07:30 UTC.  They were this
@@ -213,6 +220,28 @@ class Mine:
             self.save()
         return len(self.activities) != before
 
+    def unlocked_maps(self) -> set[int]:
+        """The maps he marked "every waypoint here is yours" (block 44, section 3)."""
+        found: set[int] = set()
+        for pin in self.pins:
+            number = str(pin.key or "").partition(":")[2]
+            if pin.kind == WAYPOINTS_KIND and str(pin.key).startswith("map:") and number.isdigit():
+                found.add(int(number))
+        return found
+
+    def mark_unlocked(self, map_id: int, map_name: str, on: bool) -> bool:
+        """Mark a map "every waypoint here is yours", or take the mark away; True when something changed."""
+        key = f"map:{int(map_id)}"
+        found = [p for p in self.pins if p.kind == WAYPOINTS_KIND and p.key == key]
+        if on and not found:
+            self.pin(WAYPOINTS_WHAT.format(map=map_name or map_id), kind=WAYPOINTS_KIND, key=key)
+            return True
+        if not on and found:
+            for pin in found:
+                self.unpin(pin.id)
+            return True
+        return False
+
     def tick(self, activity_id: str, *, done: bool = True, now: _dt.datetime | None = None) -> Activity | None:
         found = next((a for a in self.activities if a.id == str(activity_id)), None)
         if found is None:
@@ -227,4 +256,4 @@ class Mine:
 
 
 __all__ = ["Mine", "Activity", "Pin", "CADENCES", "API_KINDS", "OWN_WORDS", "DIRNAME", "FILENAME",
-           "WHAT", "today"]
+           "WHAT", "today", "WAYPOINTS_KIND", "WAYPOINTS_WHAT"]

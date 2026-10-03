@@ -613,6 +613,15 @@ quietly falls back to an older file.
 | `blish-packs` | your marker packs (`.taco` / `.zip`) as Compass reads them: every trail with its map, its category and its kind - on foot by default; zipline, launch pad, portal, jumping puzzle, mount race as the category says; in the air when it names the griffon or the skyscale; heart outlines and boundaries are not a route - and every mount marker ("swap to raptor here"). The packs live in `reference\blish-packs` (the install puts your 28 September copy there once); the window on the PC you play on carries Blish's own `markers` and `gw2ei-markers` folders to the NAS whole (`peers\<PC>\markers`, one changed pack a minute), the keeper keeps every version, and this source copies the newest in before it reads | when a pack's date changes, and at a game update | yes |
 | `routes` | one walked network a map, `reference\routes\<map id>.bin`: 2 m points from every ground trail (each serves every ground mount), joined with your own on-foot positions and the map's waypoints - a waypoint is yours once you have been within 30 m of it; your saved trails are pieces of their own, never joined to anything; the mount markers kept as swap points. About 400 maps, 9.5 MB; it reaches the PC you play on through the mirror as every dataset does | after the packs, when they or your saved trails change, and at a game update | yes |
 
+**The way** (block 44, section 3). The in-game overlay's needle gets the way to its target worked out over that
+network - the cheapest in seconds: along the known ground at your own speed for the mount you ride (on foot 6.77 m/s,
+skyscale 15.64, skimmer 20.93, roller beetle 30.54, warclaw 16.38, every other mount the foot speed), a zipline,
+launch pad or portal at the foot speed over its length, a teleport (9 s, or 17 s from another map) only when it saves
+30 seconds or more and only to a waypoint of yours, and a dashed straight line in the air only where you or the target
+stand off the known ground. A map you mark "every waypoint here is yours" - one click on the row under the map's name
+in the Command Center's map box - counts all of its waypoints as yours. The way is worked out again when you move 10 m,
+the target changes or you change mount; a map with no network gets no way, and the overlay draws its straight line.
+
 The local copies go under `C:\Users\<you>\GW2Compass\reference\`.
 
 ### Game data from the API itself

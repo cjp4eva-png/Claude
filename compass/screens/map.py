@@ -126,6 +126,20 @@ NO_MAP = "No map to show yet: nothing on this PC says where you are or where you
 #: A floor whose closest zoom is still being asked of the tile service: the window
 #: never waits on that (block 26, section 1), and the map is drawn when it knows.
 PICTURE_ON_ITS_WAY = "the map's picture is on its way"
+#: The map box's row for the route (block 44, section 3; the design's words): one click says every waypoint of the
+#: map shown is his - the game publishes no list of the waypoints he has, and Compass knows one is his only once his
+#: positions came within 30 m of it.
+EVERY_WAYPOINT_IS_YOURS = "every waypoint here is yours"
+EVERY_WAYPOINT_WHY = ("one click: the way to anything on this map may begin with a teleport to any of its waypoints - "
+                      "Compass knows a waypoint is yours only once you have stood within 30 m of it")
+
+
+def unlocked_row(found: Any, marked: Iterable[int]) -> dict[str, Any] | None:
+    """The map box's "every waypoint here is yours" row for the map it shows (block 44, section 3)."""
+    if found is None:
+        return None
+    return {"map_id": found.id, "words": EVERY_WAYPOINT_IS_YOURS, "why": EVERY_WAYPOINT_WHY,
+            "on": int(found.id) in set(marked)}
 
 #: The way back to his own position, when something else is holding the screen.
 #: His words, 16 September.
@@ -439,6 +453,7 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION", "PICTURE_ON_ITS_WAY",
+           "EVERY_WAYPOINT_IS_YOURS", "EVERY_WAYPOINT_WHY", "unlocked_row",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "THIS_MAP_SOURCE_WIKI",
            "THIS_MAP_SOURCE_WIKI_UNFITTED", "PLACES_SOURCE",
            "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE",

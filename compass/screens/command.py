@@ -828,6 +828,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     row that was the checklist's; ``names`` (the items) give an item he names its icon.
     """
     from ..maps.places import the_games_map_name
+    from ..command import WAYPOINTS_KIND
     from ..tasks import KIND as TASK, TICK as TICKED_ROW, Seen, pinned_row
 
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
@@ -882,6 +883,8 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     # start (``_by_its_start``), then the game's clocked tasks in the order he pinned them, then the ticked ones.
     clocked, task_rows, ticked_rows = [], [], []
     for order, pin in enumerate(getattr(mine, "pins", ())):
+        if pin.kind == WAYPOINTS_KIND:
+            continue                        # a map he marked "every waypoint here is yours" (block 44): not a time
         if pin.kind == TASK:
             made = pinned_row(pin.key, seen, pin.id)
             if made is not None:

@@ -1365,6 +1365,25 @@
     where.textContent = "";
     where.appendChild(source(node("p", "mapline name", d.this_map.line),
                              d.this_map.source));
+    // "every waypoint here is yours" (block 44, section 3): one click marks the map shown - the way to anything on
+    // it may then begin with a teleport to any of its waypoints.  Under the map's name, where the box's fixed room
+    // for its lines (76 px) still shows it: the lines after it scroll.
+    if (d.unlocked) {
+      var mark = node("label", "mapline unlocked clickable");
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = !!d.unlocked.on;
+      box.addEventListener("change", function () {
+        fetch("/api/command/waypoints", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ map_id: d.unlocked.map_id, on: box.checked }),
+        }).then(function () { panel(); }).catch(function () { panel(); });
+      });
+      mark.appendChild(box);
+      mark.appendChild(document.createTextNode(" " + d.unlocked.words));
+      mark.title = d.unlocked.why || "";
+      where.appendChild(mark);
+    }
     var position = node("p", "mapline position");
     position.appendChild(node("strong", null, d.position.title + ": "));
     position.appendChild(document.createTextNode(d.position.line));

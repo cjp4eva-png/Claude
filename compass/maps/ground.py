@@ -239,5 +239,29 @@ class GroundReading:
                               spread_m=max(heights) - min(heights))
         return None
 
+    def any_within(self, map_id: int | None, x_m: float, z_m: float, metres: float) -> bool:
+        """Whether a position of his lies within ``metres`` across of (x, z) on this map (block 44, section 3: a
+        waypoint is his once he has been within 30 m of it - since the network was built, too).  False before the
+        record is read (the read is started)."""
+        if map_id is None:
+            return False
+        if not self.ready:
+            self.start()
+            return False
+        self._top_up()
+        reach = int(metres / SQUARE_M) + 1
+        sx, sz = math.floor(x_m / SQUARE_M), math.floor(z_m / SQUARE_M)
+        with self._lock:
+            squares = self._squares.get(int(map_id)) or {}
+            for dx in range(-reach, reach + 1):
+                for dz in range(-reach, reach + 1):
+                    kept = squares.get((sx + dx, sz + dz))
+                    if not kept:
+                        continue
+                    for at in range(0, len(kept), 3):
+                        if math.hypot(kept[at] - x_m, kept[at + 1] - z_m) <= metres:
+                            return True
+        return False
+
 
 __all__ = ["Ground", "GroundReading", "NEAR_M", "SQUARE_M", "TOP_UP_SECONDS"]

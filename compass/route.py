@@ -1,0 +1,487 @@
+"""THE ROUTE (block 44, section 3; THE list item 193; his answers 263, 264, 265, 267, 268; the route facts' parts 2-3).
+
+From his place - the map, x, z, his height, the mount he is on - to the needle's target (an appointment's waypoint,
+a marked place, his own target, a saved trail's nearest point): THE CHEAPEST IN SECONDS over the target map's walked
+network (:mod:`compass.routes.network`), every kind a leg of its own costed in time (his 263: "why would we leave
+out the zip lines, waypoints, etc"):
+
+* A FOOT OR MOUNT LEG along the known ground at HIS OWN SPEED for the mount he is on (the newest reading's mount):
+  on foot 6.77 m/s, skyscale 15.64, skimmer 20.93, roller beetle 30.54, warclaw 16.38 - the steady stretches of his
+  own positions (the route facts' part 2.2).  The raptor, springer, jackal, griffon, siege turtle and skiff have no
+  row of his, and the gate found no speed of theirs on disk: the foot speed, said so (block 44's report);
+* A ZIPLINE, LAUNCH PAD OR PORTAL LEG along its link at its kind's speed - none in his record and none on disk:
+  the foot speed over its length, said so;
+* A TELEPORT LEG - 9 s standing still before a jump on the same map, 17 s before a map change (his own record) -
+  ONLY WHEN IT SAVES AT LEAST 30 SECONDS over the best way without one (his 267), and only to a waypoint that is
+  his: a position of his within 30 m of it (an arrival lands within 3 m), or every waypoint of a map he marked "every
+  waypoint here is yours" on the Command Center;
+* AN AIR LEG where he stands off the known ground or the target lies off it (his 264 and 268): the straight line
+  between its two ends, said at the FOOT speed whatever he rides - never as fast as walking the known ground - and
+  weighed double in the search, so a way along the ground wins unless it is more than twice as long (the route
+  facts' prototype found the search cut corners through it otherwise).  From him: to any node within 30 m, or to the
+  nearest node of every big piece (100 nodes or more) within 300 m - standing on a small piece, the dashed first
+  stretch goes to the nearest known ground (his 268 (a)); to the target: from any node within 60 m, or the nearest
+  of each big piece within 300 m.  The straight line from him to the target only where no way over the known ground
+  exists (he or the target off every piece, or their pieces never come within reach): the known ground, where it
+  leads there, is always the way (his 264: "never plates pretending to be ground").
+
+THE FEED'S WAY (the shape shared word for word with the add-on's overlay 5): ``way_for_the_feed`` - the legs in travel
+order, each cut to its points within 300 m of him (an air leg keeps its two ends; a leg on another map, none), "near"
+the first near leg and point.  None when the target's map has no network: the feed keeps its straight line.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+from .routes import map_file
+from .routes.network import LINK_NAMES, decode
+
+#: His speeds, metres a second, by Mumble's mount number (the route facts' part 2.2: the steady stretches of his own
+#: positions since the record has the mount, 23 September).  A mount with no row of his: the foot speed.
+FOOT_MPS = 6.77
+MEASURED_MPS = {0: FOOT_MPS, 4: 20.93, 6: 30.54, 7: 16.38, 8: 15.64}
+#: Mumble's mount numbers (the wiki's API:MumbleLink page, saved under prompts\combat-hud\sites).
+MOUNT_NAMES = {1: "Jackal", 2: "Griffon", 3: "Springer", 4: "Skimmer", 5: "Raptor", 6: "Roller Beetle", 7: "Warclaw",
+               8: "Skyscale", 9: "Skiff", 10: "Siege Turtle"}
+#: The packs' words for a mount marker, as the feed names it.
+MARKER_NAMES = {"raptor": "Raptor", "springer": "Springer", "skimmer": "Skimmer", "jackal": "Jackal",
+                "griffon": "Griffon", "roller beetle": "Roller Beetle", "warclaw": "Warclaw", "skyscale": "Skyscale",
+                "siege turtle": "Siege Turtle"}
+#: A link's speed: none of his rows rode one, and the gate found none on disk - the foot speed over its length.
+LINK_MPS = FOOT_MPS
+#: A teleport: his standing still before a same-map jump, and before a map change (the route facts' part 2.3).
+TELEPORT_S = 9.0
+TELEPORT_OTHER_MAP_S = 17.0
+#: A teleport wins only when it saves at least this much over the best way without one (his 267).
+TELEPORT_SAVES_S = 30.0
+#: An air leg weighs double in the search (said at the foot speed).
+AIR_WEIGHT = 2.0
+#: Where the air legs may land: any node this near him / the target, or the nearest node of a big piece this near.
+FROM_HIM_M = 30.0
+TO_TARGET_M = 60.0
+BIG_PIECE_NODES = 100
+PIECE_REACH_M = 300.0
+#: A target this near a node is on it: no air leg at the end.
+ON_THE_GROUND_M = 1.0
+#: A mount marker this near a node of the way starts a leg there: "swap to <mount> here".
+SWAP_AT_M = 3.0
+#: The add-on draws within 300 m of him (its REACH_METRES): the feed sends the points of the way within it.
+NEAR_STRETCH_M = 300.0
+#: The way is worked out again when he moves this far, the target changes or the mount changes (section 3).
+MOVED_M = 10.0
+#: A waypoint is his once a position of his lies within this of it (compass.routes.network.HIS_WAYPOINT_M).
+HIS_WAYPOINT_M = 30.0
+
+
+def speed_of(mount: int | None) -> float:
+    return MEASURED_MPS.get(int(mount or 0), FOOT_MPS)
+
+
+# ---------------------------------------------------------------- one map's network, loaded --
+
+class Network:
+    """One map's walked network, ready for a search: each node's neighbours with the metres between them."""
+
+    CELL = 2.0
+
+    def __init__(self, data: bytes) -> None:
+        decoded = decode(data)
+        self.meta = decoded.meta
+        self.map_id = int(decoded.meta["map_id"])
+        self.name = str(decoded.meta.get("name") or "")
+        self.xs, self.zs, self.ys = decoded.xs, decoded.zs, decoded.ys
+        self.kinds, self.pieces = decoded.kinds, decoded.pieces
+        n = len(self.xs)
+        #: For each node: (neighbour, metres, kind - 0 walked ground, else the link's number).
+        self.adjacency: list[list[tuple[int, float, int]]] = [[] for _ in range(n)]
+        xs, zs, ys = self.xs, self.zs, self.ys
+        for a, b in decoded.edges:
+            dy = ys[a] - ys[b]
+            metres = math.sqrt((xs[a] - xs[b]) ** 2 + (zs[a] - zs[b]) ** 2 + (dy * dy if dy == dy else 0.0))
+            self.adjacency[a].append((b, metres, 0))
+            self.adjacency[b].append((a, metres, 0))
+        for a, b, kind, both, metres in decoded.links:
+            self.adjacency[a].append((b, metres, kind))
+            if both:
+                self.adjacency[b].append((a, metres, kind))
+        self.cells: dict[tuple[int, int], list[int]] = {}
+        for i in range(n):
+            self.cells.setdefault((math.floor(xs[i] / self.CELL), math.floor(zs[i] / self.CELL)), []).append(i)
+        self.piece_size: dict[int, int] = {}
+        for p in self.pieces:
+            self.piece_size[p] = self.piece_size.get(p, 0) + 1
+        self.waypoints: list[dict[str, Any]] = list(decoded.meta.get("waypoints") or [])
+        self.saved: list[dict[str, Any]] = list(decoded.meta.get("saved") or [])
+        self.markers: dict[tuple[int, int], list[tuple[float, float, float, str]]] = {}
+        for x, z, y, mount in decoded.meta.get("markers") or ():
+            self.markers.setdefault((math.floor(x / self.CELL), math.floor(z / self.CELL)), []).append(
+                (float(x), float(z), float(y), str(mount)))
+
+    def within(self, x: float, z: float, metres: float) -> list[tuple[float, int]]:
+        """Every node within ``metres`` across of (x, z): (metres across, node)."""
+        reach = int(metres / self.CELL) + 1
+        cx, cz = math.floor(x / self.CELL), math.floor(z / self.CELL)
+        found = []
+        for dx in range(-reach, reach + 1):
+            for dz in range(-reach, reach + 1):
+                for i in self.cells.get((cx + dx, cz + dz), ()):
+                    across = math.hypot(self.xs[i] - x, self.zs[i] - z)
+                    if across <= metres:
+                        found.append((across, i))
+        return found
+
+    def place(self, i: int, y_otherwise: float | None = None) -> tuple[float, float, float]:
+        y = self.ys[i]
+        if y != y:                                         # a point of his saved trail with no height known
+            y = y_otherwise if y_otherwise is not None else 0.0
+        return self.xs[i], self.zs[i], y
+
+    def swap_near(self, i: int) -> str | None:
+        """The mount of a marker within 3 m of a node: "swap to <mount> here"."""
+        x, z, y = self.xs[i], self.zs[i], self.ys[i]
+        cx, cz = math.floor(x / self.CELL), math.floor(z / self.CELL)
+        best = None
+        for dx in (-2, -1, 0, 1, 2):
+            for dz in (-2, -1, 0, 1, 2):
+                for mx, mz, my, mount in self.markers.get((cx + dx, cz + dz), ()):
+                    far = math.hypot(mx - x, mz - z)
+                    if far <= SWAP_AT_M and (y != y or abs(my - y) <= 4.0) and (best is None or far < best[0]):
+                        best = (far, mount)
+        return MARKER_NAMES.get(best[1], best[1].title()) if best is not None else None
+
+
+class Networks:
+    """The maps' networks as the reference holds them, a few kept loaded (a map is loaded once, at its first way)."""
+
+    KEEP = 3
+
+    def __init__(self, reference_dir: str | Path) -> None:
+        self.reference_dir = Path(reference_dir)
+        self._kept: OrderedDict[int, tuple[tuple[int, int], Network]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, map_id: int | None) -> Network | None:
+        if map_id is None:
+            return None
+        path = map_file(self.reference_dir, int(map_id))
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        stamp = (st.st_mtime_ns, st.st_size)
+        with self._lock:
+            held = self._kept.get(int(map_id))
+            if held is not None and held[0] == stamp:
+                self._kept.move_to_end(int(map_id))
+                return held[1]
+        try:
+            network = Network(path.read_bytes())
+        except (OSError, ValueError):
+            return None
+        with self._lock:
+            self._kept[int(map_id)] = (stamp, network)
+            while len(self._kept) > self.KEEP:
+                self._kept.popitem(last=False)
+        return network
+
+
+# ---------------------------------------------------------------- the way --
+
+@dataclass
+class Leg:
+    kind: str                                   # foot | mount | zipline | launch | portal | teleport | air
+    metres: float = 0.0
+    seconds: float = 0.0
+    points: list[tuple[float, float, float]] = field(default_factory=list)      # (x, z, y)
+    mount: str = ""
+    waypoint: str = ""
+    waypoint_at: tuple[float, float, float] | None = None
+    swap: str = ""
+    on_another_map: bool = False
+
+
+@dataclass
+class Way:
+    to: str
+    legs: list[Leg]
+    #: How long the search took (the truth's "time per question").
+    searched_s: float = 0.0
+    #: The best way without a teleport, in seconds, when a teleport was weighed (his 267's rule, for the truth).
+    without_teleport_s: float | None = None
+
+    @property
+    def seconds(self) -> float:
+        return sum(leg.seconds for leg in self.legs)
+
+    @property
+    def metres(self) -> float:
+        return sum(leg.metres for leg in self.legs)
+
+
+_START, _GOAL = -1, -2
+_LINK_KIND = {"zipline": "zipline", "launch pad": "launch", "portal": "portal"}
+
+
+def _search(network: Network, starts: Sequence[tuple[int, float, Any]], goals: Mapping[int, tuple[float, Any]],
+            speed: float, direct: tuple[float, Any] | None = None) -> tuple[float, list[int], dict[int, Any]] | None:
+    """Dijkstra from a made start (its edges ``starts``: node, cost, how) to a made goal (``goals``: node -> cost,
+    how), over the walked ground at ``speed`` and the links at their own; ``direct``: the start's own edge to the
+    goal (the straight line).  Returns (cost, the path's nodes, how each was reached)."""
+    dist: dict[int, float] = {_START: 0.0}
+    previous: dict[int, int] = {}
+    how: dict[int, Any] = {}
+    heap: list[tuple[float, int]] = [(0.0, _START)]
+    done: set[int] = set()
+    adjacency = network.adjacency
+    while heap:
+        d, u = heapq.heappop(heap)
+        if u in done:
+            continue
+        done.add(u)
+        if u == _GOAL:
+            break
+        if u == _START:
+            edges = [(v, c, k) for v, c, k in starts]
+            if direct is not None:
+                edges.append((_GOAL, direct[0], direct[1]))
+        else:
+            edges = []
+            if u in goals:
+                edges.append((_GOAL, goals[u][0], goals[u][1]))
+            for v, metres, kind in adjacency[u]:
+                edges.append((v, metres / (speed if kind == 0 else LINK_MPS), kind))
+        for v, cost, kind in edges:
+            nd = d + cost
+            if nd < dist.get(v, math.inf):
+                dist[v] = nd
+                previous[v] = u
+                how[v] = kind
+                heapq.heappush(heap, (nd, v))
+    if _GOAL not in dist:
+        return None
+    path = [_GOAL]
+    while path[-1] != _START:
+        path.append(previous[path[-1]])
+    path.reverse()
+    return dist[_GOAL], path, how
+
+
+def _ends(network: Network, x: float, z: float, y: float | None, near: float) -> list[tuple[float, int]]:
+    """Where an air leg from (x, z, y) may land: every node within ``near``, and the nearest node of every big piece
+    within 300 m - as (metres in 3D, node)."""
+    found: dict[int, float] = {}
+    nearest_of_piece: dict[int, tuple[float, int]] = {}
+    for across, i in network.within(x, z, PIECE_REACH_M):
+        dy = (network.ys[i] - y) if (y is not None and network.ys[i] == network.ys[i]) else 0.0
+        metres = math.hypot(across, dy)
+        if across <= near:
+            found[i] = metres
+        piece = network.pieces[i]
+        if network.piece_size.get(piece, 0) >= BIG_PIECE_NODES:
+            held = nearest_of_piece.get(piece)
+            if held is None or metres < held[0]:
+                nearest_of_piece[piece] = (metres, i)
+    for metres, i in nearest_of_piece.values():
+        found.setdefault(i, metres)
+    return [(metres, i) for i, metres in found.items()]
+
+
+def his_waypoints(network: Network, *, every: bool = False,
+                  near_him: Callable[[float, float], bool] | None = None) -> list[dict[str, Any]]:
+    """The map's waypoints that are his: reached by his positions when the network was built, or since (the
+    window's own reading, ``near_him``), or every one on a map he marked "every waypoint here is yours"."""
+    mine = []
+    for wp in network.waypoints:
+        if wp.get("node") is None:
+            continue
+        if every or wp.get("his") or (near_him is not None and near_him(float(wp["x"]), float(wp["z"]))):
+            mine.append(wp)
+    return mine
+
+
+def find_way(network: Network, here: tuple[float, float, float] | None, target: tuple[float, float, float | None],
+             *, to: str, mount: int | None = 0, waypoints: Sequence[Mapping[str, Any]] = (),
+             another_map: bool = False) -> Way | None:
+    """The cheapest way in seconds to ``target`` (x, z, y) on ``network``'s map from ``here`` (x, z, y) on the same
+    map - or, ``another_map``, from another map: a teleport to one of ``waypoints`` (his, on the target's map) first.
+    ``waypoints``: the map's waypoints that are his.  None when no way exists (another map and no waypoint of his)."""
+    import time
+
+    started = time.perf_counter()
+    speed = speed_of(mount)
+    tx, tz, ty = target
+    # The target's end: from any node within 60 m, or the nearest of each big piece, an air leg (weighed double).
+    goals: dict[int, tuple[float, Any]] = {}
+    for metres, i in _ends(network, tx, tz, ty, TO_TARGET_M):
+        goals[i] = (metres / FOOT_MPS * AIR_WEIGHT if metres > ON_THE_GROUND_M else 0.0, ("air end", metres))
+    teleport_s = TELEPORT_OTHER_MAP_S if another_map else TELEPORT_S
+    jumps = [(int(wp["node"]), teleport_s, ("teleport", wp)) for wp in waypoints]
+    best_walk = None
+    if not another_map and here is not None:
+        hx, hz, hy = here
+        starts = [(i, metres / FOOT_MPS * AIR_WEIGHT if metres > ON_THE_GROUND_M else 0.0, ("air start", metres))
+                  for metres, i in _ends(network, hx, hz, hy, FROM_HIM_M)]
+        best_walk = _search(network, starts, goals, speed)
+        if best_walk is None:
+            # No way over the known ground from where he stands to where the target lies (he or the target off
+            # every piece, or their pieces never meet): the straight line between the two (his 264) - never while
+            # the known ground leads there, "never plates pretending to be ground", nor a line pretending to be one.
+            straight = math.dist((hx, hz, hy if hy is not None else 0.0),
+                                 (tx, tz, ty if ty is not None else hy or 0.0))
+            best_walk = _search(network, [], {}, speed, direct=(straight / FOOT_MPS, ("air direct", straight)))
+    best_jump = _search(network, jumps, goals, speed) if jumps else None
+    walk = _legs(network, best_walk, here, target, speed, mount) if best_walk is not None else None
+    jump = _legs(network, best_jump, here, target, speed, mount, another_map=another_map) \
+        if best_jump is not None else None
+    chosen = walk
+    if jump is not None and (walk is None or sum(l.seconds for l in walk) - sum(l.seconds for l in jump)
+                             >= TELEPORT_SAVES_S):
+        chosen = jump
+    if chosen is None:
+        return None
+    way = Way(to=to, legs=chosen, searched_s=time.perf_counter() - started,
+              without_teleport_s=sum(l.seconds for l in walk) if walk is not None and jump is not None else None)
+    return way
+
+
+def _legs(network: Network, found: tuple[float, list[int], dict[int, Any]], here: Any, target: Any, speed: float,
+          mount: int | None, *, another_map: bool = False) -> list[Leg]:
+    """The legs of a search's path, in travel order: an air or teleport start, the ground in runs of one kind (a new
+    leg where a mount marker stands), the links, an air end."""
+    _, path, how = found
+    hy = here[2] if here is not None else None
+    walk_kind = "mount" if mount else "foot"
+    walk_mount = MOUNT_NAMES.get(int(mount or 0), "") if mount else ""
+    legs: list[Leg] = []
+    #: The marker a ground leg began at, so the nodes around one marker start one leg, not one each.
+    marker_here = ""
+    for a, b in zip(path, path[1:]):
+        kind = how[b]
+        if a == _START and isinstance(kind, tuple) and kind[0] == "teleport":
+            wp = kind[1]
+            legs.append(Leg("teleport", 0.0, TELEPORT_OTHER_MAP_S if another_map else TELEPORT_S,
+                            waypoint=f"{wp.get('name')} {wp.get('link')}".strip(), waypoint_at=network.place(b, hy),
+                            on_another_map=another_map))
+            continue
+        if isinstance(kind, tuple):                       # an air leg: from him, to the target, or the straight line
+            metres = float(kind[1])
+            start = (here[0], here[1], here[2] if here[2] is not None else 0.0) if a == _START else network.place(a, hy)
+            end = (target[0], target[1], target[2] if target[2] is not None else start[2]) if b == _GOAL \
+                else network.place(b, hy)
+            if metres > ON_THE_GROUND_M:
+                legs.append(Leg("air", metres, metres / FOOT_MPS, [start, end], on_another_map=another_map))
+            continue
+        p, q = network.place(a, hy), network.place(b, hy)
+        metres = math.dist(p, q)
+        last = legs[-1] if legs else None
+        if kind == 0:
+            leg_kind, seconds = walk_kind, metres / speed
+            swap = network.swap_near(a) or ""
+            # A new ground leg where the kind changes, or where a mount marker stands that this leg did not begin at.
+            new_leg = last is None or last.kind != leg_kind or (swap and swap != marker_here)
+            marker_here = swap if swap else (marker_here if last is not None and last.kind == leg_kind else "")
+        else:
+            leg_kind, seconds = _LINK_KIND.get(LINK_NAMES.get(kind, ""), "portal"), metres / LINK_MPS
+            swap, new_leg, marker_here = "", True, ""
+        if new_leg:
+            legs.append(Leg(leg_kind, 0.0, 0.0, [p], mount=walk_mount if leg_kind == "mount" else "", swap=swap,
+                            on_another_map=another_map))
+            last = legs[-1]
+        last.points.append(q)
+        last.metres += metres
+        last.seconds += seconds
+    return legs
+
+
+# ---------------------------------------------------------------- the feed's shape --
+
+def way_for_the_feed(way: Way, here: tuple[float, float, float] | None) -> dict[str, Any]:
+    """The feed's "way" (the shape shared with the add-on's overlay 5, word for word): every leg in travel order, its
+    points cut to those within 300 m of him (an air leg keeps its two ends; a leg on another map, none).  "near" is
+    written [leg, point]: the first leg that STARTS within 300 m of him - a teleport starts where the way stands, his
+    feet when it comes first, so the add-on finds its words from there - and the index of its first near point among
+    the points sent (0: the cut leaves no far point before it)."""
+    legs: list[dict[str, Any]] = []
+    near = None
+    #: Where the way stands before each leg, on his map: him first; nowhere once a teleport has left his map.
+    standing: tuple[float, float, float] | None = here
+    for index, leg in enumerate(way.legs):
+        said: dict[str, Any] = {"kind": leg.kind}
+        if leg.kind == "mount":
+            said["mount"] = leg.mount
+        if leg.kind == "teleport":
+            said["waypoint"] = leg.waypoint
+            said["waypoint_at"] = [round(v, 2) for v in leg.waypoint_at] if leg.waypoint_at else None
+        said["metres"] = whole(leg.metres)
+        said["seconds"] = whole(leg.seconds)
+        points: list[list[float]] = []
+        if leg.kind != "teleport" and not leg.on_another_map:
+            for x, z, y in leg.points:
+                if leg.kind == "air" or here is None or math.hypot(x - here[0], z - here[1]) <= NEAR_STRETCH_M:
+                    points.append([round(x, 2), round(z, 2), round(y, 2)])
+        start = standing if (leg.kind == "teleport" or not leg.points) else \
+            (None if leg.on_another_map else leg.points[0])
+        if near is None and here is not None and start is not None \
+                and math.hypot(start[0] - here[0], start[1] - here[1]) <= NEAR_STRETCH_M:
+            near = [index, 0]
+        if leg.kind == "teleport":
+            standing = None if leg.on_another_map else leg.waypoint_at
+        elif leg.points:
+            standing = None if leg.on_another_map else leg.points[-1]
+        said["points"] = points
+        if leg.swap:
+            said["swap"] = leg.swap
+        legs.append(said)
+    return {"to": way.to, "seconds": whole(way.seconds), "metres": whole(way.metres), "legs": legs,
+            "near": near}
+
+
+def whole(number: float) -> int:
+    """A number to the nearest whole one, a half away from nought - C++'s llround, so a line the add-on writes
+    from the same numbers reads the same (Python's round takes a half to the even number)."""
+    return int(math.floor(number + 0.5)) if number >= 0 else -int(math.floor(-number + 0.5))
+
+
+def leg_words(leg: Mapping[str, Any]) -> str:
+    """A leg as the way's line says it - the add-on's own words (overlay 5's words.cpp leg_words, word for word)."""
+    metres = whole(float(leg.get("metres") or 0))
+    said = f"{metres} m " if metres >= 1 else ""
+    kind = str(leg.get("kind") or "foot")
+    if kind == "mount":
+        return said + "on " + (str(leg.get("mount") or "") or "a mount")
+    if kind == "zipline":
+        return said + "by zipline"
+    if kind == "launch":
+        return said + "by launch pad"
+    if kind == "portal":
+        return "through a portal"
+    if kind == "teleport":
+        name = str(leg.get("waypoint") or "").split(" [&")[0]
+        return "teleport to " + (name or "a waypoint")
+    if kind == "air":
+        return said + "in the air"
+    return said + "on foot"
+
+
+def way_words(way: Mapping[str, Any] | None) -> str:
+    """"the way: 323 m, about 50 s - 17 m in the air, then 305 m on foot" - the way's line (the add-on's way_line,
+    word for word: the Command Center's map box says the same sentence under the Next line)."""
+    if not way:
+        return ""
+    seconds = max(0, int(way.get("seconds") or 0))
+    about = f"about {seconds} s" if seconds < 60 else f"about {whole(seconds / 60.0)} min"
+    return (f"the way: {int(way.get('metres') or 0)} m, {about} - "
+            + ", then ".join(leg_words(leg) for leg in way.get("legs") or ()))
+
+
+__all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
+           "TELEPORT_SAVES_S", "AIR_WEIGHT", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
+           "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "speed_of", "Network", "Networks", "Leg", "Way",
+           "find_way", "his_waypoints", "way_for_the_feed", "whole", "leg_words", "way_words"]

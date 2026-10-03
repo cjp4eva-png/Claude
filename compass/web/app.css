@@ -486,7 +486,9 @@ dialog .err{color:var(--down);font-size:12px}
    its button.  Nothing it says or fails to say changes it. */
 .rightcol > .panel.map{flex:0 0 auto}
 .rightcol > .panel.map .mapengine{aspect-ratio:1/1;width:100%}
-.rightcol > .panel.map .maplines{height:76px;overflow:hidden}
+/* Its room for lines keeps its size; the lines that do not fit scroll (block 44: the timed row, the pin and the
+   trails stood below the room unseen, and its new rows would have too). */
+.rightcol > .panel.map .maplines{height:76px;overflow-x:hidden;overflow-y:auto}
 /* And the gauges take the rest of it, down to the foot of Do next. */
 .rightcol > .panel.gauges{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
 .rightcol > .panel.gauges #cc-gauges{flex:1 1 auto;min-height:0}

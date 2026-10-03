@@ -327,13 +327,15 @@ def his_rows(state_dir: str | Path) -> dict[int, list[tuple[str, float, float, f
 
 # ---------------------------------------------------------------- the build --
 
-def his_saved_trails(settings: Settings, maps: Mapping[int, Any]) -> dict[int, list[dict[str, Any]]]:
-    """His saved trails, by map, in the game's metres (the overlay's own reading of them)."""
+def his_saved_trails(settings: Settings, maps: Mapping[int, Any],
+                     rows: Iterable[Mapping[str, Any]] | None = None) -> dict[int, list[dict[str, Any]]]:
+    """His saved trails, by map, in the game's metres (the overlay's own reading of them); ``rows``: his trails file's
+    rows when the caller has read them already."""
     from ..overlay import his_trail_rows, point_in_metres
     from ..trails import Trail
 
     by_map: dict[int, list[dict[str, Any]]] = {}
-    for row in his_trail_rows(settings.storage.state_directory):
+    for row in (rows if rows is not None else his_trail_rows(settings.storage.state_directory)):
         try:
             trail = Trail.read(row)
         except (KeyError, TypeError, ValueError):

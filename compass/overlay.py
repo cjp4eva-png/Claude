@@ -692,6 +692,19 @@ def fetch_from_the_render_service(url: str) -> bytes | None:
 # trail giving heights is a later block) - is [x, z, y]. Only the trails he shows on the map. Worked out again only when
 # the map or his trails file changes, and carried in every answer (the add-on asks with no question; the route takes
 # none): for his three trails on Domain of Kourna the part is about 0.8 KB.
+#
+# THE WAY (block 44, section 3; the shape shared word for word with the add-on's overlay 5): the part gains "way" -
+#
+#   "way": {"to": "<the target's name>", "seconds": <whole seconds>, "metres": <whole metres>,
+#           "legs": [{"kind": "<foot|mount|zipline|launch|portal|teleport|air>", "mount": "<only for kind mount>",
+#                     "waypoint": "<name> [&code]", "waypoint_at": [x, z, y] (only for kind teleport; no points),
+#                     "metres": n, "seconds": n, "points": [[x, z, y], ...] (every 2 m; for kind air the two ends),
+#                     "swap": "<mount>" (only where a swap marker stands at the leg's start)}, ...],
+#           "near": [<the first leg that starts within 300 m of him>, <its first near point>]}
+#
+# the cheapest way in seconds to the needle's target over the map's walked network (compass.route), every leg sent in
+# travel order and its points cut to those within 300 m of him; worked out again when he moves 10 m, the target or
+# the mount changes; "way": null where the target's map has no network (the add-on draws the straight way then).
 
 #: A metre kept to the millimetre, as the needle's target is.
 GROUND_DECIMALS = 3
@@ -1164,12 +1177,18 @@ class Feed:
                  file_stamp(places_path) if places_path is not None else None)
         if stamp != self._ground_stamp or self._ground_kept is None:
             one_map = maps.get(map_id)
-            trails = trails_on_the_ground(his_trail_rows(state_dir), one_map) if one_map is not None else []
+            rows = his_trail_rows(state_dir)
+            trails = trails_on_the_ground(rows, one_map) if one_map is not None else []
             self._places, skipped = read_places(places_path)
             if skipped and self.log is not None:
                 self.log.info("the overlay's places file: %s lines that are not places were passed over", skipped)
             self._ground_kept = {"map_id": map_id, "trails": trails,
                                  "places": on_the_ground(self._places, map_id, one_map)}
+            # Every saved trail of his, any map, in metres by its id: one picked is the needle's target (block 44).
+            from .routes.source import his_saved_trails
+
+            self._trails_by_id = {str(t["id"]): {**t, "map_id": m}
+                                  for m, kept in his_saved_trails(settings, maps, rows).items() for t in kept}
             self._ground_stamp = stamp
         said = dict(self._ground_kept)
         pick = his_pick(places_path.parent if places_path is not None else None)
@@ -1181,8 +1200,102 @@ class Feed:
                 return None
 
         said["needle"] = the_needles_target(self._places, pick, character, map_id, number("x"), number("z"),
-                                            appointment, maps)
+                                            appointment, maps, trails=getattr(self, "_trails_by_id", None))
+        # THE WAY (block 44, section 3): the cheapest in seconds over the known ground to the needle's target - null
+        # where the target's map has no walked network (the add-on draws the straight way then).
+        try:
+            said["way"] = self._way(reading, said["needle"], map_id, maps, number)
+        except Exception as exc:  # noqa: BLE001 - a way that cannot be worked out is the straight line, never the feed
+            if self.log is not None and str(exc) != getattr(self, "_way_fault", ""):
+                self.log.warning("the overlay's way could not be worked out: %s", exc, exc_info=True)
+            self._way_fault = str(exc)
+            said["way"] = None
         return said
+
+    def _target_of(self, needle: Mapping[str, Any], maps: Mapping[int, Any]) -> tuple[float, float, float | None] | None:
+        """Where the needle's target is on its own map, in the game's metres (x, z, y): its feed target on his map; on
+        another map the appointment's waypoint, the marked place, or the trail's first point."""
+        target = needle.get("target")
+        if isinstance(target, Mapping) and target.get("x_m") is not None:
+            y = target.get("y_m")
+            return float(target["x_m"]), float(target["z_m"]), float(y) if y is not None else None
+        kind = str(needle.get("kind") or "")
+        from .overlay_places import APPOINTMENT, TRAIL
+
+        if kind == TRAIL and needle.get("point"):
+            point = needle["point"]
+            return float(point[0]), float(point[1]), float(point[2]) if len(point) > 2 else None
+        if kind == APPOINTMENT:
+            found = waypoints(self.state.settings.reference.directory).get(str(needle.get("link") or ""))
+            if found is None:
+                return None
+            place, one_map = found
+            x_m, z_m = target_in_metres(place.x, place.y, one_map)
+            return x_m, z_m, None
+        place = next((p for p in self._places if p.id == needle.get("place_id")), None)
+        if place is None:
+            return None
+        return float(place.x), float(place.z), float(place.y)
+
+    def _unlocked_maps(self) -> set[int]:
+        """The maps he marked "every waypoint here is yours" (his Command Center list, read again when it changes)."""
+        from .command import Mine
+
+        path = Mine.file(self.state.settings.storage.state_directory)
+        stamp = file_stamp(path)
+        kept = getattr(self, "_unlocked_kept", None)
+        if kept is not None and kept[0] == stamp:
+            return kept[1]
+        try:
+            found = Mine.load(self.state.settings.storage.state_directory).unlocked_maps()
+        except Exception:  # noqa: BLE001 - his list not read: no map marked
+            found = set()
+        self._unlocked_kept = (stamp, found)
+        return found
+
+    def _way(self, reading: Mapping[str, Any], needle: Mapping[str, Any] | None, map_id: int, maps: Mapping[int, Any],
+             number: Callable[[str], float | None]) -> dict[str, Any] | None:
+        """The feed's way to the needle's target (block 44, section 3; ``compass.route``): worked out again when he
+        moves 10 m, the target changes, the mount changes, or the network or his marked maps change - cut to the near
+        stretch each second.  None where the target's map has no walked network."""
+        from .overlay_places import APPOINTMENT
+        from .route import HIS_WAYPOINT_M, MOVED_M, Networks, find_way, his_waypoints, way_for_the_feed
+
+        if not needle or needle.get("map_id") is None:
+            self._way_kept = None
+            return None
+        target_map = int(needle["map_id"])
+        target = self._target_of(needle, maps)
+        if target is None:
+            return None
+        networks = getattr(self, "_networks", None)
+        if networks is None:
+            networks = self._networks = Networks(self.state.settings.reference.directory)
+        network = networks.get(target_map)
+        if network is None:
+            self._way_kept = None
+            return None
+        x, z, y = number("x"), number("z"), number("y")
+        here = (x, z, y) if x is not None and z is not None else None
+        same = target_map == map_id
+        mount = reading.get("mount") if isinstance(reading.get("mount"), int) else 0
+        name = str(needle.get("waypoint") or needle.get("name") or "") if needle.get("kind") == APPOINTMENT \
+            else str(needle.get("name") or "")
+        every = target_map in self._unlocked_maps()
+        key = (target_map, round(target[0], 1), round(target[1], 1), name, int(mount or 0), map_id, every)
+        kept = getattr(self, "_way_kept", None)
+        # From another map the way does not hang on where he stands: it begins with the teleport.
+        moved = same and (here is None or kept is None or kept[2] is None
+                          or math.hypot(here[0] - kept[2][0], here[1] - kept[2][1]) >= MOVED_M)
+        if kept is None or kept[0] != key or kept[1] is not network or moved:
+            mine = his_waypoints(network, every=every, near_him=lambda wx, wz: self.ground_reading.any_within(
+                target_map, wx, wz, HIS_WAYPOINT_M))
+            way = find_way(network, here if same else None, target, to=name, mount=mount, waypoints=mine,
+                           another_map=not same)
+            kept = self._way_kept = (key, network, here, way)
+            self.ways_worked_out = getattr(self, "ways_worked_out", 0) + 1
+        way = kept[3]
+        return way_for_the_feed(way, here) if way is not None else None
 
     def _icons(self) -> dict[str, Any]:
         """Karmic Retribution's picture, for the "{KR}" of the run line."""

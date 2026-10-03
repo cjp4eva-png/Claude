@@ -48,6 +48,9 @@ PICK_KEY = "needle_target"
 AT_THE_SPOT_METRES = 10.0
 #: The kinds of the needle's target, in its order.
 OWN_TARGET, PARKING, APPOINTMENT = "his target", "parking spot", "appointment"
+#: ...and one of his saved trails picked as his target (block 44, section 3; his 268: "if I have it selected then yes
+#: we can point towards it"): its nearest point to him.
+TRAIL = "his trail"
 #: The most of the file read: a place is a short line, and a hundred thousand of them is not his.
 MOST_BYTES = 8 << 20
 
@@ -215,15 +218,58 @@ def needle_to_place(kind: str, place: MarkedPlace, here_map: int | None, maps: M
                        "map_id": place.map_id} if same else None}
 
 
+def needle_to_trail(trail: Mapping[str, Any], here_map: int | None, here_x: float | None, here_z: float | None,
+                    maps: Mapping[int, Any]) -> dict[str, Any]:
+    """The needle pointed at one of his saved trails (block 44, section 3): its point nearest him on his map (the first
+    point on another map), in the appointment's own shape - the trail's name, its map, the map's waypoint nearest that
+    point and its link."""
+    map_id = int(trail["map_id"])
+    one_map = maps.get(map_id)
+    points = [p for p in trail.get("points") or () if len(p) >= 2]
+    same = here_map is not None and int(here_map) == map_id
+    point = points[0] if points else None
+    if same and here_x is not None and here_z is not None and points:
+        point = min(points, key=lambda p: math.hypot(p[0] - float(here_x), p[1] - float(here_z)))
+    waypoint = None
+    if one_map is not None and point is not None:
+        from .overlay import target_in_metres
+
+        best = None
+        for wp in one_map.of("waypoint"):
+            if not wp.chat_link:
+                continue
+            wx, wz = target_in_metres(wp.x, wp.y, one_map)
+            far = math.hypot(wx - point[0], wz - point[1])
+            if best is None or far < best[0]:
+                best = (far, wp)
+        waypoint = best[1] if best is not None else None
+    target = None
+    if same and point is not None:
+        target = {"x_m": round(float(point[0]), 3), "z_m": round(float(point[1]), 3), "map_id": map_id}
+        if len(point) > 2:
+            target["y_m"] = round(float(point[2]), 3)
+    return {"kind": TRAIL, "name": str(trail.get("name") or ""), "map": one_map.name if one_map is not None else "",
+            "waypoint": waypoint.name if waypoint is not None else None,
+            "link": waypoint.chat_link if waypoint is not None else None,
+            "waypoint_map": one_map.name if one_map is not None else None, "map_id": map_id, "same_map": same,
+            "trail_id": str(trail.get("id") or ""), "target": target,
+            "point": [round(float(v), 3) for v in point] if point is not None else None}
+
+
 def the_needles_target(places: list[MarkedPlace], pick: str, character: str, here_map: int | None,
                        here_x: float | None, here_z: float | None, appointment: Mapping[str, Any] | None,
-                       maps: Mapping[int, Any]) -> dict[str, Any] | None:
-    """THE NEEDLE'S ORDER (186): his own target > the character's parking spot when he is on that character and away
-    from it > the appointment. None when there is nothing to point at."""
+                       maps: Mapping[int, Any], trails: Mapping[str, Mapping[str, Any]] | None = None
+                       ) -> dict[str, Any] | None:
+    """THE NEEDLE'S ORDER (186): his own target - a marked place, or one of his saved trails (block 44, section 3) - >
+    the character's parking spot when he is on that character and away from it > the appointment. None when there is
+    nothing to point at."""
     if pick:
         target = next((p for p in places if p.id == pick), None)
         if target is not None:
             return needle_to_place(OWN_TARGET, target, here_map, maps)
+        trail = (trails or {}).get(pick)
+        if trail is not None:
+            return needle_to_trail(trail, here_map, here_x, here_z, maps)
     spot = parking_spot(places, character)
     if spot is not None and away_from(spot, here_map, here_x, here_z):
         return needle_to_place(PARKING, spot, here_map, maps)
@@ -236,5 +282,6 @@ def the_needles_target(places: list[MarkedPlace], pick: str, character: str, her
 
 
 __all__ = ["FILENAME", "DIRNAME", "ADDON_SETTINGS", "PICK_KEY", "AT_THE_SPOT_METRES", "OWN_TARGET", "PARKING",
-           "APPOINTMENT", "MarkedPlace", "places_file", "place_of", "read_places", "continent_of", "on_the_ground",
-           "his_pick", "parking_spot", "away_from", "nearest_waypoint", "needle_to_place", "the_needles_target"]
+           "APPOINTMENT", "TRAIL", "MarkedPlace", "places_file", "place_of", "read_places", "continent_of",
+           "on_the_ground", "his_pick", "parking_spot", "away_from", "nearest_waypoint", "needle_to_place",
+           "needle_to_trail", "the_needles_target"]
