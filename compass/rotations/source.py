@@ -55,6 +55,8 @@ from .skills import Reference
 
 BENCHMARKS_URL = "https://snowcrows.com/benchmarks"
 LOG_JSON_URL = "https://dps.report/getJson?permalink={permalink}"
+#: A request for a build's benchmark log starts so: a "not found" for one is the log's, never the page's (block 46, (e)).
+LOG_JSON_PREFIX = LOG_JSON_URL.split("{", 1)[0]
 SIMULATOR_RAW = "https://raw.githubusercontent.com/Kadenar/gw2-combat-simulator/main/"
 SIMULATOR_MANIFEST = SIMULATOR_RAW + "data/gw2/builds/{profession}/manifest.json"
 #: The only hosts the puller asks (section 0 of the block).
@@ -405,6 +407,9 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 except HttpError as exc:
                     if getattr(exc, "status", None) not in GONE:
                         raise
+                    if str(getattr(exc, "url", "") or "").startswith(LOG_JSON_PREFIX):
+                        # It is the build's benchmark log dps.report no longer holds, not its page (block 46, (e)).
+                        raise shapes.ShapeChanged(f"its log is not on dps.report ({exc.status})") from None
                     # The site answered that the page is gone: refused in plain words, like a page no reader reads.
                     raise shapes.ShapeChanged(f"its page is not on the site any more ({exc.status})") from None
             except HttpError as exc:

@@ -22,7 +22,7 @@ from compass.http import HttpClient
 from compass.pipeline import ReferenceStore
 from compass.rotations import builds_path, status
 from compass.rotations.feed import RotationPart
-from compass.rotations.source import Puller, SnowCrowsRotationsSource
+from compass.rotations.source import LOG_JSON_PREFIX, Puller, SnowCrowsRotationsSource
 
 from tests.compass_support import make_settings, temp_root
 from tests.test_rotations import PAGE, PAGE_URL, REFERENCE, FakeSites, antiquary_record, deadeye_record
@@ -210,6 +210,46 @@ class OneBuildNotDownloadedTests(EveryBuildOfEveryPickList):
         pages = [u for u in self.sites.asked if "/builds/" in u]
         self.assertEqual(3, len(pages), "the fourth build is never asked")
         self.assertFalse(builds_path(self.reference).is_file(), "nothing adopted out of a pass that gave up")
+
+
+class LogGone(EveryPage):
+    """dps.report answering "not found" for one build's benchmark log - its page is there - and the site answering that
+    another build's page is gone (block 46, (e))."""
+
+    def __init__(self, log_of: str, page_gone: str) -> None:
+        super().__init__()
+        self.log_of, self.page_gone, self.last_page = log_of, page_gone, ""
+
+    def request(self, method: str, url: str, *, headers=None, timeout=None, body=None) -> HTTPResponse:  # noqa: ANN001
+        if url.startswith("https://snowcrows.com/builds/") and url != PAGE_URL:
+            self.last_page = url.rstrip("/").rsplit("/", 1)[1]
+            if self.last_page == self.page_gone:
+                self.asked.append(url)
+                return HTTPResponse(404, url, Headers(), b"")
+        elif url.startswith(LOG_JSON_PREFIX) and self.last_page == self.log_of:
+            self.asked.append(url)
+            return HTTPResponse(404, url, Headers(), b"")
+        return super().request(method, url, headers=headers, timeout=timeout, body=body)
+
+
+class ALogTheSiteDoesNotHoldTests(EveryBuildOfEveryPickList):
+    """Block 46, (e) (the block-45 check's Finding 17): a 404 from dps.report for a build's benchmark log wrote "its page
+    is not on the site any more (404)" - the words made for a build's page.  For a log the row reads "its log is not on
+    dps.report (404)"; the page's words stay for a page."""
+
+    def test_the_logs_words_and_the_pages_words(self) -> None:
+        self.a_legends_list()
+        self.sites = LogGone("made-p-deadeye-rifle", "made-pq-deadeye-dd")
+        self.assertEqual("adopted", self.store(208039).refresh("snowcrows-rotations").action)
+        said = self.builds()
+        self.assertEqual("its log is not on dps.report (404)", said["builds"]["made-p-deadeye-rifle"]["cannot_read"])
+        self.assertEqual("its page is not on the site any more (404)",
+                         said["builds"]["made-pq-deadeye-dd"]["cannot_read"])
+        self.assertTrue(any(u.startswith(LOG_JSON_PREFIX) for u in self.sites.asked), "the log was asked, and gone")
+        self.assertEqual({"builds": 7, "read": 4, "cannot be read": 3, "not read yet": 0}, said["counts"])
+        lines = list(status.lines(self.reference))
+        self.assertTrue(any(line.endswith(": " + CANNOT_READ_THE_PAGE.format(reason="its log is not on dps.report (404)"))
+                            for line in lines), lines)
 
 
 class TheHealthPagesCountsTests(unittest.TestCase):
