@@ -81,8 +81,9 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     configure_logging(replace(settings.logging, console=False), filename="compass-door.log")
     log = get_logger("door")
     port = port_of(state_dir)
-    # The drop days the door judges are kept in its own folder between its starts, and warmed once the data is in
-    # (block 43, section 4; his 248): the first drops question after a start was 96 to 305 s.
+    # The drop days the door judges are kept in its own folder between its starts, and warmed once the data is in -
+    # after every start (block 43, section 4, his 248; block 44, section 1(a), his 271): the first drops question
+    # after a start was 96 to 305 s, then 20.5 s (36.7 s once a price had moved).
     world = World(settings, logger=log, kept_days=judged_folder(state_dir))
     questions = Questions(world, health_settings=settings)
     protocol = Protocol(questions.tools(), logger=log)

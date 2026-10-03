@@ -7,6 +7,10 @@ Now the door keeps the days it judges in its own folder (state\\door\\judged, be
 copy, never a record kind), under the code that judged them, made again after an install; it warms the drops record
 behind the scenes once its data is in - its health row says "warming the drops record: N of M days" - and a question
 asked meanwhile answers from the days that are ready and says which days it leaves out.
+
+Block 44, section 1(a) (his 271; the block-43 check's Finding 3): it warms at EVERY start, not only the first after an
+install - the kept days read into memory and the few whose prices moved judged again - so the first question after an
+ordinary start is as fast as a later one (36.7 s on his live prices before, about 2.4 s for every later question).
 """
 
 from __future__ import annotations
@@ -239,17 +243,25 @@ class TheWarmingTests(unittest.TestCase):
         self.assertEqual({"done": 0, "days": 3}, world.drops_warming())
         state.go.set()
 
-    def test_a_start_that_finds_the_days_kept_by_this_code_warms_nothing(self) -> None:
+    def test_a_start_that_finds_the_days_kept_by_this_code_warms_them_too(self) -> None:
+        """Block 44, section 1(a) (his 271): EVERY start warms - the kept days are read into memory behind the scenes
+        (and a day whose price moved is judged again), so the first question after an ordinary start is as fast as a
+        later one; the health row says so while it runs, as after an install."""
         kept = a_folder(self) / "door" / "judged"
         self.assertEqual("made", keep_for_this_code(kept))       # an earlier start of this code made it
         world, state = self.a_world(kept)
-        state.go.set()
         world.start()
-        world.wait_ready(10)
-        time.sleep(0.2)
+        self.assertTrue(world.wait_ready(10))
         self.assertEqual("kept", world.kept_how)
         self.assertEqual(kept, state.judged_folder, "the kept days answer the questions")
-        self.assertEqual([], state.warmed, "only the first start after an install warms")
+        self.assertEqual({"done": 0, "days": 3}, world.drops_warming(), "said at once, at an ordinary start too")
+        self.assertEqual("warming the drops record: 0 of 3 days", world.warming_said())
+        state.go.set()
+        deadline = time.monotonic() + 10
+        while world.drops_warming() is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual([state.today, "2026-09-30", "2026-09-29"], state.warmed, "today once, then newest first")
+        self.assertEqual("kept", world.warmed["kept"])
         self.assertIsNone(world.drops_warming())
 
     def test_the_pipe_keeps_nothing_and_warms_nothing(self) -> None:

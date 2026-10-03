@@ -336,8 +336,8 @@ class World:
                  kept_days: Path | None = None) -> None:
         self.his = settings
         #: The door's own folder for the drop days it judges, kept between its starts (block 43, section 4; his
-        #: 248): None for a server that keeps nothing past its stop (the pipe).  With it, the first start after an
-        #: install warms the drops record behind the scenes once the data is in.
+        #: 248): None for a server that keeps nothing past its stop (the pipe).  With it, every start warms the drops
+        #: record behind the scenes once the data is in (block 44, section 1(a)).
         self.kept_days = Path(kept_days) if kept_days is not None else None
         #: What became of that folder at this start: "kept", "made" or "rebuilt" (``keep_for_this_code``).
         self.kept_how = ""
@@ -392,12 +392,13 @@ class World:
         except Exception as exc:  # noqa: BLE001 - a question says it could not load, never a crash
             self.error = f"could not load the data: {exc}"
             self.log.warning("the question server's data failed to load: %s", exc, exc_info=True)
-        # The first start after an install - the folder made or made again - warms the drops record before any
-        # question (block 43, section 4); at any other start the kept days answer as they are.  The warming is
-        # planned and said BEFORE the data is said to be in: a question asked between the two judged every day
-        # itself, beside the warming (205 s in the section's own truth).
-        days = self._days_to_warm() if (self.kept_days is not None and not self.error
-                                        and self.kept_how in ("made", "rebuilt")) else None
+        # EVERY start warms the drops record behind the scenes (block 44, section 1(a); his 271): after an install
+        # - the folder made or made again - every day is judged and kept (block 43, section 4); at any other start
+        # the kept days are read into memory and the few whose prices moved are judged again, so the first question
+        # is as fast as a later one (the block-43 check: 20.5 s, and 36.7 s once a price had moved, against about
+        # 2.4 s for every later one).  The warming is planned and said BEFORE the data is said to be in: a question
+        # asked between the two judged every day itself, beside the warming (205 s in block 43's own truth).
+        days = self._days_to_warm() if (self.kept_days is not None and not self.error) else None
         self._ready.set()
         if days is not None:
             self._warm_thread = threading.Thread(target=self._warm_drops, args=(days,),
@@ -445,9 +446,10 @@ class World:
         return days
 
     def _warm_drops(self, days: list[str]) -> None:
-        """The drops record made ready before any question, at the first start after an install (block 43, section
-        4; his 248): today first, then every recorded day newest first - each read and judged now and kept in the
-        door's folder for the starts after it (a day this code kept already is taken as it is)."""
+        """The drops record made ready before any question, at every start (block 43, section 4, his 248; block 44,
+        section 1(a), his 271): today first, then every recorded day newest first - a day this code kept already is
+        read into memory as it is, any other read and judged now and kept in the door's folder for the starts after
+        it."""
         state = self.state
         started = time.monotonic()
         how: dict[str, int] = {}
