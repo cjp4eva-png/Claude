@@ -1001,8 +1001,6 @@ class LocalCopy:
         ONE a pass (a pass a minute: the first send of his 18 packs, 168 MB, takes 18 passes; Tekkit's update is one).
         The keeper on DEDICATED-PC keeps every version; the refresh job's blish-packs source reads the newest.  No
         game here (no Blish folder): nothing.  Returns how many packs were sent (0 or 1)."""
-        import shutil
-
         from . import records
         from .keeper import SLOWEST_BYTES_PER_SECOND
         from .publish import FILE_SECONDS, PEERS_DIRNAME
@@ -1031,7 +1029,8 @@ class LocalCopy:
         def put(_: str) -> None:
             self._folder_in_the_mirror(target_dir)
             landing = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}{COPYING}")
-            shutil.copyfile(path, landing)
+            # Read shared: Blish's updater may be replacing the pack this very moment, and a copy never holds it up.
+            shared.copy_from(path, landing)
             os.utime(landing, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             replace_patiently(landing, target, tries=4, seconds=2.0, log=self.log)
 

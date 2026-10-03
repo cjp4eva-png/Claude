@@ -62,6 +62,11 @@ class CliTests(unittest.TestCase):
         write_mystic_db(self.nas / "mysticcrafting-data.db")
         write_wardrobe(self.nas / "wardrobe-unlock-analyser-content.json", list(range(8)))
         write_estreya(self.nas / "gw2-event-schedule-CURRENT-v3.3.0.json", ["a", "b", "c"])
+        # His marker packs, where the install puts them (block 44, section 2): the two sources built from local files
+        # beside Mystic Crafting - the packs, and the walked network made from them.
+        from tests.test_the_packs_and_the_walked_network import a_pack
+
+        a_pack(self.root / "reference" / "blish-packs" / "Made.taco")
 
     # -- init ------------------------------------------------------------------
 
@@ -104,20 +109,21 @@ class CliTests(unittest.TestCase):
     def test_status_before_any_refresh_says_never_loaded(self) -> None:
         code, out, _ = self.run_cli("status")
         self.assertEqual(0, code)
-        self.assertEqual(3, out.count("never loaded"))
+        # Mystic Crafting, his marker packs and the walked network (block 44), Estreya and the wardrobe.
+        self.assertEqual(5, out.count("never loaded"))
         self.assertIn("need attention", out)
 
     def test_refresh_loads_everything_and_status_reports_it(self) -> None:
         self.populate_nas()
         code, out, err = self.run_cli("refresh")
-        self.assertEqual(0, code, err)
-        self.assertEqual(3, out.count("adopted"))
+        self.assertEqual(0, code, out + err)
+        self.assertEqual(5, out.count("adopted"))
         self.assertIn("up to date", out)
         code, out, _ = self.run_cli("status")
         self.assertEqual(0, code)
-        # Three sources, the summary line, and the log lines status now prints.
-        self.assertEqual(3, out.count("[ ok ]") - 1 - out.count(".log:"))
-        self.assertIn("All 3 reference sources are loaded and current", out)
+        # Five sources, the summary line, and the log lines status now prints.
+        self.assertEqual(5, out.count("[ ok ]") - 1 - out.count(".log:"))
+        self.assertIn("All 5 reference sources are loaded and current", out)
         self.assertTrue((self.root / "reference" / "manifest.json").is_file())
         self.assertTrue((self.root / "reference" / "mysticcrafting" / "mysticcrafting-data.db").is_file())
         # One log file per kind of process, named for the command: sharing one
