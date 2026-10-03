@@ -72,9 +72,26 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
         from ..history.contract import measure as measure_history
 
         return measure_history(state_dir) if state_dir else {}
+    if contract.dataset == "gw2efficiency-blacklist":
+        # Retired as a download (block 43, section 5), its copy of 10 September still read by the graph: the manifest
+        # keeps no row for it any more, so it is counted off the kept file itself.
+        return _kept_blacklist(reference_dir)
 
     row = rows.get(contract.dataset)
     return dict((row or {}).get("record_counts") or {})
+
+
+def _kept_blacklist(reference_dir: str | Path) -> dict[str, int]:
+    """The kept copy of gw2efficiency's commerce blacklist: how many items it names (block 43, section 5)."""
+    if not reference_dir:
+        return {}
+    path = Path(reference_dir) / "gw2efficiency-blacklist" / "commerce-blacklist.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    items = raw.get("items") if isinstance(raw, Mapping) else None
+    return {"items": len(items)} if isinstance(items, list) else {}
 
 
 def _earned(state_dir: str | Path) -> dict[str, int]:

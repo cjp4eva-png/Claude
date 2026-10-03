@@ -86,6 +86,45 @@ class ItsKeptCopyIsStillReadTests(unittest.TestCase):
             self.assertIn("cannot be listed on the trading post", why)
 
 
+class CheckCountsTheKeptCopyTests(unittest.TestCase):
+    """`check` measured the list's contract off its manifest row - gone with the retirement - and printed "contract
+    not checked: nothing counted yet" for good, one more "need attention" at every check.  The kept copy is counted
+    off its own file, as the records Compass keeps itself are."""
+
+    def test_the_kept_copy_satisfies_its_contract(self) -> None:
+        from compass.cli import OK, _contract_line, contract_verdict
+        from compass.contracts import load_contracts, measure
+
+        root = temp_root()
+        self.addCleanup(shutil.rmtree, root, True)
+        folder = root / "reference" / NAME
+        folder.mkdir(parents=True)
+        (folder / "commerce-blacklist.json").write_text(json.dumps(
+            {"version": "0.1.81", "items": [{"id": 20000 + n, "name": f"item {n}"} for n in range(469)]}),
+            encoding="utf-8")
+        contract = load_contracts()[NAME]
+        counts = measure(contract, rows={}, reference_dir=root / "reference")
+        self.assertEqual({"items": 469}, counts)
+        line = _contract_line(NAME, counts, "", root / "reference")
+        mark, said = contract_verdict(NAME, counts, line, root / "reference")
+        self.assertIs(OK, mark, said)
+        self.assertTrue(said.startswith("contract satisfied"), said)
+
+    def test_a_pc_without_the_copy_says_no_data_yet(self) -> None:
+        from compass.cli import OK, _contract_line, contract_verdict
+        from compass.contracts import load_contracts, measure
+
+        root = temp_root()
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "reference").mkdir()
+        counts = measure(load_contracts()[NAME], rows={}, reference_dir=root / "reference")
+        self.assertEqual({}, counts)
+        mark, said = contract_verdict(NAME, counts, _contract_line(NAME, counts, "", root / "reference"),
+                                      root / "reference")
+        self.assertIs(OK, mark)
+        self.assertEqual("no data yet: it has not been pulled on this PC", said)
+
+
 class TheHealthCardPassesItOverTests(unittest.TestCase):
     def test_a_retired_row_left_in_the_manifest_is_not_counted(self) -> None:
         from compass import health
