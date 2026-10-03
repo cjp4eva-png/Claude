@@ -1600,6 +1600,12 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
 #: outside it, the packs were not read or the builder changed what it builds.
 LOWLAND_SHORE = 1550
 LOWLAND_SHORE_NODES = (55_000, 85_000)
+#: The packs that band was measured on which hold trails on Lowland Shore (his 28 September packs).  The band is asked
+#: while each is in the packs his Blish folders list: one he deleted from Blish leaves the network smaller and that is
+#: his packs as they are - his folders are the truth about his packs (block 46, (a): without Lady Elyssa, 38 of
+#: Lowland Shore's trails, the network has 52,613 nodes).  Harvest Den joined to the ground is asked whatever he holds.
+LOWLAND_SHORE_PACKS = ("ConvergenceCorpTrails.taco", "HeartZones.taco", "LadyElyssa.taco", "LadyElyssaAP.taco",
+                       "hero.blish.pack.zip", "metal_marker_myriad.taco", "tw_ALL_IN_ONE.taco")
 
 
 def _lowland_shores_walked_network(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
@@ -1622,7 +1628,8 @@ def _lowland_shores_walked_network(ctx: Mapping[str, Any]) -> tuple[bool, str, s
         return False, "Lowland Shore has no walked network", ""
     low, high = LOWLAND_SHORE_NODES
     nodes = int(row.get("nodes") or 0)
-    if not low <= nodes <= high:
+    left = _lowland_shores_packs_he_deleted(reference)
+    if not left and not low <= nodes <= high:
         return False, f"Lowland Shore's network has {nodes:,} nodes, outside {low:,} to {high:,}", ""
     try:
         meta = decode(map_file(reference, LOWLAND_SHORE).read_bytes()).meta
@@ -1632,7 +1639,24 @@ def _lowland_shores_walked_network(ctx: Mapping[str, Any]) -> tuple[bool, str, s
     if den is None or not den.get("joined"):
         return False, "Harvest Den Waypoint is not joined to Lowland Shore's ground", ""
     return True, (f"yes: {nodes:,} nodes in {int(row.get('pieces') or 0):,} pieces, the biggest "
-                  f"{int(row.get('biggest piece') or 0):,}; Harvest Den Waypoint joined to the ground"), ""
+                  f"{int(row.get('biggest piece') or 0):,}; Harvest Den Waypoint joined to the ground"
+                  + (f" (the band of his 28 September packs not asked: {', '.join(left)} left his Blish folders)"
+                     if left else "")), ""
+
+
+def _lowland_shores_packs_he_deleted(reference: str) -> list[str]:
+    """The packs the band was measured on that his Blish folders no longer list - read from the copy in use when it
+    follows his folders' lists ("his Blish folders list"; block 46, (a)); none otherwise."""
+    from ..routes import PACKS_FILENAME, packs_folder
+
+    try:
+        said = json.loads((packs_folder(reference) / PACKS_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    listed = said.get("his Blish folders list") if isinstance(said, dict) else None
+    if not isinstance(listed, list):
+        return []
+    return [name for name in LOWLAND_SHORE_PACKS if name not in listed]
 
 
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {

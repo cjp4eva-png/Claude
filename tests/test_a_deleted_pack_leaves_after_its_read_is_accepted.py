@@ -206,5 +206,59 @@ class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
         self.assertFalse((self.packs / "Gone.taco").exists(), "the same read, accepted again: taken out")
 
 
+class LowlandShoresBandTests(unittest.TestCase):
+    """The golden question on Lowland Shore's network (block 44): its band of 55,000 to 85,000 nodes was measured on
+    his 28 September packs.  In (a)'s truth the network built without Lady Elyssa - deleted by him from Blish, 38 of
+    Lowland Shore's trails - had 52,613 nodes, and the question refused it: the network would have stayed stale with her
+    trails in it.  The band is asked while every pack it was measured on is in his Blish folders' list; Harvest Den
+    joined to the ground, always."""
+
+    def setUp(self) -> None:
+        from compass.routes import routes_folder
+        from compass.routes.network import build_map, write
+
+        self.root = temp_root()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.settings = make_settings(self.root)
+        reference = Path(self.settings.reference.directory)
+        den = {"id": 1, "name": "Harvest Den Waypoint", "link": "[&BK4OAAA=]", "x": 100.0, "z": 0.0}
+        built = build_map(1550, name="Lowland Shore", ground=[[(float(x), 5.0, 0.0) for x in range(0, 201, 2)]],
+                          links=(), rows=[], waypoints=[den], saved=(), markers=())
+        write(routes_folder(reference) / "1550.bin", built)
+        (routes_folder(reference) / "routes.json").write_text(json.dumps({"maps": {"1550": {
+            "name": "Lowland Shore", "nodes": 52613, "pieces": 600, "biggest piece": 20000}}}), encoding="utf-8")
+        self.packs = reference / "blish-packs"
+        self.packs.mkdir(parents=True)
+
+    def in_use(self, listed: list[str] | None) -> None:
+        (self.packs / "packs.json").write_text(json.dumps({"packs": [], "his Blish folders list": listed}),
+                                               encoding="utf-8")
+
+    def ask(self) -> tuple:
+        from compass.contracts.golden import _lowland_shores_walked_network
+
+        return _lowland_shores_walked_network({"settings": self.settings})
+
+    def test_outside_the_band_with_every_measured_pack_still_his_it_fails(self) -> None:
+        self.in_use(None)
+        ok, got, _ = self.ask()
+        self.assertFalse(ok)
+        self.assertEqual("Lowland Shore's network has 52,613 nodes, outside 55,000 to 85,000", got)
+        from compass.contracts.golden import LOWLAND_SHORE_PACKS
+
+        self.in_use(list(LOWLAND_SHORE_PACKS) + ["moar.taco"])
+        self.assertFalse(self.ask()[0], "every pack of the band in his list: the band is asked")
+
+    def test_a_pack_of_the_band_he_deleted_from_blish_sets_the_band_aside(self) -> None:
+        from compass.contracts.golden import LOWLAND_SHORE_PACKS
+
+        self.in_use([name for name in LOWLAND_SHORE_PACKS if name != "LadyElyssa.taco"])
+        ok, got, _ = self.ask()
+        self.assertTrue(ok, got)
+        self.assertTrue(got.startswith("yes: 52,613 nodes in 600 pieces, the biggest 20,000; Harvest Den Waypoint "
+                                       "joined to the ground (the band of his 28 September packs not asked: "
+                                       "LadyElyssa.taco left his Blish folders)"), got)
+
+
 if __name__ == "__main__":
     unittest.main()
