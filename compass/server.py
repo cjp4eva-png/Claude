@@ -5289,7 +5289,14 @@ class AppState:
         # 02:40 in Castora; block 40, section 4), then the shorter name.
         far = _dt.datetime.max.replace(tzinfo=_dt.timezone.utc)
         found.sort(key=lambda m: (m["_rank"], m.get("_start") or far, len(m["what"]), m["what"]))
-        return {"matches": [{k: v for k, v in m.items() if k not in ("_rank", "_start")} for m in found[:25]]}
+        # The page shows every match it is sent (block 44, section 1(d); his 277: "rift" showed 8 of its 17 rift maps,
+        # and nothing said more existed); past SEARCH_SHOWN the answer says how many it held back, and the page says it.
+        said: dict[str, Any] = {"matches": [{k: v for k, v in m.items() if k not in ("_rank", "_start")}
+                                            for m in found[:SEARCH_SHOWN]]}
+        if len(found) > SEARCH_SHOWN:
+            said["more"] = len(found) - SEARCH_SHOWN
+            said["more_words"] = SEARCH_MORE.format(more=f"{said['more']:,}")
+        return said
 
     def command_post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
         """Pin, unpin, add, remove, tick - his own file, and nothing else."""
@@ -6874,6 +6881,12 @@ def freshness(graph: Graph, now: _dt.datetime) -> dict[str, Any]:
 #: come first; the alternative is that the closest thing he could have meant is
 #: the last thing on the list.
 AT_THE_START, AT_A_WORD, INSIDE, NO_MATCH = 0, 1, 2, 9
+#: The pin search's last row when it held some matches back (block 44, section 1(d); his 277): never a cut
+#: without a word.
+SEARCH_MORE = "and {more} more - type more of the name"
+#: How many matches the pin search sends at most (block 44, section 1(d)): every rift map and every path of a
+#: dungeon fit; past it, SEARCH_MORE says how many more there are.
+SEARCH_SHOWN = 40
 
 
 def _how_well(text: str, wanted: str) -> int:

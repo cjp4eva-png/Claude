@@ -79,10 +79,13 @@
     function look() {
       var typed = box.value.trim();
       if (typed.length < 2) { shut(); return; }
-      opts.search(typed).then(function (options) {
+      opts.search(typed).then(function (found) {
+        // Every match the server sends, never a cut without a word (block 44, section 1(d); his 277): "rift"
+        // showed 8 of its 17 rift maps here, Fireheart Rise among the ones left out, and nothing said more existed.
+        var options = found.matches || found;
         list.innerHTML = "";
         if (!options.length) list.appendChild(el("div", "pickrow muted", opts.none || "nothing on the list matches that"));
-        options.slice(0, 12).forEach(function (o) {
+        options.forEach(function (o) {
           var row = el("button", "pickrow");
           row.type = "button";
           row.appendChild(el("span", "label", o.what));
@@ -96,6 +99,8 @@
           row.addEventListener("click", pick);
           list.appendChild(row);
         });
+        // The server's own words when it held some back ("and 6 more - type more of the name").
+        if (found.more_words) list.appendChild(el("div", "pickrow muted", found.more_words));
         list.hidden = false;
       });
     }
@@ -111,7 +116,7 @@
 
   function searchFor(typed) {
     return api("/api/command/search?q=" + encodeURIComponent(typed)).then(function (r) {
-      return r.matches || [];
+      return { matches: (r && r.matches) || [], more_words: (r && r.more_words) || "" };
     });
   }
 
