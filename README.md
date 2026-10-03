@@ -619,7 +619,8 @@ skyscale 15.64, skimmer 20.93, roller beetle 30.54, warclaw 16.38, every other m
 launch pad or portal at the foot speed over its length, a teleport (9 s, or 17 s from another map) only when it saves
 30 seconds or more and only to a waypoint of yours, and a dashed straight line in the air only where you or the target
 stand off the known ground - or, in the middle of a way, a dashed hop of up to 50 m between two pieces of the known
-ground where it makes the way shorter in time (block 45). On a flying mount - the griffon or the skyscale - the way is one dashed air leg, the
+ground where it makes the way shorter in time than the two ends' rule would - every dashed stretch counted
+double, as the search always counts them (block 45). On a flying mount - the griffon or the skyscale - the way is one dashed air leg, the
 straight line from you to the target at that mount's own speed, never the ground (block 45). A map you mark "every waypoint here is yours" - one click on the row under the map's name
 in the Command Center's map box - counts all of its waypoints as yours. The way is worked out again when you move 10 m,
 the target changes or you change mount; a map with no network gets no way, and the overlay draws its straight line.

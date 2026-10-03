@@ -196,6 +196,18 @@ class TheCheapestInSecondsTests(unittest.TestCase):
         along = find_way(network, (0.0, 0.0, 5.0), (390.0, 0.0, 5.0), to="t")
         self.assertEqual(["foot"], kinds(along))
 
+    def test_a_hop_only_where_it_makes_the_way_shorter_than_the_two_ends_rule(self) -> None:
+        # The second trail meets the first 35 m off at its end, then winds 3.6 km round to a target 700 m from him:
+        # the hop's way weighs 546 s against the straight line's 207 s (its 700 m in the air weighed double) - the
+        # straight line stays, as the two ends' rule gave it.
+        winding = ([(400.0, 5.0, float(z)) for z in range(35, 2001, 2)]
+                   + [(float(x), 5.0, 2000.0) for x in range(400, -1, -2)]
+                   + [(0.0, 5.0, float(z)) for z in range(2000, 699, -2)])
+        network = a_network(self.root, ground=[a_line(0, 400), winding], waypoints=())
+        way = find_way(network, (0.0, 0.0, 5.0), (0.0, 700.0, 5.0), to="t")
+        self.assertEqual(["air"], kinds(way))
+        self.assertAlmostEqual(700.0, way.metres, delta=0.01)
+
     def test_a_zipline_at_its_kinds_speed(self) -> None:
         network = a_network(self.root, ground=[a_line(0, 100), a_line(0, 100, z=300.0)], waypoints=(),
                             links=[("zipline", False, [(100.0, 5.0, 0.0), (100.0, 5.0, 300.0)])])

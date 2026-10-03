@@ -251,10 +251,12 @@ _LINK_KIND = {"zipline": "zipline", "launch pad": "launch", "portal": "portal"}
 
 
 def _search(network: Network, starts: Sequence[tuple[int, float, Any]], goals: Mapping[int, tuple[float, Any]],
-            speed: float, direct: tuple[float, Any] | None = None) -> tuple[float, list[int], dict[int, Any]] | None:
+            speed: float, direct: tuple[float, Any] | None = None,
+            hops: bool = True) -> tuple[float, list[int], dict[int, Any]] | None:
     """Dijkstra from a made start (its edges ``starts``: node, cost, how) to a made goal (``goals``: node -> cost,
-    how), over the walked ground at ``speed`` and the links at their own; ``direct``: the start's own edge to the
-    goal (the straight line).  Returns (cost, the path's nodes, how each was reached)."""
+    how), over the walked ground at ``speed``, the links at their own and - ``hops`` - the dashed hops between pieces;
+    ``direct``: the start's own edge to the goal (the straight line).  Returns (cost, the path's nodes, how each was
+    reached)."""
     dist: dict[int, float] = {_START: 0.0}
     previous: dict[int, int] = {}
     how: dict[int, Any] = {}
@@ -280,7 +282,8 @@ def _search(network: Network, starts: Sequence[tuple[int, float, Any]], goals: M
                 if kind == 0:
                     edges.append((v, metres / speed, kind))
                 elif kind == HOP_KIND:
-                    edges.append((v, metres / FOOT_MPS * AIR_WEIGHT, kind))
+                    if hops:
+                        edges.append((v, metres / FOOT_MPS * AIR_WEIGHT, kind))
                 else:
                     edges.append((v, metres / LINK_MPS, kind))
         for v, cost, kind in edges:
@@ -377,13 +380,19 @@ def find_way(network: Network, here: tuple[float, float, float] | None, target: 
         hx, hz, hy = here
         starts = [(i, metres / FOOT_MPS * AIR_WEIGHT if metres > ON_THE_GROUND_M else 0.0, ("air start", metres))
                   for metres, i in _ends(network, hx, hz, hy, FROM_HIM_M)]
+        straight = math.dist((hx, hz, hy if hy is not None else 0.0), (tx, tz, ty if ty is not None else hy or 0.0))
         best_walk = _search(network, starts, goals, speed)
+        if best_walk is not None and any(best_walk[2].get(node) == HOP_KIND for node in best_walk[1]) \
+                and _search(network, starts, goals, speed, hops=False) is None \
+                and straight / FOOT_MPS * AIR_WEIGHT < best_walk[0]:
+            # A way that crosses between pieces by a dashed hop (block 45, section 1(g)) is taken only where it is
+            # shorter in time than the two ends' rule gives - here the straight line, its air weighed double as every
+            # dashed stretch is in the search.
+            best_walk = None
         if best_walk is None:
             # No way over the known ground from where he stands to where the target lies (he or the target off
             # every piece, or their pieces never meet): the straight line between the two (his 264) - never while
             # the known ground leads there, "never plates pretending to be ground", nor a line pretending to be one.
-            straight = math.dist((hx, hz, hy if hy is not None else 0.0),
-                                 (tx, tz, ty if ty is not None else hy or 0.0))
             best_walk = _search(network, [], {}, speed, direct=(straight / FOOT_MPS, ("air direct", straight)))
     best_jump = _search(network, jumps, goals, speed) if jumps else None
     walk = _legs(network, best_walk, here, target, speed, mount) if best_walk is not None else None
