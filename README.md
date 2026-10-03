@@ -614,16 +614,23 @@ quietly falls back to an older file.
 | `routes` | one walked network a map, `reference\routes\<map id>.bin`: 2 m points from every ground trail (each serves every ground mount), joined with your own on-foot positions (each step at a walking pace - at most 10 m a second, 2 m up or down - so gliding and falling never count as ground) and the map's waypoints - a waypoint is yours once you have been within 30 m of it; your saved trails are pieces of their own, never joined to anything; the mount markers kept as swap points; a dashed hop of up to 50 m between two pieces of it, for the middle of a way. About 400 maps, 9.5 MB; it reaches the PC you play on through the mirror as every dataset does | after the packs, when they or your saved trails change, and at a game update | yes |
 
 **The way** (block 44, section 3). The in-game overlay's needle gets the way to its target worked out over that
-network - the cheapest in seconds: along the known ground at your own speed for the mount you ride (on foot 6.77 m/s,
-skyscale 15.64, skimmer 20.93, roller beetle 30.54, warclaw 16.38, every other mount the foot speed), a zipline,
-launch pad or portal at the foot speed over its length, a teleport (9 s, or 17 s from another map) only when it saves
-30 seconds or more and only to a waypoint of yours, and a dashed straight line in the air only where you or the target
+network - the cheapest in seconds: along the known ground at your own speed for the mount you ride, a zipline, launch
+pad or portal at the foot speed over its length, a teleport (9 s, or 17 s from another map) only when it saves 30
+seconds or more and only to a waypoint of yours, and a dashed straight line in the air only where you or the target
 stand off the known ground - or, in the middle of a way, a dashed hop of up to 50 m between two pieces of the known
-ground where it makes the way shorter in time than the two ends' rule would - every dashed stretch counted
-double, as the search always counts them (block 45). On a flying mount - the griffon or the skyscale - the way is one dashed air leg, the
-straight line from you to the target at that mount's own speed, never the ground (block 45). A map you mark "every waypoint here is yours" - one click on the row under the map's name
-in the Command Center's map box - counts all of its waypoints as yours. The way is worked out again when you move 10 m,
-the target changes or you change mount; a map with no network gets no way, and the overlay draws its straight line.
+ground where it makes the way shorter in time than the two ends' rule would, every dashed stretch counted double as
+the search always counts them (block 45). On a flying mount - the griffon or the skyscale - the way is one dashed air
+leg, the straight line from you to the target at that mount's own speed, never the ground (block 45). A map you mark
+"every waypoint here is yours" - one click on the row under the map's name in the Command Center's map box - counts all
+of its waypoints as yours. The way is worked out again when you move 10 m, the target changes or you change mount; a
+map with no network gets no way, and the overlay draws its straight line.
+
+Your speeds (block 45) are measured from your own positions as you ride: for each mount, the metres over every steady
+stretch - five moving seconds or more in a row - by their seconds. The PC where the game runs measures them when it
+first works out a way and again every hour, and keeps them in `state\routes\speeds.json`, so a mount you ride for the
+first time gets its own speed within the hour; a mount with no rows of yours yet goes at your own foot speed. Until the
+first measure, Compass's own numbers stand: on foot 6.77 m/s, skyscale 15.64, skimmer 20.93, roller beetle 30.54,
+warclaw 16.38, every other mount the foot speed.
 
 On the PC where the game runs, the Command Center's map box says the same way under the name of the map you stand on
 (never under another map the box is showing), in the overlay's own words ("the way: 85 m, about 13 s - 43 m in the

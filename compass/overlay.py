@@ -1305,7 +1305,10 @@ class Feed:
         name = str(needle.get("waypoint") or needle.get("name") or "") if needle.get("kind") == APPOINTMENT \
             else str(needle.get("name") or "")
         every = target_map in self._unlocked_maps()
-        key = (target_map, round(target[0], 1), round(target[1], 1), name, int(mount or 0), map_id, every)
+        # His speeds as he rides (block 45, section 1(h)): measured from his rows in the background, kept in his state.
+        speeds = self.speeds_now()
+        key = (target_map, round(target[0], 1), round(target[1], 1), name, int(mount or 0), map_id, every,
+               tuple(sorted(speeds.items())) if speeds else None)
         kept = getattr(self, "_way_kept", None)
         # From another map the way does not hang on where he stands: it begins with the teleport.
         moved = same and (here is None or kept is None or kept[2] is None
@@ -1319,7 +1322,7 @@ class Feed:
             mine = his_waypoints(network, every=every, near_him=lambda wx, wz: self.ground_reading.any_within(
                 target_map, wx, wz, HIS_WAYPOINT_M))
             way = find_way(network, here if same else None, target, to=name, mount=mount, waypoints=mine,
-                           another_map=not same)
+                           another_map=not same, speeds=speeds)
             # Standing on it, there is no last stretch to speak of.
             note = TARGET_OFF_THE_KNOWN_GROUND if way is not None and way.legs \
                 and off_the_known_ground(network, target) else ""
@@ -1328,6 +1331,40 @@ class Feed:
         way = kept[3]
         self._way_note = kept[4]
         return way_for_the_feed(way, here) if way is not None else None
+
+    def speeds_now(self) -> dict[int, float] | None:
+        """His speeds as he rides (block 45, section 1(h); compass.routes.speeds): the table kept in his state, read
+        once, and measured again from his rows in the background - at the first way this window works out, then once
+        an hour - so a mount he rides for the first time has its own speed within the hour.  None while nothing was
+        measured on this PC yet: the code's own table stands (compass.route.MEASURED_MPS)."""
+        from .routes import speeds as speeds_module
+
+        state_dir = self.state.settings.storage.state_directory
+        if not getattr(self, "_speeds_read", False):
+            self._speeds_read = True
+            self._speeds = speeds_module.read(state_dir)
+        due = getattr(self, "_speeds_measured_at", None)
+        running = getattr(self, "_speeds_thread", None)
+        if (due is None or time.monotonic() - due >= speeds_module.MEASURE_EVERY_S) \
+                and (running is None or not running.is_alive()):
+            self._speeds_measured_at = time.monotonic()
+
+            def measure() -> None:
+                try:
+                    started = time.perf_counter()
+                    # Nothing steady of his anywhere yet: the code's own table stands.
+                    self._speeds = speeds_module.measure_and_keep(state_dir) or None
+                    if self.log is not None:
+                        self.log.info("his speeds measured from his rows in %.1f s: %s", time.perf_counter() - started,
+                                      ", ".join(f"{speeds_module.NAMES.get(m, m)} {v:.2f}"
+                                                for m, v in sorted((self._speeds or {}).items())))
+                except Exception as exc:  # noqa: BLE001 - the speeds kept, or the code's own, stand
+                    if self.log is not None:
+                        self.log.warning("his speeds could not be measured: %s", exc)
+
+            self._speeds_thread = threading.Thread(target=measure, name="compass-his-speeds", daemon=True)
+            self._speeds_thread.start()
+        return getattr(self, "_speeds", None)
 
     def _icons(self) -> dict[str, Any]:
         """Karmic Retribution's picture, for the "{KR}" of the run line."""

@@ -48,7 +48,9 @@ from .routes import map_file
 from .routes.network import LINK_NAMES, decode
 
 #: His speeds, metres a second, by Mumble's mount number (the route facts' part 2.2: the steady stretches of his own
-#: positions since the record has the mount, 23 September).  A mount with no row of his: the foot speed.
+#: positions since the record has the mount, 23 September).  A mount with no row of his: the foot speed.  Since block
+#: 45 (section 1(h); his 292's 5) these are only where the PC has measured none yet: the speeds measured from his own
+#: rows as he rides, kept in his state (compass.routes.speeds), are the ones the way is worked out at.
 FOOT_MPS = 6.77
 MEASURED_MPS = {0: FOOT_MPS, 4: 20.93, 6: 30.54, 7: 16.38, 8: 15.64}
 #: Mumble's mount numbers (the wiki's API:MumbleLink page, saved under prompts\combat-hud\sites).
@@ -96,8 +98,14 @@ YOU_ARE_THERE = "you are there"
 FLYING_MOUNTS = frozenset({2, 8})
 
 
-def speed_of(mount: int | None) -> float:
-    return MEASURED_MPS.get(int(mount or 0), FOOT_MPS)
+def speed_of(mount: int | None, speeds: Mapping[int, float] | None = None) -> float:
+    """His speed on a mount, metres a second: measured from his own rows as he rides it (``speeds``: the table kept in
+    his state, compass.routes.speeds - block 45, section 1(h)); a mount with no rows yet at his measured foot speed.
+    With none measured on this PC yet: the code's own table, block 44's five numbers, every other mount on foot."""
+    if speeds is None:
+        return MEASURED_MPS.get(int(mount or 0), FOOT_MPS)
+    foot = speeds.get(0) or FOOT_MPS
+    return speeds.get(int(mount or 0)) or foot
 
 
 # ---------------------------------------------------------------- one map's network, loaded --
@@ -252,11 +260,11 @@ _LINK_KIND = {"zipline": "zipline", "launch pad": "launch", "portal": "portal"}
 
 def _search(network: Network, starts: Sequence[tuple[int, float, Any]], goals: Mapping[int, tuple[float, Any]],
             speed: float, direct: tuple[float, Any] | None = None,
-            hops: bool = True) -> tuple[float, list[int], dict[int, Any]] | None:
+            hops: bool = True, foot: float = FOOT_MPS) -> tuple[float, list[int], dict[int, Any]] | None:
     """Dijkstra from a made start (its edges ``starts``: node, cost, how) to a made goal (``goals``: node -> cost,
-    how), over the walked ground at ``speed``, the links at their own and - ``hops`` - the dashed hops between pieces;
-    ``direct``: the start's own edge to the goal (the straight line).  Returns (cost, the path's nodes, how each was
-    reached)."""
+    how), over the walked ground at ``speed``, the links at the foot speed and - ``hops`` - the dashed hops between
+    pieces (``foot``: his own measured, block 45 section 1(h)); ``direct``: the start's own edge to the goal (the
+    straight line).  Returns (cost, the path's nodes, how each was reached)."""
     dist: dict[int, float] = {_START: 0.0}
     previous: dict[int, int] = {}
     how: dict[int, Any] = {}
@@ -283,9 +291,9 @@ def _search(network: Network, starts: Sequence[tuple[int, float, Any]], goals: M
                     edges.append((v, metres / speed, kind))
                 elif kind == HOP_KIND:
                     if hops:
-                        edges.append((v, metres / FOOT_MPS * AIR_WEIGHT, kind))
+                        edges.append((v, metres / foot * AIR_WEIGHT, kind))
                 else:
-                    edges.append((v, metres / LINK_MPS, kind))
+                    edges.append((v, metres / foot, kind))
         for v, cost, kind in edges:
             nd = d + cost
             if nd < dist.get(v, math.inf):
@@ -353,10 +361,11 @@ def his_waypoints(network: Network, *, every: bool = False,
 
 def find_way(network: Network, here: tuple[float, float, float] | None, target: tuple[float, float, float | None],
              *, to: str, mount: int | None = 0, waypoints: Sequence[Mapping[str, Any]] = (),
-             another_map: bool = False) -> Way | None:
+             another_map: bool = False, speeds: Mapping[int, float] | None = None) -> Way | None:
     """The cheapest way in seconds to ``target`` (x, z, y) on ``network``'s map from ``here`` (x, z, y) on the same
     map - or, ``another_map``, from another map: a teleport to one of ``waypoints`` (his, on the target's map) first.
-    ``waypoints``: the map's waypoints that are his.  None when no way exists (another map and no waypoint of his)."""
+    ``waypoints``: the map's waypoints that are his; ``speeds``: his speeds measured as he rides (``speed_of``).  None
+    when no way exists (another map and no waypoint of his)."""
     import time
 
     started = time.perf_counter()
@@ -366,25 +375,25 @@ def find_way(network: Network, here: tuple[float, float, float] | None, target: 
         return Way(to=to, legs=[], searched_s=time.perf_counter() - started)
     if int(mount or 0) in FLYING_MOUNTS:
         return _flying(network, here, target, to=to, mount=int(mount), waypoints=waypoints, another_map=another_map,
-                       started=started)
-    speed = speed_of(mount)
+                       started=started, speeds=speeds)
+    speed, foot = speed_of(mount, speeds), speed_of(0, speeds)
     tx, tz, ty = target
     # The target's end: from any node within 60 m, or the nearest of each big piece, an air leg (weighed double).
     goals: dict[int, tuple[float, Any]] = {}
     for metres, i in _ends(network, tx, tz, ty, TO_TARGET_M):
-        goals[i] = (metres / FOOT_MPS * AIR_WEIGHT if metres > ON_THE_GROUND_M else 0.0, ("air end", metres))
+        goals[i] = (metres / foot * AIR_WEIGHT if metres > ON_THE_GROUND_M else 0.0, ("air end", metres))
     teleport_s = TELEPORT_OTHER_MAP_S if another_map else TELEPORT_S
     jumps = [(int(wp["node"]), teleport_s, ("teleport", wp)) for wp in waypoints]
     best_walk = None
     if not another_map and here is not None:
         hx, hz, hy = here
-        starts = [(i, metres / FOOT_MPS * AIR_WEIGHT if metres > ON_THE_GROUND_M else 0.0, ("air start", metres))
+        starts = [(i, metres / foot * AIR_WEIGHT if metres > ON_THE_GROUND_M else 0.0, ("air start", metres))
                   for metres, i in _ends(network, hx, hz, hy, FROM_HIM_M)]
         straight = math.dist((hx, hz, hy if hy is not None else 0.0), (tx, tz, ty if ty is not None else hy or 0.0))
-        best_walk = _search(network, starts, goals, speed)
+        best_walk = _search(network, starts, goals, speed, foot=foot)
         if best_walk is not None and any(best_walk[2].get(node) == HOP_KIND for node in best_walk[1]) \
-                and _search(network, starts, goals, speed, hops=False) is None \
-                and straight / FOOT_MPS * AIR_WEIGHT < best_walk[0]:
+                and _search(network, starts, goals, speed, hops=False, foot=foot) is None \
+                and straight / foot * AIR_WEIGHT < best_walk[0]:
             # A way that crosses between pieces by a dashed hop (block 45, section 1(g)) is taken only where it is
             # shorter in time than the two ends' rule gives - here the straight line, its air weighed double as every
             # dashed stretch is in the search.
@@ -393,10 +402,11 @@ def find_way(network: Network, here: tuple[float, float, float] | None, target: 
             # No way over the known ground from where he stands to where the target lies (he or the target off
             # every piece, or their pieces never meet): the straight line between the two (his 264) - never while
             # the known ground leads there, "never plates pretending to be ground", nor a line pretending to be one.
-            best_walk = _search(network, [], {}, speed, direct=(straight / FOOT_MPS, ("air direct", straight)))
-    best_jump = _search(network, jumps, goals, speed) if jumps else None
-    walk = _legs(network, best_walk, here, target, speed, mount) if best_walk is not None else None
-    jump = _legs(network, best_jump, here, target, speed, mount, another_map=another_map) \
+            best_walk = _search(network, [], {}, speed, direct=(straight / foot, ("air direct", straight)),
+                                foot=foot)
+    best_jump = _search(network, jumps, goals, speed, foot=foot) if jumps else None
+    walk = _legs(network, best_walk, here, target, speed, mount, foot=foot) if best_walk is not None else None
+    jump = _legs(network, best_jump, here, target, speed, mount, another_map=another_map, foot=foot) \
         if best_jump is not None else None
     chosen = walk
     if jump is not None and (walk is None or sum(l.seconds for l in walk) - sum(l.seconds for l in jump)
@@ -411,13 +421,13 @@ def find_way(network: Network, here: tuple[float, float, float] | None, target: 
 
 def _flying(network: Network, here: tuple[float, float, float] | None, target: tuple[float, float, float | None], *,
             to: str, mount: int, waypoints: Sequence[Mapping[str, Any]], another_map: bool,
-            started: float) -> Way | None:
+            started: float, speeds: Mapping[int, float] | None = None) -> Way | None:
     """On a flying mount (block 45, section 1(f); his 289): ONE air leg, the straight line from him to the target at
     the mount's own speed - never the ground.  A teleport first only as for every way: from another map, or where it
     saves 30 seconds or more (his 267) - then the one air leg from the waypoint."""
     import time
 
-    fly = speed_of(mount)
+    fly = speed_of(mount, speeds)
     tx, tz, ty = target
 
     def air_to_it(start: tuple[float, float, float]) -> list[Leg]:
@@ -448,7 +458,7 @@ def _flying(network: Network, here: tuple[float, float, float] | None, target: t
 
 
 def _legs(network: Network, found: tuple[float, list[int], dict[int, Any]], here: Any, target: Any, speed: float,
-          mount: int | None, *, another_map: bool = False) -> list[Leg]:
+          mount: int | None, *, another_map: bool = False, foot: float = FOOT_MPS) -> list[Leg]:
     """The legs of a search's path, in travel order: an air or teleport start, the ground in runs of one kind (a new
     leg where a mount marker stands), the links, an air end."""
     _, path, how = found
@@ -472,13 +482,13 @@ def _legs(network: Network, found: tuple[float, list[int], dict[int, Any]], here
             end = (target[0], target[1], target[2] if target[2] is not None else start[2]) if b == _GOAL \
                 else network.place(b, hy)
             if metres > ON_THE_GROUND_M:
-                legs.append(Leg("air", metres, metres / FOOT_MPS, [start, end], on_another_map=another_map))
+                legs.append(Leg("air", metres, metres / foot, [start, end], on_another_map=another_map))
             continue
         p, q = network.place(a, hy), network.place(b, hy)
         metres = math.dist(p, q)
         if kind == HOP_KIND:
             # A dashed hop between two pieces (block 45, section 1(g)): an air leg of its two ends, at the foot speed.
-            legs.append(Leg("air", metres, metres / FOOT_MPS, [p, q], on_another_map=another_map))
+            legs.append(Leg("air", metres, metres / foot, [p, q], on_another_map=another_map))
             marker_here = ""
             continue
         last = legs[-1] if legs else None
@@ -489,7 +499,7 @@ def _legs(network: Network, found: tuple[float, list[int], dict[int, Any]], here
             new_leg = last is None or last.kind != leg_kind or (swap and swap != marker_here)
             marker_here = swap if swap else (marker_here if last is not None and last.kind == leg_kind else "")
         else:
-            leg_kind, seconds = _LINK_KIND.get(LINK_NAMES.get(kind, ""), "portal"), metres / LINK_MPS
+            leg_kind, seconds = _LINK_KIND.get(LINK_NAMES.get(kind, ""), "portal"), metres / foot
             swap, new_leg, marker_here = "", True, ""
         if new_leg:
             legs.append(Leg(leg_kind, 0.0, 0.0, [p], mount=walk_mount if leg_kind == "mount" else "", swap=swap,
