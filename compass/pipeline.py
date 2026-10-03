@@ -130,6 +130,13 @@ class Validation:
     #: it is written in the log and in the manifest instead.  The builder is what
     #: knows which of its counts are notes, so the builder is what says so.
     notes: set[str] = field(default_factory=set)
+    #: False when the contract's floors do not judge this copy: the source knows
+    #: it holds exactly what is there to hold.  Block 46, (a): his marker packs
+    #: as his Blish folders list them, every one read whole - deleting Lady
+    #: Elyssa took the mount markers to 2,974 of the floor's 3,000 and the read
+    #: was refused, though his folders are the truth about his packs.  What the
+    #: contract requires to be there at all is still asked.
+    floors: bool = True
 
     @property
     def ok(self) -> bool:
@@ -220,6 +227,17 @@ class ReferenceSource(ABC):
         """
         return None
 
+    def after_accepted(self, store: Any, read: Path, now: _dt.datetime) -> None:
+        """What this source does once a read is ACCEPTED - put in use and past the
+        golden questions, or found the same as the copy in use - and never before.
+
+        Block 46, (a): a marker pack he deleted from Blish left Compass's copy in
+        the fetch, before the read was judged, and the read was then refused - the
+        copy in use still named a pack whose archive was gone.  ``read`` is the
+        accepted read's own file.  Optional, and never a reason to fail.
+        """
+        return None
+
     def content_hash(self, path: Path) -> str:
         """What 'unchanged' means for this source.  Default: the bytes."""
         return sha256_of(path)
@@ -302,12 +320,13 @@ def count_changes(old: dict[str, int], new: dict[str, int]) -> list[str]:
 
 
 
-def contract_problems(dataset: str, counts: Mapping[str, int]) -> list[str]:
+def contract_problems(dataset: str, counts: Mapping[str, int], *, floors: bool = True) -> list[str]:
     """What a dataset's contract says is missing, in the words a person reads.
 
     No contract means no opinion: a dataset without one is not refused, it is
     simply unguarded, and the test that every walked dataset has one is what
-    keeps that from going unnoticed.
+    keeps that from going unnoticed.  ``floors`` False: only what the contract
+    requires to be there at all, never its floors (``Validation.floors``).
     """
     from .contracts import check, load_contracts
 
@@ -322,7 +341,7 @@ def contract_problems(dataset: str, counts: Mapping[str, int]) -> list[str]:
             if requirement is None:
                 continue
             held = int(counts.get("records", counts.get("rows", sum(counts.values()))))
-            if held < requirement.minimum:
+            if floors and held < requirement.minimum:
                 return [f"below the contract's floor: {dataset} {held:,} of {requirement.minimum:,}"]
             return []
         return []
@@ -333,7 +352,7 @@ def contract_problems(dataset: str, counts: Mapping[str, int]) -> list[str]:
     if result.missing:
         problems.append(f"the contract requires {contract.unit}s this does not have: "
                         + ", ".join(result.missing))
-    for short in result.short:
+    for short in result.short if floors else ():
         problems.append(f"below the contract's floor: {short}")
     return problems
 
@@ -775,7 +794,7 @@ class ReferenceStore:
         # nothing to a previous copy - so a first load on a fresh machine gets the
         # same protection as the hundredth on this one.
         if self.settings.reference.check_contracts:
-            problems.extend(contract_problems(name, validation.counts))
+            problems.extend(contract_problems(name, validation.counts, floors=validation.floors))
         # Then the count-against-previous check, as a second net behind it.
         # It judges **record counts**: how many things the dataset holds.  A count
         # that is a note - rows nobody could account for, a disagreement between
@@ -855,6 +874,8 @@ class ReferenceStore:
                 # Upstream now matches what we already serve: nothing to review.
                 self._discard_pending(source, entry, "upstream matches the live copy again")
             self._keep_last_good(source, live)
+            # The read is accepted: the same as the copy in use (block 46, (a)).
+            self._after_accepted(source, fetched.path, now)
             self._clear_staging(staging)
             self._save()
             self.log.info("refresh unchanged %s", fields(source=name, version=version, seconds=round(seconds, 1)))
@@ -942,6 +963,8 @@ class ReferenceStore:
         self._keep_last_good(source, live)
         self._clear_staging(staging)
         self._save()
+        # The read is accepted - in use, and past the golden questions - and only now (block 46, (a)).
+        self._after_accepted(source, live, now)
         self.log.info(
             "refresh adopted %s",
             fields(source=name, version=version, bytes=size, seconds=round(seconds, 1),
@@ -1004,6 +1027,7 @@ class ReferenceStore:
                     builder_version=source.builder_version or None)
         entry.pending = None
         self._save()
+        self._after_accepted(source, live, now)
         self.log.info("adopted %s", fields(source=name, version=entry.upstream_version, by="operator"))
         return RefreshOutcome(name, "adopted", "held-back copy is now in use",
                               counts=dict(entry.record_counts), previous_counts=previous,
@@ -1155,6 +1179,13 @@ class ReferenceStore:
             source.after_adopt(self, live, previous, now)
         except Exception as exc:  # noqa: BLE001 - a note about a copy is not the copy
             self.log.warning("could not note what %s changed: %s", source.name, exc)
+
+    def _after_accepted(self, source: ReferenceSource, read: Path, now: _dt.datetime) -> None:
+        """Let the source act on a read that is accepted (block 46, (a)).  Never a reason to fail."""
+        try:
+            source.after_accepted(self, read, now)
+        except Exception as exc:  # noqa: BLE001 - what follows an accepted read never unmakes it
+            self.log.warning("could not finish what %s's accepted read leaves to do: %s", source.name, exc)
 
     def _record_changes(self, source: ReferenceSource, now: _dt.datetime, version: str | None,
                         changes: list[str]) -> None:
