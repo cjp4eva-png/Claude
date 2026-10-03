@@ -477,6 +477,8 @@ class AppState:
             "trails": self.trails_card(found),
             # "every waypoint here is yours" for the map shown (block 44, section 3): one click marks it.
             "unlocked": screen.unlocked_row(found, self._marked_maps()),
+            # The in-game overlay's way, where the game runs on this PC (block 44, section 4).
+            "way": screen.way_line(self._the_feeds_way()),
             "at": now.isoformat(),
         }
         if found is None:
@@ -540,7 +542,10 @@ class AppState:
     YOU_KEYS = ("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms", "stamp",
                 # ...and the fan: the game's field of view, how wide across the screen,
                 # and "aspect assumed 16:9" where the game's window was not found (26, 6).
-                "fov", "fan", "fan_note")
+                "fov", "fan", "fan_note",
+                # ...and the way line of the Command Center's map box (block 44, section 4): it moves with him,
+                # and the whole map is too heavy to read again each time it does.
+                "way")
 
     def where_you_are(self, now: _dt.datetime | None = None) -> dict[str, Any]:
         """Where he is and which way he faces, for the map to move his mark alone.
@@ -580,6 +585,7 @@ class AppState:
             "pace_ms": self.PACE_FROM_THE_GAME_MS if from_here else self.PACE_FROM_A_PACKET_MS,
             "stamp": self.map_stamp(position),
             "fov": dot.get("fov"), "fan": dot.get("fan"), "fan_note": dot.get("fan_note") or "",
+            "way": screen.way_line(self._the_feeds_way()),
         }
 
     #: The map's own frames (block 31, section 2): a shown page that has drawn nothing for
@@ -4607,6 +4613,16 @@ class AppState:
     def mine(self) -> Mine:
         """His pins and his list.  Read fresh: it is small, and only he writes it."""
         return Mine.load(self.settings.storage.state_directory)
+
+    def _the_feeds_way(self) -> dict[str, Any] | None:
+        """The in-game overlay's way as its feed keeps it now (block 44, section 4) - none until the feed runs."""
+        feed = self.__dict__.get("_overlay_feed")
+        if feed is None:
+            return None
+        try:
+            return feed.way_now()
+        except Exception:                            # noqa: BLE001 - a line of the map box, never the map
+            return None
 
     def _marked_maps(self) -> set[int]:
         """The maps he marked "every waypoint here is yours" (block 44, section 3); none when his list does not read."""

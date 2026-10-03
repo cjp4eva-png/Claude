@@ -293,6 +293,13 @@ def _ends(network: Network, x: float, z: float, y: float | None, near: float) ->
     return [(metres, i) for i, metres in found.items()]
 
 
+def off_the_known_ground(network: Network, place: tuple[float, float, float | None]) -> bool:
+    """Whether a place lies off every piece of the known ground: no node within 60 m of it and no big piece within
+    300 m - a way to it ends with the straight line through the air (block 44, section 4's sentence)."""
+    x, z, y = place
+    return not _ends(network, x, z, y, TO_TARGET_M)
+
+
 def his_waypoints(network: Network, *, every: bool = False,
                   near_him: Callable[[float, float], bool] | None = None) -> list[dict[str, Any]]:
     """The map's waypoints that are his: reached by his positions when the network was built, or since (the
@@ -484,4 +491,4 @@ def way_words(way: Mapping[str, Any] | None) -> str:
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
            "TELEPORT_SAVES_S", "AIR_WEIGHT", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
            "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "speed_of", "Network", "Networks", "Leg", "Way",
-           "find_way", "his_waypoints", "way_for_the_feed", "whole", "leg_words", "way_words"]
+           "find_way", "his_waypoints", "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "way_words"]

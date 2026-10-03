@@ -1342,6 +1342,7 @@
           lastMap = you.map_id;
           if (eng) eng.moveYou(you);
         }
+        if (you && "way" in you) wayLine(you.way);
         if (moved) wholeRead();
         next(you && you.pace_ms);
       }).catch(function () { next(1000); });
@@ -1359,12 +1360,34 @@
     return el;
   }
 
+  // The way line (block 44, section 4): under the map's name, the in-game overlay's way as its feed keeps it, in
+  // the add-on's own words.  The light read carries it - four times a second where the game runs on this PC - so it
+  // moves with him without the whole map being read again; a whole read draws it too.  None on a PC where the game
+  // does not run.
+  function wayLine(way) {
+    var where = document.getElementById("cc-map-lines");
+    if (!where) return;
+    var line = where.querySelector(".mapline.way");
+    if (!way || !way.words) {
+      if (line) line.remove();
+      return;
+    }
+    if (!line) {
+      line = node("p", "mapline way");
+      var name = where.querySelector(".mapline.name");
+      where.insertBefore(line, name ? name.nextSibling : where.firstChild);
+    }
+    if (line.textContent !== way.words) line.textContent = way.words;
+    line.title = way.title || "";
+  }
+
   function lines(d) {
     var where = document.getElementById("cc-map-lines");
     if (!where) return;
     where.textContent = "";
     where.appendChild(source(node("p", "mapline name", d.this_map.line),
                              d.this_map.source));
+    wayLine(d.way);
     // "every waypoint here is yours" (block 44, section 3): one click marks the map shown - the way to anything on
     // it may then begin with a teleport to any of its waypoints.  Under the map's name, where the box's fixed room
     // for its lines (76 px) still shows it: the lines after it scroll.

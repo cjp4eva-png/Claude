@@ -167,8 +167,9 @@ class TheLightReadTests(unittest.TestCase):
         self.assertEqual(set(AppState.YOU_KEYS), set(said))
         # ...and the map's stamp, which says when to read the whole map (block 26, 3).
         # ...and the fan: the game's field of view, its width, and the note (block 26, 6).
+        # ...and the way line of the Command Center's map box, which moves with him (block 44, section 4).
         self.assertEqual(("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms", "stamp",
-                          "fov", "fan", "fan_note"), AppState.YOU_KEYS)
+                          "fov", "fan", "fan_note", "way"), AppState.YOU_KEYS)
 
     def test_a_packet_is_asked_for_once_a_second(self) -> None:
         said = self.state_with(packet(map_id=1574, x=-119.2, z=213.7)).where_you_are(NOW)

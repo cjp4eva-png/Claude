@@ -141,6 +141,32 @@ def unlocked_row(found: Any, marked: Iterable[int]) -> dict[str, Any] | None:
     return {"map_id": found.id, "words": EVERY_WAYPOINT_IS_YOURS, "why": EVERY_WAYPOINT_WHY,
             "on": int(found.id) in set(marked)}
 
+
+#: Where the way line's numbers come from, on the line itself to rest on (block 44, section 4).
+WAY_TITLE = ("the in-game overlay's way to {to}, worked out over the known ground: your marker packs and your own "
+             "walks")
+WAY_TITLE_NO_TARGET = "the in-game overlay's way, worked out over the known ground: your marker packs and your own walks"
+
+
+def way_line(found: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The map box's way line (block 44, section 4): the in-game overlay's way as its feed keeps it, in the add-on's
+    own words - "the way: 323 m, about 50 s - 17 m in the air, then 305 m on foot" - and, after a dot, the word on a
+    target off every known path; "no routes known for this map yet" where the target's map has no network.  None
+    where the game does not run on this PC or the needle points at nothing (``found`` is ``Feed.way_now()``)."""
+    if not found:
+        return None
+    from ..route import way_words
+
+    way, note = found.get("way"), str(found.get("note") or "")
+    if way:
+        words = way_words(way)
+        to = str(way.get("to") or "")
+        return {"words": f"{words} · {note}" if note else words, "to": to,
+                "title": WAY_TITLE.format(to=to) if to else WAY_TITLE_NO_TARGET}
+    if note:
+        return {"words": note, "to": "", "title": WAY_TITLE_NO_TARGET}
+    return None
+
 #: The way back to his own position, when something else is holding the screen.
 #: His words, 16 September.
 FOLLOW = "follow me"
@@ -453,7 +479,7 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION", "PICTURE_ON_ITS_WAY",
-           "EVERY_WAYPOINT_IS_YOURS", "EVERY_WAYPOINT_WHY", "unlocked_row",
+           "EVERY_WAYPOINT_IS_YOURS", "EVERY_WAYPOINT_WHY", "unlocked_row", "WAY_TITLE", "WAY_TITLE_NO_TARGET", "way_line",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "THIS_MAP_SOURCE_WIKI",
            "THIS_MAP_SOURCE_WIKI_UNFITTED", "PLACES_SOURCE",
            "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE",

@@ -1270,6 +1270,8 @@ dialog .err{color:var(--down);font-size:12px}
 .trailcontrols { display: flex; gap: 6px; flex-wrap: wrap; }
 .trailcontrols .btnish.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .maplines .mapline.trails { color: var(--text); }
+/* The way line (block 44, section 4): the in-game overlay's way, in the text's own colour as the trails line is. */
+.maplines .mapline.way { color: var(--text); }
 
 .showmap { margin-left: auto; }
 .showmap input {

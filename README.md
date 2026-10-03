@@ -622,6 +622,13 @@ stand off the known ground. A map you mark "every waypoint here is yours" - one 
 in the Command Center's map box - counts all of its waypoints as yours. The way is worked out again when you move 10 m,
 the target changes or you change mount; a map with no network gets no way, and the overlay draws its straight line.
 
+On the PC where the game runs, the Command Center's map box says the same way under the map's name, in the overlay's
+own words ("the way: 85 m, about 13 s - 43 m in the air, then 42 m on foot"), and it moves with you; where the target's
+map has no network it says "no routes known for this map yet", and after a target off every known path it adds "the
+target lies off every known path: the last stretch is through the air". The box keeps its size: its lines scroll. The
+health page's refresh job row names both datasets with their counts - "marker packs: 18 packs, 14,559 trails, 6,741
+mount markers, read 3 Oct 03:13" and "routes: 406 maps, 9.5 MB, rebuilt 3 Oct 03:14".
+
 The local copies go under `C:\Users\<you>\GW2Compass\reference\`.
 
 ### Game data from the API itself

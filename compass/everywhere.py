@@ -281,6 +281,12 @@ NO_ROTATIONS_YET = "no rotations are read yet: Compass's refresh job reads them 
 #: A character he has picked no build for: his pick decides the build, never the match - no pick, no strip (block 42,
 #: section 2(b); his 167).  The add-on's two approved words of rotation 1 (his 168), joined.
 PICK_A_BUILD = "no rotation from Compass yet: pick a build"
+#: The way to the needle's target (block 44, section 4): its map has no walked network - no pack of his has a ground
+#: trail there and he has not walked it - so there is no way, and the overlay draws its straight line.
+NO_ROUTES_HERE = "no routes known for this map yet"
+#: ...and a target that lies off every piece of the known ground (no point of it within 60 m, no big piece within
+#: 300 m): the way's last stretch is the straight line through the air (his 264).
+TARGET_OFF_THE_KNOWN_GROUND = "the target lies off every known path: the last stretch is through the air"
 
 
 def no_time(meta: str = "", on_a_timer: bool = True) -> str:
@@ -323,7 +329,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NOT_SAID_WHERE_FROM,
                               NO_KILL_COUNTED_YET, KEEPER_NONE_NAMED, KEEPER_NONE_NAMED_CHECK,
                               NO_PRICES_YET, NO_PRICE_BEFORE, NO_PRICES_BETWEEN, DAILY_ONLY_HERE,
-                              NAS_HISTORY_UNREAD)
+                              NAS_HISTORY_UNREAD, NO_ROUTES_HERE, TARGET_OFF_THE_KNOWN_GROUND)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1722,7 +1728,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NO_KILL_COUNTED_YET", "PICK_A_BUILD",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
            "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "CANNOT_READ_THE_PAGE", "LOOP_NOT_TIMED", "NONE_HELD",
-           "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET",
+           "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET", "NO_ROUTES_HERE", "TARGET_OFF_THE_KNOWN_GROUND",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

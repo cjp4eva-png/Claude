@@ -541,6 +541,48 @@ def _rotations_words(settings: Settings) -> str:
     return f"{rotations_counts(counts)}; {when[len('rotations: '):]}"
 
 
+#: His marker packs and the walked network the overlay's way is worked out over (block 44, section 4): named on the
+#: refresh job's row with their counts - "routes: 390 maps, 15 MB, rebuilt 2 Oct 21:00" (the design's words).
+PACKS_WORDS = "marker packs: {packs:,} packs, {trails:,} trails, {markers:,} mount markers, read {at}"
+PACKS_NOT_READ = "marker packs: not read yet"
+ROUTES_WORDS = "routes: {maps:,} maps, {size} MB, rebuilt {at}"
+ROUTES_NOT_BUILT = "routes: not built yet"
+
+
+def _day_month_clock(stamp: Any) -> str:
+    """"2 Oct 21:00", this PC's clock."""
+    parsed = parse_time(str(stamp)) if stamp else None
+    if parsed is None:
+        return "at an unknown time"
+    local = parsed.astimezone()
+    return f"{local.day} {local:%b %H:%M}"
+
+
+def _packs_words(settings: Settings) -> str:
+    """"marker packs: 18 packs, 14,559 trails, 6,741 mount markers, read 3 Oct 03:13" - from the packs source's own
+    summary (``reference\\blish-packs\\packs.json``)."""
+    from .routes import PACKS_FILENAME, packs_folder
+
+    said, _ = _read_json(packs_folder(settings.reference.directory) / PACKS_FILENAME)
+    if not isinstance(said, Mapping) or not said.get("read_at"):
+        return PACKS_NOT_READ
+    return PACKS_WORDS.format(packs=len(said.get("packs") or ()), trails=len(said.get("trails") or ()),
+                              markers=len(said.get("markers") or ()), at=_day_month_clock(said.get("read_at")))
+
+
+def _routes_words(settings: Settings) -> str:
+    """"routes: 406 maps, 9.5 MB, rebuilt 3 Oct 03:14" - from the network's own summary
+    (``reference\\routes\\routes.json``): its maps, its files' bytes, when it was built."""
+    from .routes import ROUTES_FILENAME, routes_folder
+
+    said, _ = _read_json(routes_folder(settings.reference.directory) / ROUTES_FILENAME)
+    if not isinstance(said, Mapping) or not said.get("built_at"):
+        return ROUTES_NOT_BUILT
+    megabytes = float(said.get("bytes") or 0) / 1_000_000
+    size = f"{megabytes:.1f}" if megabytes < 10 else f"{megabytes:,.0f}"
+    return ROUTES_WORDS.format(maps=len(said.get("maps") or ()), size=size, at=_day_month_clock(said.get("built_at")))
+
+
 def _read_at_an_update(settings: Settings, source: str, said: str) -> str:
     manifest, _ = _read_json(Path(settings.reference.directory) / MANIFEST_FILENAME)
     entry = ((manifest or {}).get("sources") or {}).get(source) or {}
@@ -600,6 +642,9 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     # The one place Compass reads Peu Research Center (block 41, section 6), and the rotations (block 43, section 1(j)).
     notes.append(_peu_words(settings))
     notes.append(_rotations_words(settings))
+    # His marker packs and the walked network the overlay's way is worked out over (block 44, section 4).
+    notes.append(_packs_words(settings))
+    notes.append(_routes_words(settings))
     # A known source his settings leave out, named - never skipped without a word (block 43, section 1(j)).
     left_out = _left_out_words(settings)
     if left_out:

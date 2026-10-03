@@ -830,6 +830,10 @@ class Feed:
         from .maps.ground import GroundReading
 
         self.ground_reading = GroundReading(settings.storage.state_directory)
+        #: The map box's word on the way (block 44, section 4): "" or a sentence of compass.everywhere's - the kept
+        #: answer's, and the one being worked out.
+        self._kept_way_note = ""
+        self._way_note = ""
         self.kept_count = 0
         self.keep_ms: collections.deque[float] = collections.deque(maxlen=120)
 
@@ -923,6 +927,7 @@ class Feed:
         said["ground"] = self._ground(reading, said["appointment"], character)
         with self._lock:
             self._kept = said
+            self._kept_way_note = self._way_note if said["ground"] else ""
             self._kept_at = time.monotonic()
         self.kept_count += 1
         self.keep_ms.append((time.perf_counter() - started) * 1000.0)
@@ -1209,8 +1214,20 @@ class Feed:
             if self.log is not None and str(exc) != getattr(self, "_way_fault", ""):
                 self.log.warning("the overlay's way could not be worked out: %s", exc, exc_info=True)
             self._way_fault = str(exc)
+            self._way_note = ""
             said["way"] = None
         return said
+
+    def way_now(self) -> dict[str, Any] | None:
+        """The way the feed keeps now, for the window's map box (block 44, section 4): {"way": the feed's way or None,
+        "note": "" or a sentence of compass.everywhere's - the target's map has no network, or the target lies off
+        every known path}.  None where the game does not run here or the needle points at nothing."""
+        with self._lock:
+            kept, note = self._kept, self._kept_way_note
+        ground = (kept or {}).get("ground") or {}
+        if not ground.get("needle"):
+            return None
+        return {"way": ground.get("way"), "note": note}
 
     def _target_of(self, needle: Mapping[str, Any], maps: Mapping[int, Any]) -> tuple[float, float, float | None] | None:
         """Where the needle's target is on its own map, in the game's metres (x, z, y): its feed target on his map; on
@@ -1258,9 +1275,12 @@ class Feed:
         """The feed's way to the needle's target (block 44, section 3; ``compass.route``): worked out again when he
         moves 10 m, the target changes, the mount changes, or the network or his marked maps change - cut to the near
         stretch each second.  None where the target's map has no walked network."""
+        from .everywhere import NO_ROUTES_HERE, TARGET_OFF_THE_KNOWN_GROUND
         from .overlay_places import APPOINTMENT
-        from .route import HIS_WAYPOINT_M, MOVED_M, Networks, find_way, his_waypoints, way_for_the_feed
+        from .route import (HIS_WAYPOINT_M, MOVED_M, Networks, find_way, his_waypoints, off_the_known_ground,
+                            way_for_the_feed)
 
+        self._way_note = ""
         if not needle or needle.get("map_id") is None:
             self._way_kept = None
             return None
@@ -1274,6 +1294,7 @@ class Feed:
         network = networks.get(target_map)
         if network is None:
             self._way_kept = None
+            self._way_note = NO_ROUTES_HERE
             return None
         x, z, y = number("x"), number("z"), number("y")
         here = (x, z, y) if x is not None and z is not None else None
@@ -1292,9 +1313,11 @@ class Feed:
                 target_map, wx, wz, HIS_WAYPOINT_M))
             way = find_way(network, here if same else None, target, to=name, mount=mount, waypoints=mine,
                            another_map=not same)
-            kept = self._way_kept = (key, network, here, way)
+            note = TARGET_OFF_THE_KNOWN_GROUND if way is not None and off_the_known_ground(network, target) else ""
+            kept = self._way_kept = (key, network, here, way, note)
             self.ways_worked_out = getattr(self, "ways_worked_out", 0) + 1
         way = kept[3]
+        self._way_note = kept[4]
         return way_for_the_feed(way, here) if way is not None else None
 
     def _icons(self) -> dict[str, Any]:
