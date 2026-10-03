@@ -100,6 +100,12 @@ def _counted(n: int, noun: str, plural: str = "") -> str:
     return f"{n:,} {noun if n == 1 else (plural or noun + 's')}"
 
 
+def _items_words(n: int) -> str:
+    """"one item", "3 different items" - what a trades summary bought or sold (block 44, section 1(g); the block-43
+    check's Finding 8: "you bought 45 of 1 different item")."""
+    return "one item" if n == 1 else _counted(n, "different item")
+
+
 #: Where a trade row comes from, said once per answer rather than on every row (block 42, section 3).
 ROWS_FROM = ("a row marked from=servers is one the game's servers listed (their newest 200 trades a side, within "
              "their 90 days); every other row is Compass's own record of your trades")
@@ -857,8 +863,9 @@ class LookUps:
         else:
             spoken = [f"{_counted(len(pick), 'thing')} {'are' if len(pick) > 1 else 'is'} called {name}" if exact
                       else f"{_counted(len(rows), 'thing')} carry {name} in their name",
-                      f"They are {words.listed([_a(k) + ' ' + k for k in kinds[:3]])}"
-                      + ("" if len(kinds) <= 3 else f" and {len(kinds) - 3} more kinds")]
+                      # One list, one "and" (block 44, section 1(g); the block-43 check's Finding 8): "They are an
+                      # achievement, a finisher, an item and 5 more kinds", never "...a finisher and an item and 5".
+                      f"They are {words.listed([_a(k) + ' ' + k for k in kinds], most=3, more='more kinds')}"]
         return _answer(spoken, rows, [], matches=len(rows))
 
     # -- (c) one item, whole -------------------------------------------------------------
@@ -1314,7 +1321,7 @@ class LookUps:
             if alone:
                 what = f"{units:,} {alone}"
             else:
-                what = (f"{units:,} of {_counted(len({r['item_id'] for r in mine}), 'different item')}"
+                what = (f"{units:,} of {_items_words(len({r['item_id'] for r in mine}))}"
                         + (f" ({filtered})" if filtered else ""))
             spoken.append(f"{said_span} you {side_} {what} for {words.gold(spent)} in all")
         if not spoken:
@@ -1379,7 +1386,7 @@ class LookUps:
         for kind in kinds:
             t = totals[kind]
             if t["trades"]:
-                spoken.append(f"{said_span} you {kind} {t['quantity']:,} of {_counted(t['items'], 'different item')}"
+                spoken.append(f"{said_span} you {kind} {t['quantity']:,} of {_items_words(t['items'])}"
                               f"{within} for {words.gold(t['coins'])} in all, in {_counted(t['trades'], 'trade')}")
         if made:
             top = made[0]
