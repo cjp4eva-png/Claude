@@ -1368,7 +1368,11 @@
     var where = document.getElementById("cc-map-lines");
     if (!where) return;
     var line = where.querySelector(".mapline.way");
-    if (!way || !way.words) {
+    // Only under the name of the map he stands on, where the way begins (block 45, section 1(d)): with another map
+    // shown - a pin's, one he asked for - the line would sit under the wrong map's name.
+    var elsewhere = way && way.map_id !== null && way.map_id !== undefined && where.dataset.shown
+                    && String(way.map_id) !== where.dataset.shown;
+    if (!way || !way.words || elsewhere) {
       if (line) line.remove();
       return;
     }
@@ -1385,6 +1389,8 @@
     var where = document.getElementById("cc-map-lines");
     if (!where) return;
     where.textContent = "";
+    // The map shown, for the way line: it sits only under the name of the map he stands on.
+    where.dataset.shown = d.map && d.map.id !== null && d.map.id !== undefined ? String(d.map.id) : "";
     where.appendChild(source(node("p", "mapline name", d.this_map.line),
                              d.this_map.source));
     wayLine(d.way);

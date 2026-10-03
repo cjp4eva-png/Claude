@@ -282,8 +282,15 @@ NO_ROTATIONS_YET = "no rotations are read yet: Compass's refresh job reads them 
 #: section 2(b); his 167).  The add-on's two approved words of rotation 1 (his 168), joined.
 PICK_A_BUILD = "no rotation from Compass yet: pick a build"
 #: The way to the needle's target (block 44, section 4): its map has no walked network - no pack of his has a ground
-#: trail there and he has not walked it - so there is no way, and the overlay draws its straight line.
-NO_ROUTES_HERE = "no routes known for this map yet"
+#: trail there and he has not walked it - so there is no way, and the overlay draws its straight line.  The sentence
+#: names the TARGET's map (block 45, section 1(d); his 286): under "Lowland Shore · where you are now" it read as if
+#: Lowland Shore had none.  ``{map}`` is the map's name ("this map" when the map data has none).
+NO_ROUTES_HERE = "no routes known for {map} yet"
+
+
+def no_routes_for(map_name: str | None) -> str:
+    """"no routes known for Victory or Death yet" - the target's map named."""
+    return NO_ROUTES_HERE.format(map=str(map_name or "").strip() or "this map")
 #: ...and a target that lies off every piece of the known ground (no point of it within 60 m, no big piece within
 #: 300 m): the way's last stretch is the straight line through the air (his 264).
 TARGET_OFF_THE_KNOWN_GROUND = "the target lies off every known path: the last stretch is through the air"
@@ -1728,8 +1735,8 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NO_KILL_COUNTED_YET", "PICK_A_BUILD",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
            "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "CANNOT_READ_THE_PAGE", "LOOP_NOT_TIMED", "NONE_HELD",
-           "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET", "NO_ROUTES_HERE", "TARGET_OFF_THE_KNOWN_GROUND",
-           "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
+           "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET", "NO_ROUTES_HERE", "no_routes_for",
+           "TARGET_OFF_THE_KNOWN_GROUND", "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",
            "GUARANTEED", "CHOICE", "CHANCE",

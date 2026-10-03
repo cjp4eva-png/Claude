@@ -151,20 +151,22 @@ WAY_TITLE_NO_TARGET = "the in-game overlay's way, worked out over the known grou
 def way_line(found: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """The map box's way line (block 44, section 4): the in-game overlay's way as its feed keeps it, in the add-on's
     own words - "the way: 323 m, about 50 s - 17 m in the air, then 305 m on foot" - and, after a dot, the word on a
-    target off every known path; "no routes known for this map yet" where the target's map has no network.  None
-    where the game does not run on this PC or the needle points at nothing (``found`` is ``Feed.way_now()``)."""
+    target off every known path; "no routes known for Victory or Death yet" where the target's map has no network.
+    "map_id": the map he stands on - the page draws the line only under that map's name (block 45, section 1(d)).
+    None where the game does not run on this PC or the needle points at nothing (``found`` is ``Feed.way_now()``)."""
     if not found:
         return None
     from ..route import way_words
 
     way, note = found.get("way"), str(found.get("note") or "")
+    here = found.get("map_id")
     if way:
         words = way_words(way)
         to = str(way.get("to") or "")
         return {"words": f"{words} · {note}" if note else words, "to": to,
-                "title": WAY_TITLE.format(to=to) if to else WAY_TITLE_NO_TARGET}
+                "title": WAY_TITLE.format(to=to) if to else WAY_TITLE_NO_TARGET, "map_id": here}
     if note:
-        return {"words": note, "to": "", "title": WAY_TITLE_NO_TARGET}
+        return {"words": note, "to": "", "title": WAY_TITLE_NO_TARGET, "map_id": here}
     return None
 
 #: The way back to his own position, when something else is holding the screen.

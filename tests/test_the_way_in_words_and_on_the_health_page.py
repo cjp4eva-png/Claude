@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from compass import health
-from compass.everywhere import NO_ROUTES_HERE, SENTENCES, TARGET_OFF_THE_KNOWN_GROUND
+from compass.everywhere import NO_ROUTES_HERE, SENTENCES, TARGET_OFF_THE_KNOWN_GROUND, no_routes_for
 from compass.routes import PACKS_FILENAME, ROUTES_FILENAME, map_file, packs_folder, routes_folder
 from compass.routes.network import build_map, write
 from compass.screens import map as screen
@@ -89,13 +89,19 @@ class TheWayLineTests(unittest.TestCase):
                          (line["to"], line["title"]))
 
     def test_the_two_sentences_of_everywhere(self) -> None:
-        self.assertEqual("no routes known for this map yet", NO_ROUTES_HERE)
+        # Block 45, 1(d) (his 286): the TARGET's map named - under "Lowland Shore · where you are now" the sentence of
+        # block 44 read as if Lowland Shore had none (the check's T48).
+        self.assertEqual("no routes known for {map} yet", NO_ROUTES_HERE)
+        self.assertEqual("no routes known for Victory or Death yet", no_routes_for("Victory or Death"))
+        self.assertEqual("no routes known for this map yet", no_routes_for(""), "a map with no name of its own")
         self.assertIn(NO_ROUTES_HERE, SENTENCES)
         self.assertIn(TARGET_OFF_THE_KNOWN_GROUND, SENTENCES)
         off = screen.way_line({"way": WAY, "note": TARGET_OFF_THE_KNOWN_GROUND})
         self.assertEqual("the way: 323 m, about 50 s - 17 m in the air, then 306 m on foot · "
                          + TARGET_OFF_THE_KNOWN_GROUND, off["words"])
-        self.assertEqual(NO_ROUTES_HERE, screen.way_line({"way": None, "note": NO_ROUTES_HERE})["words"])
+        named = no_routes_for("Victory or Death")
+        self.assertEqual({"words": named, "to": "", "title": screen.WAY_TITLE_NO_TARGET, "map_id": 1550},
+                         screen.way_line({"way": None, "note": named, "map_id": 1550}))
 
     def test_nothing_where_the_game_does_not_run_or_the_needle_points_nowhere(self) -> None:
         self.assertIsNone(screen.way_line(None))
@@ -112,6 +118,9 @@ class TheWayLineTests(unittest.TestCase):
         self.assertIn('if (you && "way" in you) wayLine(you.way);', js)
         self.assertIn("wayLine(d.way);", js)
         self.assertIn('node("p", "mapline way")', js)
+        # ...and only under the name of the map he stands on (block 45, 1(d)): the page knows the map it shows.
+        self.assertIn("where.dataset.shown = d.map", js)
+        self.assertIn("String(way.map_id) !== where.dataset.shown", js)
 
 
 class TheWindowCarriesItTests(unittest.TestCase):
@@ -168,7 +177,8 @@ class TheFeedSaysWhyTests(unittest.TestCase):
         self.assertIsNone(feed.way_now(), "nothing kept yet")
         window.playing(dict(HERE, y=12.3, mount=0), later)
         feed.keep()
-        self.assertEqual({"way": None, "note": NO_ROUTES_HERE}, feed.way_now(), "Hearth's Glow has no network")
+        self.assertEqual({"way": None, "note": "no routes known for Hearth's Glow yet", "map_id": 1558}, feed.way_now(),
+                         "Hearth's Glow has no network: the target's map named, and the map he stands on")
         # A short trail through where he stands, going away from the appointment's waypoint (Homestead, 135 m off):
         # 40 points, a small piece, none of it within 60 m of the waypoint - the target lies off every piece.
         hx, hz = HERE["x"], HERE["z"]

@@ -1221,13 +1221,14 @@ class Feed:
     def way_now(self) -> dict[str, Any] | None:
         """The way the feed keeps now, for the window's map box (block 44, section 4): {"way": the feed's way or None,
         "note": "" or a sentence of compass.everywhere's - the target's map has no network, or the target lies off
-        every known path}.  None where the game does not run here or the needle points at nothing."""
+        every known path, "map_id": the map he stands on, where the way begins - its line sits under that map's name
+        only (block 45, section 1(d))}.  None where the game does not run here or the needle points at nothing."""
         with self._lock:
             kept, note = self._kept, self._kept_way_note
         ground = (kept or {}).get("ground") or {}
         if not ground.get("needle"):
             return None
-        return {"way": ground.get("way"), "note": note}
+        return {"way": ground.get("way"), "note": note, "map_id": ground.get("map_id")}
 
     def _target_of(self, needle: Mapping[str, Any], maps: Mapping[int, Any]) -> tuple[float, float, float | None] | None:
         """Where the needle's target is on its own map, in the game's metres (x, z, y): its feed target on his map; on
@@ -1275,7 +1276,7 @@ class Feed:
         """The feed's way to the needle's target (block 44, section 3; ``compass.route``): worked out again when he
         moves 10 m, the target changes, the mount changes, or the network or his marked maps change - cut to the near
         stretch each second.  None where the target's map has no walked network."""
-        from .everywhere import NO_ROUTES_HERE, TARGET_OFF_THE_KNOWN_GROUND
+        from .everywhere import TARGET_OFF_THE_KNOWN_GROUND, no_routes_for
         from .overlay_places import APPOINTMENT
         from .route import (HIS_WAYPOINT_M, MOVED_M, Networks, arrived, find_way, his_waypoints,
                             off_the_known_ground, way_for_the_feed)
@@ -1294,7 +1295,8 @@ class Feed:
         network = networks.get(target_map)
         if network is None:
             self._way_kept = None
-            self._way_note = NO_ROUTES_HERE
+            # The TARGET's map named (block 45, section 1(d)): "no routes known for Victory or Death yet".
+            self._way_note = no_routes_for(getattr(maps.get(target_map), "name", ""))
             return None
         x, z, y = number("x"), number("z"), number("y")
         here = (x, z, y) if x is not None and z is not None else None
