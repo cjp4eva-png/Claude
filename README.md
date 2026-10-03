@@ -649,7 +649,10 @@ no leg starts within 300 m of you. Standing on the target, "legs" is empty; a ta
 On the PC where the game runs, the Command Center's map box says the same way under the name of the map you stand on
 (never under another map the box is showing), in the overlay's own words leg by leg ("the way: 85 m, about 13 s -
 43 m in the air, then 42 m on foot"), two legs of one kind in a row said as one and a swap marker named ("... then
-171 m on foot, then swap to Griffon, then 1115 m on foot" - block 45), and it moves with you; standing on the target (within 3 m) it says "you are there" and the
+171 m on foot, then swap to Griffon, then 1115 m on foot" - block 45), a piece under 10 m between two pieces of
+one kind folded into them ("... then 584 m on foot, then 12 m in the air, then 463 m on foot" - block 46; in the
+words only: the overlay still draws every hop), and it moves with you; standing on the target (within 3 m) it
+says "you are there" and the
 feed's way has no leg, so the overlay draws nothing; where the target's map has no network it names that map - "no
 routes known for Victory or Death yet" - and after a target off every known path it adds "the target lies off every
 known path: the last stretch is through the air". The box has room for every line it holds - the
