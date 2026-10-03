@@ -68,6 +68,8 @@ COPYING = shared.COPYING
 REFRESH_SECONDS = 60.0
 #: How long one folder's listing may take on the NAS.
 LIST_SECONDS = 60.0
+#: His marker packs on the NAS, under peers/<MACHINE>/ (block 44, section 2(b)): carried whole, one changed a pass.
+MARKERS_DIRNAME = "markers"
 #: A copy slower than this counts as a NAS that does not answer.
 SLOWEST_BYTES_PER_SECOND = 250_000
 #: How often the record is saved during a long copy, so a stop never starts it over.
@@ -658,6 +660,13 @@ class LocalCopy:
             except OSError as exc:
                 # Nor is the overlay's places file (overlay 3, section 6).
                 self.log.warning("the overlay's places could not be published %s", fields(error=str(exc)))
+            try:
+                said["markers"] = self._publish_the_markers()
+            except nas.NasNotAnswering:
+                raise
+            except OSError as exc:
+                # Nor are his marker packs (block 44, section 2(b)).
+                self.log.warning("a marker pack could not be published %s", fields(error=str(exc)))
         except nas.NasNotAnswering as exc:
             self._nas_down(exc)
             said["problem"] = nas_down_words(self.record)
@@ -984,6 +993,56 @@ class LocalCopy:
         self.record["places_sent"] = int(self.record.get("places_sent") or 0) + sent
         return sent
 
+    def _publish_the_markers(self) -> int:
+        """His Blish HUD marker packs on this PC (block 44, section 2(b); the route facts' part 4.4: Blish's folders
+        markers and gw2ei-markers) to peers/<MACHINE>/markers/<pack> on the NAS, WHOLE: a pack is an archive Blish's
+        updater rewrites whole - new bytes everywhere, never new lines at the end - so it travels as the journal does,
+        written beside and renamed in, with its own date.  Only a pack whose size or date moved since it was sent;
+        ONE a pass (a pass a minute: the first send of his 18 packs, 168 MB, takes 18 passes; Tekkit's update is one).
+        The keeper on DEDICATED-PC keeps every version; the refresh job's blish-packs source reads the newest.  No
+        game here (no Blish folder): nothing.  Returns how many packs were sent (0 or 1)."""
+        import shutil
+
+        from . import records
+        from .keeper import SLOWEST_BYTES_PER_SECOND
+        from .publish import FILE_SECONDS, PEERS_DIRNAME
+        from .routes import is_a_pack
+        from .routes.source import blish_folders
+
+        sent = dict(self.record.get("markers_sent") or {})
+        waiting: list[tuple[Path, os.stat_result, list[int]]] = []
+        names: set[str] = set()
+        for folder in blish_folders():
+            for path in sorted(folder.iterdir()):
+                if not path.is_file() or not is_a_pack(path) or path.name in names:
+                    continue
+                names.add(path.name)
+                stat = path.stat()
+                mark = [stat.st_size, stat.st_mtime_ns]
+                if sent.get(path.name) != mark:
+                    waiting.append((path, stat, mark))
+        self.record["markers_waiting"] = len(waiting)
+        if not waiting:
+            return 0
+        path, stat, mark = waiting[0]
+        target_dir = self.mirror / PEERS_DIRNAME / records.machine_now() / MARKERS_DIRNAME
+        target = target_dir / path.name
+
+        def put(_: str) -> None:
+            self._folder_in_the_mirror(target_dir)
+            landing = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}{COPYING}")
+            shutil.copyfile(path, landing)
+            os.utime(landing, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            replace_patiently(landing, target, tries=4, seconds=2.0, log=self.log)
+
+        nas.look(target_dir, put, seconds=FILE_SECONDS + stat.st_size / SLOWEST_BYTES_PER_SECOND, again=True)
+        sent[path.name] = mark
+        self.record["markers_sent"] = sent
+        self.record["markers_waiting"] = len(waiting) - 1
+        self.log.info("a marker pack sent whole to the NAS %s", fields(pack=path.name, bytes=stat.st_size,
+                                                                       waiting=len(waiting) - 1))
+        return 1
+
     def _forget_the_old_karma(self, target_dir: Path) -> None:
         """A NAS karma day file older than a week that the recorder has taken whole goes."""
         taken = self.record.get("karma_merged") or {}
@@ -1271,4 +1330,4 @@ class CopyKeeper:
 __all__ = ["LocalCopy", "CopyKeeper", "CopyPart", "CopyRefused", "CannotWrite", "PARTS", "LOAD_PARTS",
            "waiting_words", "WAITING_SECONDS", "HIS_OWN_KINDS", "his_edits_waiting",
            "KEEP_SNAPSHOTS", "reads_copy", "copy_root", "read_record", "copy_ready", "copy_time", "copy_bytes",
-           "band_words", "nas_down_words", "no_copy_words", "health_words", "REFRESH_SECONDS"]
+           "band_words", "nas_down_words", "no_copy_words", "health_words", "REFRESH_SECONDS", "MARKERS_DIRNAME"]

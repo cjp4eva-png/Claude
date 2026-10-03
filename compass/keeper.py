@@ -62,12 +62,14 @@ MANIFEST = "keeper.json"
 RECORD = "keeper.json"
 #: The kinds it keeps, by the first part of their name on the archive - what the manifest must hold.
 #: places: the overlay's places files of the PCs he plays on, kept from the NAS where their windows send them
-#: (overlay 3, section 6: a file kept, not a record kind - compass.overlay_places).
+#: (overlay 3, section 6: a file kept, not a record kind - compass.overlay_places).  markers: his Blish HUD marker
+#: packs, carried whole from the PCs he plays on (block 44, section 2(b): files on a whole-file road, not a record).
 KINDS = ("positions", "positions/own", "positions/game-sessions", "drops", "karma", "own", "market/account",
-         "market/holdings", "market/exchange", "market/transactions", "places")
+         "market/holdings", "market/exchange", "market/transactions", "places", "markers")
 #: The kinds kept as dated copies, one new file per change, never refused, never overwritten (block 35,
-#: section 2): his own three files, which get shorter by design.
-DATED_KINDS = ("own",)
+#: section 2): his own three files, which get shorter by design; and his marker packs (block 44, section 2(b)),
+#: rewritten whole by Blish's updater - a newer version may be shorter.
+DATED_KINDS = ("own", "markers")
 #: The UTC stamp in a dated copy's name - it sorts as it reads: own/trails.20260930T031500Z.json.
 DATED_STAMP = "%Y%m%dT%H%M%SZ"
 _DATED = re.compile(r"^(?P<stem>.+)\.(?P<stamp>\d{8}T\d{6}Z)(?P<suffix>\.[^./]+)?$")

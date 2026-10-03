@@ -1,0 +1,23 @@
+{
+  "dataset": "routes",
+  "what": "The walked network, one file a map (block 44, section 2(c)): 2 m nodes from every ground trail of his packs, joined with his own on-foot rows and the map's waypoints, his saved trails as pieces of their own. Measured on 3 October 2026 on his 28 September packs and his positions of 16 September to 2 October. A build with a few maps, or a few nodes, means the packs were not read or the builder broke - and the overlay's way would fall back to the straight line everywhere.",
+  "unit": "field",
+  "measured_at": "2026-10-03",
+  "requires": [
+    {
+      "name": "maps",
+      "minimum": 200,
+      "note": "406 maps had a network on 3 October 2026 (the packs' trails sit on 459 maps; his positions and saved trails add their own). Half is the floor."
+    },
+    {
+      "name": "nodes",
+      "minimum": 1000000,
+      "note": "2,199,674 nodes in all on 3 October 2026 (Lowland Shore alone 68,070); under half means the ground trails were not read."
+    },
+    {
+      "name": "waypoints",
+      "minimum": 450,
+      "note": "945 waypoints of the maps with a network on 3 October 2026 (Lowland Shore 6); under half means the map data was not read."
+    }
+  ]
+}

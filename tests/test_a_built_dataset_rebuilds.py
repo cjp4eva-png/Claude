@@ -194,7 +194,8 @@ class TheLegendaryListSaysWhichRulesBuiltItTests(unittest.TestCase):
         sources = all_sources()
         self.assertGreater(len(sources), 10, "the registry must really be loaded")
         built = [s for s in sources if s.builds_from_local_data]
-        self.assertEqual(["legendaries", "maps-without-tiles"], [s.name for s in built],
+        # Block 44, section 2: his marker packs read, and the walked network built from them.
+        self.assertEqual(["blish-packs", "routes", "legendaries", "maps-without-tiles"], [s.name for s in built],
                          "a new built dataset belongs in this list, with a builder version")
         for source in built:
             self.assertGreater(source.builder_version, 0, source.name)

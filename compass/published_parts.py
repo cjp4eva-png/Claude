@@ -48,7 +48,11 @@ OWNER_SKIPPED = ("log.jsonl", "watch.jsonl")
 REFERENCE_SKIPPED_DIRS = ("gw2app", "tiles", "webview2", "wvw", "staging",
                           # What the rotation puller read, kept for him alone on the PC that read it - the Combat
                           # Simulator's preset files among it - never in the mirror a viewer reads (rotation 1).
-                          "rotation-sources")
+                          "rotation-sources",
+                          # His marker packs (block 44, section 2): the NAS has them whole already, from the PC he
+                          # plays on (peers/<PC>/markers, kept by the keeper); the walked network built from them,
+                          # reference/routes, travels as every reference dataset does.
+                          "blish-packs")
 #: The refresh marker: who is refreshing this folder right now, on this PC.
 REFERENCE_SKIPPED_FILES = ("refresh-job.json",)
 #: The drop record under the state folder, and its name in the mirror (block 18).
@@ -188,7 +192,7 @@ KEEPER_LANE = "keeper"
 #: How often each of its parts is looked at: today's positions every round of five minutes, as the mirror's
 #: positions part; the rest on the cadence their mirror parts have today.
 KEEPER_EVERY = {"kept-positions": 300.0, "kept-drops": 60.0, "kept-karma": 60.0, "kept-own": 60.0,
-                "kept-market": 300.0, "kept-places": 60.0}
+                "kept-market": 300.0, "kept-places": 60.0, "kept-markers": 300.0}
 #: His own three files, and their names on the archive (under own/).
 KEPT_OWN = ((("trails", "trails.json"), "own/trails.json"), (("projects", "projects.json"), "own/projects.json"),
             (("command-center", "mine.json"), "own/command-center-mine.json"))
@@ -257,9 +261,40 @@ def keeper_listings(settings: Any) -> dict[str, Callable[[], list[tuple[Path, st
         except (OSError, nas.NasNotAnswering):
             return []
 
+    def markers() -> list[tuple[Path, str]]:
+        # His Blish HUD marker packs (block 44, section 2(b)): not on this PC - each PC he plays on carries them whole
+        # to peers/<MACHINE>/markers/ on the NAS (compass.local_copy), and the keeper keeps every version of each,
+        # dated (a pack is rewritten whole by Blish's updater: a newer one may be shorter).
+        from . import nas
+        from .local_copy import MARKERS_DIRNAME
+        from .publish import PEERS_DIRNAME
+        from .routes import is_a_pack
+
+        root = published_root(settings)
+        if root is None:
+            return []
+        peers = root / PEERS_DIRNAME
+
+        def listed(_: str) -> list[tuple[Path, str]]:
+            found: list[tuple[Path, str]] = []
+            if not peers.is_dir():
+                return found
+            for machine in sorted(path for path in peers.iterdir() if path.is_dir()):
+                folder = machine / MARKERS_DIRNAME
+                if folder.is_dir():
+                    found += [(path, f"{MARKERS_DIRNAME}/{machine.name}/{path.name}") for path in sorted(folder.iterdir())
+                              if path.is_file() and is_a_pack(path)]
+            return found
+
+        try:
+            return list(nas.look(peers.parent, listed) or [])
+        except (OSError, nas.NasNotAnswering):
+            return []
+
     return {"kept-positions": positions,
             "kept-drops": lambda: one(state / DROPS_RECORD[0] / DROPS_RECORD[1], "drops/drops.jsonl"),
-            "kept-karma": karma, "kept-own": own_files, "kept-market": market, "kept-places": places}
+            "kept-karma": karma, "kept-own": own_files, "kept-market": market, "kept-places": places,
+            "kept-markers": markers}
 
 
 def keeper_parts(settings: Any, keeper: Any) -> list[Part]:

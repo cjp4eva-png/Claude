@@ -606,6 +606,13 @@ the download fails, so a fresh install still works offline. After that a
 failed download keeps the copy you have and marks it stale — it never
 quietly falls back to an older file.
 
+**From your own Blish HUD marker packs** (the route over known ground, block 44):
+
+| Source | What it holds | Refreshed | Adopted automatically? |
+|---|---|---|---|
+| `blish-packs` | your marker packs (`.taco` / `.zip`) as Compass reads them: every trail with its map, its category and its kind - on foot by default; zipline, launch pad, portal, jumping puzzle, mount race as the category says; in the air when it names the griffon or the skyscale; heart outlines and boundaries are not a route - and every mount marker ("swap to raptor here"). The packs live in `reference\blish-packs` (the install puts your 28 September copy there once); the window on the PC you play on carries Blish's own `markers` and `gw2ei-markers` folders to the NAS whole (`peers\<PC>\markers`, one changed pack a minute), the keeper keeps every version, and this source copies the newest in before it reads | when a pack's date changes, and at a game update | yes |
+| `routes` | one walked network a map, `reference\routes\<map id>.bin`: 2 m points from every ground trail (each serves every ground mount), joined with your own on-foot positions and the map's waypoints - a waypoint is yours once you have been within 30 m of it; your saved trails are pieces of their own, never joined to anything; the mount markers kept as swap points. About 400 maps, 9.5 MB; it reaches the PC you play on through the mirror as every dataset does | after the packs, when they or your saved trails change, and at a game update | yes |
+
 The local copies go under `C:\Users\<you>\GW2Compass\reference\`.
 
 ### Game data from the API itself

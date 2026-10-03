@@ -846,6 +846,11 @@ class ReferenceStore:
             # list was rebuilt as "builder changed" on every pass for ever.
             if source.builder_version:
                 entry.builder_version = source.builder_version
+            # ...and the upstream's own version (block 44, section 2): a file rewritten with the same content is the
+            # copy in use under its new date.  Left at the old one, a source that compares dates (a marker pack
+            # Blish's updater rewrote, the same trails inside) was due again at every pass for ever.
+            if version:
+                entry.upstream_version = version
             if entry.pending:
                 # Upstream now matches what we already serve: nothing to review.
                 self._discard_pending(source, entry, "upstream matches the live copy again")

@@ -42,6 +42,7 @@ from .wiki_spots import WikiSpotsSource
 from .wiki_promotions import WikiPromotionsSource
 from .wiki_requirements import WikiRequirementsSource
 from ..rotations.source import SnowCrowsRotationsSource
+from ..routes.source import BlishPacksSource, RoutesSource
 
 WEB_SOURCE_CLASSES = (
     EstreyaEventsSource, WardrobeAnalyserSource, DropRatesSource, SalvageRatesSource,
@@ -61,7 +62,9 @@ WEB_SOURCE_CLASSES = (
 
 
 def curated_sources() -> list[ReferenceSource]:
-    return [MysticCraftingSource()]
+    # His marker packs and the walked network built from them (block 44, section 2): local files - the packs first,
+    # the network after them (RoutesSource.reads_first).
+    return [MysticCraftingSource(), BlishPacksSource(), RoutesSource()]
 
 
 def web_sources(enabled: Sequence[str] | None = None, http: HttpClient | None = None) -> list[ReferenceSource]:
@@ -109,5 +112,5 @@ __all__ = [
     "DropRatesSource", "SalvageRatesSource", "WikiRequirementsSource", "WikiAcquisitionSource", "WikiPromotionsSource", "WikiEventsSource", "WikiMetasSource", "WikiUnlocksSource", "WikiRanksSource",
            "WikiAchievementPartsSource", "WikiSpotsSource", "LegendariesSource", "GemStoreSource", "DisclosureOfOddsSource",
     "GemStoreCatalogueSource", "WikiGemStoreHistorySource",
-    "MapIconsSource", "MapsWithoutTilesSource", "SnowCrowsRotationsSource",
+    "MapIconsSource", "MapsWithoutTilesSource", "SnowCrowsRotationsSource", "BlishPacksSource", "RoutesSource",
 ]

@@ -114,6 +114,9 @@ KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "peu-research",
     "map-icons", "maps-without-tiles", "snowcrows-rotations",
+    # The route over known ground (block 44, section 2): his own marker packs, read from Blish's folders, and the
+    # walked network built from them - local files, never a download.
+    "blish-packs", "routes",
 )
 #: Sources Compass no longer loads: the refresh job's weekly gw2app-psna pull went in block 40 (section 5; the
 #: agents come from the wiki's own table on disk and the game's map data), and gw2efficiency's commerce blacklist in

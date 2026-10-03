@@ -1595,6 +1595,46 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
                   + (f" (a pass limited to {len(limited)} of them: a test's or a truth's)" if limited is not None else "")), ""
 
 
+#: Lowland Shore's walked network (block 44, section 2): 68,070 nodes on 3 October 2026 from his 28 September packs
+#: and his positions (the facts' prototype: 68,059).  The band holds a new pack version or a few days of his walking;
+#: outside it, the packs were not read or the builder changed what it builds.
+LOWLAND_SHORE = 1550
+LOWLAND_SHORE_NODES = (55_000, 85_000)
+
+
+def _lowland_shores_walked_network(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """Lowland Shore's walked network, from routes.json and its own file: its node count within the band, its pieces,
+    and Harvest Den Waypoint joined to the ground (the way of his 2 October screenshots).  It waits while the routes are
+    not built on this PC yet (the refresh job builds them after the packs are read)."""
+    from ..routes import map_file, routes_folder
+    from ..routes.network import decode
+
+    settings = ctx.get("settings")
+    reference = getattr(getattr(settings, "reference", None), "directory", "") if settings is not None else ""
+    if not reference:
+        return False, "nobody said where the reference folder is", ""
+    try:
+        said = json.loads((routes_folder(reference) / "routes.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True, "", "the walked network is not built on this PC yet (the refresh job builds it)"
+    row = (said.get("maps") or {}).get(str(LOWLAND_SHORE))
+    if row is None:
+        return False, "Lowland Shore has no walked network", ""
+    low, high = LOWLAND_SHORE_NODES
+    nodes = int(row.get("nodes") or 0)
+    if not low <= nodes <= high:
+        return False, f"Lowland Shore's network has {nodes:,} nodes, outside {low:,} to {high:,}", ""
+    try:
+        meta = decode(map_file(reference, LOWLAND_SHORE).read_bytes()).meta
+    except (OSError, ValueError) as exc:
+        return False, f"Lowland Shore's network file does not read: {exc}", ""
+    den = next((w for w in meta.get("waypoints") or () if str(w.get("name") or "").startswith("Harvest Den")), None)
+    if den is None or not den.get("joined"):
+        return False, "Harvest Den Waypoint is not joined to Lowland Shore's ground", ""
+    return True, (f"yes: {nodes:,} nodes in {int(row.get('pieces') or 0):,} pieces, the biggest "
+                  f"{int(row.get('biggest piece') or 0):,}; Harvest Den Waypoint joined to the ground"), ""
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
     "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
@@ -1654,6 +1694,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "ectoplasm-has-its-whole-history": _ectoplasm_has_its_whole_history,
     # Rotation 1: the builds that matter to him, asked of builds.json and the build files.
     "every-character-has-its-build-or-its-sentence": _every_character_has_its_build_or_its_sentence,
+    "lowland-shores-walked-network": _lowland_shores_walked_network,
 }
 
 

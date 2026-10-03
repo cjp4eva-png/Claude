@@ -1,0 +1,28 @@
+{
+  "dataset": "blish-packs",
+  "what": "His Blish HUD marker packs as Compass reads them (block 44, section 2(a)): every trail with its map, its category path and its kind, every mount marker with its place. Measured on 3 October 2026 on his 28 September copies (18 archives): 16 packs with trails, 14,559 trail elements naming 10,817 trail files with 5,557,743 points on 459 maps, and 6,741 mount markers. A read that finds a handful of packs or trails means the folder held something else, or the reader no longer reads the packs' XML.",
+  "unit": "field",
+  "measured_at": "2026-10-03",
+  "requires": [
+    {
+      "name": "packs",
+      "minimum": 8,
+      "note": "18 archives on 28 September (16 with trails); half of them is the floor - he adds and removes packs, never all at once."
+    },
+    {
+      "name": "trails",
+      "minimum": 7000,
+      "note": "14,559 Trail elements on 3 October; a read under half of that lost a big pack (Lady Elyssa alone has 4,519) or the XML reader."
+    },
+    {
+      "name": "trail_files",
+      "minimum": 5000,
+      "note": "10,817 .trl files named by the trails on 3 October."
+    },
+    {
+      "name": "markers",
+      "minimum": 3000,
+      "note": "6,741 mount markers on 3 October (Lady Elyssa 3,767, Teh's 1,530 and 176, Lady Elyssa AP 968, Tekkit 293, Convergence 7); the swap plates come from them."
+    }
+  ]
+}

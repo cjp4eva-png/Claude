@@ -241,7 +241,8 @@ class TheCodeIsTheTruthTests(unittest.TestCase):
             "arenanet_sources": ["api-items"], "web_sources": ["estreya"],
             "cadence_days": {"estreya": 99}, "auto_adopt": {"estreya": False}}))
         loaded = {s.name for s in all_sources(settings, lambda: None, None)}
-        self.assertEqual({"mysticcrafting", "estreya", "api-items"}, loaded)
+        # The local files are always loaded (block 44, section 2: his marker packs and the network built from them).
+        self.assertEqual({"mysticcrafting", "blish-packs", "routes", "estreya", "api-items"}, loaded)
         from compass.pipeline import ReferenceStore
         store = ReferenceStore(settings, all_sources(settings, lambda: None, None))
         self.assertEqual(99, store.cadence_days("estreya"))

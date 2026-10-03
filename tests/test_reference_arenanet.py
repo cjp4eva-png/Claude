@@ -251,8 +251,9 @@ class RegistryTests(unittest.TestCase):
     def test_the_settings_choose_which_arenanet_sources_are_registered(self) -> None:
         settings = make_settings(temp_root(), arenanet_sources=["api-items", "api-currencies"])
         names = [s.name for s in all_sources(settings, lambda: None)]
-        self.assertEqual(["mysticcrafting", "estreya", "wardrobe", "legendaries", "peu-research",
-                          "map-icons", "maps-without-tiles", "snowcrows-rotations", "api-items", "api-currencies"],
+        self.assertEqual(["mysticcrafting", "blish-packs", "routes", "estreya", "wardrobe", "legendaries",
+                          "peu-research", "map-icons", "maps-without-tiles", "snowcrows-rotations", "api-items",
+                          "api-currencies"],
                          [n for n in names if not n.startswith(("wiki", "blacklion", "gemstore", "gw2eff", "gw2app"))])
 
     def test_without_a_client_no_api_sources_are_registered(self) -> None:
@@ -264,7 +265,7 @@ class GroupSelectionTests(ArenaNetBase):
         settings = make_settings(self.root, arenanet_sources=["api-currencies"])
         store = ReferenceStore(settings, all_sources(settings, lambda: self.client), clock=self.clock)
         self.assertEqual(["api-currencies"], [s.name for s in store.select(["api"])])
-        self.assertEqual(["mysticcrafting"], [s.name for s in store.select(["curated"])])
+        self.assertEqual(["mysticcrafting", "blish-packs", "routes"], [s.name for s in store.select(["curated"])])
         self.assertEqual(["estreya", "wardrobe"], [s.name for s in store.select(["web"])][:2])
         self.assertEqual(len(store.sources), len(store.select(["all"])))
         self.assertEqual(["wardrobe", "api-currencies"], [s.name for s in store.select(["wardrobe", "api", "wardrobe"])])

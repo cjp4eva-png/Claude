@@ -595,6 +595,18 @@
    ],
    "after_adoption": false,
    "note": "His pick decides a character's build, never the match (his 167 of 1 October): the match only orders the list. Since block 43 (his 241: every build of every pick list read at a game update, so no pick ever says 'not read yet') a build of a list is read, or refused with the reader's reason ('Compass cannot read this build's page: ...'). A count of characters can hold while a list lost its order, a build was skipped without a word, or a loop lost its times; this asks the files themselves. It waits until the refresh job has read the rotations on this PC, and while builds.json is older code's (no counts). Since block 44 (section 1(h); the install of 2 October 22:05: 'Condition Evoker Specialized Elements - Scepter & Focus's loop is not timed by its log' refused a copy of 117 builds and kept the older code's 11) it refuses a copy for ONE reason - it holds no build at all; a build whose loop its log does not time keeps 'its loop is not timed by its log' on its own row, and that and every other build's or character's trouble is counted in the answer's words."
+  },
+  {
+   "id": "lowland-shores-walked-network",
+   "asks": "Has Lowland Shore a walked network of its known size, with Harvest Den Waypoint joined to its ground?",
+   "answer": "yes: between 55,000 and 85,000 nodes, Harvest Den Waypoint joined to the ground",
+   "source": "reference/routes/routes.json and reference/routes/1550.bin (block 44, section 2(c))",
+   "needs": [
+    "blish-packs",
+    "routes"
+   ],
+   "after_adoption": false,
+   "note": "Lowland Shore is the map of his screenshots of 2 October (THE list item 193): the plates ran straight across a ravine to Harvest Den Waypoint. Its network had 68,070 nodes in 588 pieces on 3 October 2026, from his 28 September packs and his positions (the facts' prototype: 68,059 and 588). A count far outside the band means the packs were not read or the builder changed; Harvest Den not joined means the way to it would end in the air. It waits until the refresh job has built the routes on this PC."
   }
  ]
 }

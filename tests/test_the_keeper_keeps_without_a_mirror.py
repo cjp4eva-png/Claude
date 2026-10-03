@@ -49,9 +49,9 @@ class TheKeeperKeepsWithoutAMirrorTests(unittest.TestCase):
         self.assertRegex(self.keeper.words(), r"^the NAS holds every record up to \d\d:\d\d$",
                          "its own worker's first round, every part")
         # ...the sixth, "kept-places", since overlay 3's section 6 (merged with block 42's section 2): with no mirror
-        # named it lists nothing, and its round is had all the same.
-        self.assertEqual({"kept-positions", "kept-drops", "kept-karma", "kept-own", "kept-market", "kept-places"},
-                         set(self.keeper.first_rounds))
+        # named it lists nothing, and its round is had all the same; the seventh, "kept-markers" (block 44, 2(b)), too.
+        self.assertEqual({"kept-positions", "kept-drops", "kept-karma", "kept-own", "kept-market", "kept-places",
+                          "kept-markers"}, set(self.keeper.first_rounds))
         kept = sorted(p.relative_to(self.store.nas).as_posix() for p in self.store.nas.rglob("*") if p.is_file())
         self.assertIn("drops/drops.jsonl", kept)
         self.assertIn("market/account/2026-09-29/120000-abcd.jsonl.gz", kept)
