@@ -32,7 +32,8 @@ from compass.judged import code_mark, folder_of
 from compass.mcp import door as door_module
 from compass.mcp.door import door_folder, judged_folder, read_door, setup, switch
 from compass.mcp.lookups import LookUps
-from compass.mcp.world import KEPT_CODE_FILE, SKIPPED_FOLDERS, StateCopy, World, keep_for_this_code, warming_words
+from compass.mcp.world import (KEPT_CODE_FILE, SKIPPED_FOLDERS, StateCopy, World, judging_again_words,
+                                keep_for_this_code, warming_words)
 
 from tests.compass_support import make_settings, temp_root
 from tests.test_a_days_recorded_count_is_one_number import DAY, OTHER, the_day, the_other_day, trades
@@ -277,6 +278,95 @@ class TheWarmingTests(unittest.TestCase):
     def test_the_words_count_the_days(self) -> None:
         self.assertEqual("warming the drops record: 4 of 23 days", warming_words(4, 23))
         self.assertEqual("warming the drops record: 0 of 1 day", warming_words(0, 1))
+
+
+class AStateWhosePricesMoved(AWarmedState):
+    """Four recorded days; two of them were kept with a market price that has moved since (block 44, 1(e))."""
+
+    def recorded_drop_days(self) -> list[str]:
+        return [self.today, "2026-09-30", "2026-09-29", "2026-09-28"]
+
+    def drops_days_price_moved(self, days, prices):  # noqa: ANN001, ANN201
+        return ["2026-09-30", "2026-09-28"]
+
+
+class AKeptDayJudgedAgainSaysSoTests(unittest.TestCase):
+    """Block 44, section 1(e) (the block-43 check's Finding 4): a kept day judged again because a market price its
+    judging looked at moved - 14 s for such a day against a third of a second - says so in the health row:
+    "judging 6 days again: a price moved".  The warming takes the days kept as they are first, then judges those."""
+
+    def test_the_moved_days_come_last_and_the_row_says_how_many_are_left(self) -> None:
+        root = a_folder(self)
+        state = AStateWhosePricesMoved()
+        kept = root / "door" / "judged"
+        world = World(make_settings(root), scratch_root=root, state_factory=lambda s: state, kept_days=kept,
+                      top_up_seconds=3600)
+        self.addCleanup(world.close)
+        said: list[str] = []
+        warm = state.warm_drops_day
+
+        def watched(day, prices, shared):  # noqa: ANN001, ANN202
+            said.append(world.warming_said())
+            return warm(day, prices, shared)
+
+        state.warm_drops_day = watched
+        state.go.set()
+        world.start()
+        deadline = time.monotonic() + 10
+        while world.warmed is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual([state.today, "2026-09-29", "2026-09-30", "2026-09-28"], state.warmed,
+                         "the days kept as they are first, then the two judged again")
+        self.assertEqual(["warming the drops record: 0 of 4 days", "warming the drops record: 1 of 4 days",
+                          "judging 2 days again: a price moved", "judging 1 day again: a price moved"], said)
+        self.assertEqual(2, world.warmed["price moved"])
+        self.assertEqual("", world.warming_said())
+
+    def test_a_question_judging_a_day_again_says_so_after_the_warming(self) -> None:
+        root = a_folder(self)
+        state = AWarmedState()
+        state.go.set()
+        world = World(make_settings(root), scratch_root=root, state_factory=lambda s: state,
+                      kept_days=root / "door" / "judged", top_up_seconds=3600)
+        self.addCleanup(world.close)
+        world.start()
+        deadline = time.monotonic() + 10
+        while world.warmed is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        state.judging_again = lambda: 1
+        self.assertEqual("judging 1 day again: a price moved", world.warming_said())
+        state.judging_again = lambda: 0
+        self.assertEqual("", world.warming_said())
+
+    def test_the_words(self) -> None:
+        self.assertEqual("judging 6 days again: a price moved", judging_again_words(6))
+        self.assertEqual("judging 1 day again: a price moved", judging_again_words(1))
+
+    def test_a_kept_day_whose_looked_at_price_moved_is_named(self) -> None:
+        root = a_folder(self)
+        folder = root / "judged"
+        folder.mkdir()
+        index = {"version": readyday.VERSION, "day": "2026-09-30", "key": "k", "prices": {"19721": [1500, 1600]}}
+        (folder / "2026-09-30.ready").write_text(json.dumps(index), encoding="utf-8")
+        price = SimpleNamespace(buy_price=1500, sell_price=1600)
+        moved = SimpleNamespace(buy_price=1501, sell_price=1600)
+        from compass.judged import price_of
+
+        index["prices"] = {"19721": price_of(price)}
+        (folder / "2026-09-30.ready").write_text(json.dumps(index), encoding="utf-8")
+        self.assertFalse(readyday.prices_moved(root, "2026-09-30", {19721: price}, folder=folder))
+        self.assertTrue(readyday.prices_moved(root, "2026-09-30", {19721: moved}, folder=folder))
+        self.assertFalse(readyday.prices_moved(root, "2026-09-29", {19721: moved}, folder=folder), "kept by no one")
+
+    def test_a_question_counts_the_day_it_judges_again(self) -> None:
+        from compass.server import AppState
+
+        app = SimpleNamespace(lock=threading.Lock())
+        with AppState._judging_again_for(app, "2026-09-30"):
+            self.assertEqual(1, AppState.judging_again(app))
+        self.assertEqual(0, AppState.judging_again(app))
+        with AppState._judging_again_for(app, None):
+            self.assertEqual(0, AppState.judging_again(app))
 
 
 class ThePhonesAnswerWhileItWarmsTests(unittest.TestCase):

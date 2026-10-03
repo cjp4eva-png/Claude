@@ -105,6 +105,9 @@ GUARD_TAIL_BYTES = 65536
 KEPT_CODE_FILE = "code.json"
 #: What the door's health row says while it warms the drops record (block 43, section 4; the design's words).
 WARMING_DROPS = "warming the drops record: {done} of {days}"
+#: ...and while it judges again the kept days whose looked-at market price moved (block 44, section 1(e); the
+#: block-43 check's Finding 4) - at a start, or for a question: "judging 6 days again: a price moved".
+JUDGING_AGAIN = "judging {days} again: a price moved"
 
 
 def keep_for_this_code(folder: Path, *, now: _dt.datetime | None = None) -> str:
@@ -139,6 +142,14 @@ def warming_words(done: int, days: int) -> str:
     from ..words import counted
 
     return WARMING_DROPS.format(done=f"{int(done):,}", days=counted(int(days), "day"))
+
+
+def judging_again_words(days: int) -> str:
+    """"judging 6 days again: a price moved" - the door's health row while kept days are judged again because a
+    market price their judging looked at moved (block 44, section 1(e))."""
+    from ..words import counted
+
+    return JUDGING_AGAIN.format(days=counted(int(days), "day"))
 
 
 def scratch_settings(settings: Settings, into: Path) -> Settings:
@@ -428,6 +439,8 @@ class World:
         self.kept_how = ""
         #: The warming while it runs ({"done", "days"}), and what the last one did once it is over.
         self._warming: dict[str, int] | None = None
+        #: How many kept days whose looked-at price moved the warming has still to judge again (block 44, 1(e)).
+        self._again = 0
         self.warmed: dict[str, Any] | None = None
         self._warming_lock = threading.Lock()
         self._warm_thread: threading.Thread | None = None
@@ -566,11 +579,28 @@ class World:
             with self._warming_lock:
                 self._warming = None
             return
+        # The kept days whose looked-at market price moved since they were judged are judged again - last, after the
+        # days taken as they are, and the health row says so (block 44, section 1(e); the block-43 check's Finding 4:
+        # 14 s for such a day, a third of a second for one taken as it is).
+        moved: list[str] = []
+        try:
+            found = getattr(state, "drops_days_price_moved", None)
+            moved = list(found(days, prices)) if callable(found) else []
+        except Exception as exc:  # noqa: BLE001 - a word on the row, never the warming
+            self.log.debug("the days whose price moved could not be named: %s", exc)
+        if moved:
+            days = [day for day in days if day not in moved] + [day for day in days if day in moved]
+            self.log.info("judging %d kept days again: a price moved (%s)", len(moved), ", ".join(moved))
+        left = len(moved)
         self.log.info("warming the drops record: %d days (the judged days %s)", len(days), self.kept_how)
         try:
             for day in days:
                 if self._stop.is_set():
                     break
+                again = day in moved
+                if again:
+                    with self._warming_lock:
+                        self._again = left
                 try:
                     said = state.warm_drops_day(day, prices, shared)
                 except Exception as exc:  # noqa: BLE001 - a day that will not warm is judged at its question
@@ -578,14 +608,18 @@ class World:
                     self.log.warning("%s could not be warmed: %s", day, exc)
                 how[said] = how.get(said, 0) + 1
                 with self._warming_lock:
+                    if again:
+                        left -= 1
+                        self._again = left
                     if self._warming is not None:
                         self._warming["done"] += 1
         finally:
             with self._warming_lock:
                 done = self._warming["done"] if self._warming is not None else 0
                 self._warming = None
+                self._again = 0
                 self.warmed = {"days": len(days), "done": done, "seconds": round(time.monotonic() - started, 1),
-                               "kept": self.kept_how, **how}
+                               "kept": self.kept_how, **how, **({"price moved": len(moved)} if moved else {})}
         self.log.info("warmed the drops record: %s", self.warmed)
 
     def drops_warming(self) -> dict[str, int] | None:
@@ -594,9 +628,22 @@ class World:
             return dict(self._warming) if self._warming is not None else None
 
     def warming_said(self) -> str:
-        """"warming the drops record: 4 of 23 days" while it runs; "" otherwise."""
+        """"warming the drops record: 4 of 23 days" while it runs; "judging 6 days again: a price moved" while it
+        judges again the kept days whose looked-at price moved, and while a question does (block 44, section 1(e));
+        "" otherwise."""
+        with self._warming_lock:
+            again = self._again
+        if again > 0:
+            return judging_again_words(again)
         warming = self.drops_warming()
-        return warming_words(warming["done"], warming["days"]) if warming is not None else ""
+        if warming is not None:
+            return warming_words(warming["done"], warming["days"])
+        judging = getattr(self.state, "judging_again", None)
+        try:
+            count = judging() if callable(judging) else 0
+        except Exception:  # noqa: BLE001 - a word on the row
+            count = 0
+        return judging_again_words(count) if isinstance(count, int) and count > 0 else ""
 
     def wait_ready(self, seconds: float) -> bool:
         return self._ready.wait(max(0.0, seconds))
@@ -662,4 +709,5 @@ class World:
 
 __all__ = ["World", "StateCopy", "scratch_settings", "remove_abandoned", "PREFIX", "OWNER_FILE",
            "SKIPPED_FOLDERS", "SKIPPED_SUFFIXES", "SKIPPED_MARKS", "TOP_UP_SECONDS", "APPEND_ONLY",
-           "KEPT_CODE_FILE", "WARMING_DROPS", "keep_for_this_code", "warming_words"]
+           "KEPT_CODE_FILE", "WARMING_DROPS", "JUDGING_AGAIN", "keep_for_this_code", "warming_words",
+           "judging_again_words"]

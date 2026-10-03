@@ -3324,7 +3324,11 @@ class AppState:
                 now_counted[day] = reader.archive.count(day)
             except Exception:                        # noqa: BLE001 - a day that will not count
                 pass
-            days[day] = self._day_verdicts(day, now_counted.get(day))
+            # A kept day judged again because a market price its judging looked at moved: the door's health row
+            # says so while it runs ("judging 1 day again: a price moved"; block 44, section 1(e)).
+            again = day if not self._day_held(day) and self._price_moved(day, prices) else None
+            with self._judging_again_for(again):
+                days[day] = self._day_verdicts(day, now_counted.get(day))
         # Compass's own record beside Black Box's archive (block 17); today's kept
         # rows hold the drops heard here already.
         feed = [(day, said["verdicts"] if day == today else list(said["verdicts"])) for day, said in days.items()]
@@ -3424,6 +3428,44 @@ class AppState:
             return "ready"
         self._day_verdicts(day)
         return "judged"
+
+    def drops_days_price_moved(self, days: Sequence[str], prices: Mapping[int, Any]) -> list[str]:
+        """The past days among ``days``, not read by this window yet, that are kept ready but a market price their
+        judging looked at has moved since - each is judged again (block 44, section 1(e): the door's warming judges
+        them last, its health row saying "judging 6 days again: a price moved")."""
+        from .blackbox import today as _today
+
+        today = _today()
+        return [day for day in days if day != today and not self._day_held(day) and self._price_moved(day, prices)]
+
+    def _price_moved(self, day: str, prices: Mapping[int, Any]) -> bool:
+        from .readyday import prices_moved
+
+        try:
+            return prices_moved(self.settings.storage.state_directory, day, prices, folder=self._judged_days_folder())
+        except Exception:                            # noqa: BLE001 - a word on the health row, never the question
+            return False
+
+    @contextmanager
+    def _judging_again_for(self, day: str | None) -> Any:
+        """While a kept day is judged again because a price moved (block 44, section 1(e)), it is counted for the
+        door's health row (``judging_again``)."""
+        if day is None:
+            yield
+            return
+        with self.lock:
+            judging = self.__dict__.setdefault("_judging_again", set())
+            judging.add(day)
+        try:
+            yield
+        finally:
+            with self.lock:
+                judging.discard(day)
+
+    def judging_again(self) -> int:
+        """How many kept days a question is judging again right now because a price moved."""
+        with self.lock:
+            return len(self.__dict__.get("_judging_again") or ())
 
     #: How long the currencies' values are kept before the rates are read again.
     CURRENCY_VALUES_SECONDS = 10.0

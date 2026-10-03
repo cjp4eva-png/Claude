@@ -190,6 +190,22 @@ def keep(state_dir: str | Path, day: str, key: str, pairs: Sequence[tuple[Any, A
         return False
 
 
+def prices_moved(state_dir: str | Path, day: str, prices: Mapping[int, Any], *,
+                 folder: str | Path | None = None) -> bool:
+    """Whether the day is kept ready but a market price its judging looked at has moved since - so it is judged
+    again (block 44, section 1(e): the door's health row says "judging 6 days again: a price moved").  False for a
+    day kept by no one, or kept in another shape."""
+    from .judged import price_of
+
+    try:
+        index = json.loads(path_of(state_dir, day, folder).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(index, dict) or index.get("version") != VERSION:
+        return False
+    return any(price_of(prices.get(int(item))) != was for item, was in (index.get("prices") or {}).items())
+
+
 def take(state_dir: str | Path, day: str, key: str, prices: Mapping[int, Any], *,
          folder: str | Path | None = None) -> Ready | None:
     """The day kept ready, while it was kept under this key and no price its judging looked at has moved;
@@ -214,4 +230,5 @@ def take(state_dir: str | Path, day: str, key: str, prices: Mapping[int, Any], *
         return None
 
 
-__all__ = ["VERSION", "Ready", "keep", "take", "key_of", "record_mark", "repriced", "path_of", "folder_of"]
+__all__ = ["VERSION", "Ready", "keep", "take", "key_of", "record_mark", "repriced", "path_of", "folder_of",
+           "prices_moved"]

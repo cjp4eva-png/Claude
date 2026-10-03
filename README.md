@@ -1579,8 +1579,10 @@ judges every recorded day again behind the scenes: the Door row then says
 answers from the days that are ready and says which days it leaves out.
 The folder is derived, never a record; removing it costs one warming. Every
 other start warms too: the kept days are read into memory behind the scenes,
-and the few whose looked-at prices moved are judged again, so the first
-question after a start is as fast as a later one. `copy\` is the door's copy
+and the few whose looked-at prices moved are judged again - last, the Door row
+saying "judging 6 days again: a price moved" while it does, as it does when a
+question judges such a day - so the first question after a start is as fast
+as a later one. `copy\` is the door's copy
 of your state, which its answers are read from: kept between its starts
 (out of Windows' temporary folder, whose week-old files Storage Sense
 deletes), each start looks at every file of it against yours - one missing or
