@@ -700,11 +700,15 @@ def fetch_from_the_render_service(url: str) -> bytes | None:
 #                     "waypoint": "<name> [&code]", "waypoint_at": [x, z, y] (only for kind teleport; no points),
 #                     "metres": n, "seconds": n, "points": [[x, z, y], ...] (every 2 m; for kind air the two ends),
 #                     "swap": "<mount>" (only where a swap marker stands at the leg's start)}, ...],
-#           "near": [<the first leg that starts within 300 m of him>, <its first near point>]}
+#           "near": [<leg>, <point>]}
 #
 # the cheapest way in seconds to the needle's target over the map's walked network (compass.route), every leg sent in
 # travel order and its points cut to those within 300 m of him; worked out again when he moves 10 m, the target or
 # the mount changes; "way": null where the target's map has no network (the add-on draws the straight way then).
+# "near" is written [leg, point] - a list of two whole numbers (block 45, section 1(i); the add-on reads it so): the
+# index of the first leg that starts within 300 m of him (a teleport starts at his feet) and the index of that leg's
+# first near point among the points sent (0: the cut leaves no far point before it); null when no leg starts within
+# 300 m of him, or the way has no leg - he stands on the target (block 45, section 1(c): "legs": [], "you are there").
 
 #: A metre kept to the millimetre, as the needle's target is.
 GROUND_DECIMALS = 3

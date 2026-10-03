@@ -632,6 +632,17 @@ first time gets its own speed within the hour; a mount with no rows of yours yet
 first measure, Compass's own numbers stand: on foot 6.77 m/s, skyscale 15.64, skimmer 20.93, roller beetle 30.54,
 warclaw 16.38, every other mount the foot speed.
 
+The overlay feed carries the way in its ground part, in the shape the add-on reads (block 44 and overlay 5, word for
+word): `"way": {"to": <the target's name>, "seconds": <whole seconds>, "metres": <whole metres>, "legs": [{"kind":
+<foot | mount | zipline | launch | portal | teleport | air>, "mount": <only for kind mount>, "waypoint": "<name>
+[&code]" and "waypoint_at": [x, z, y] <only for kind teleport; no points>, "metres", "seconds", "points": [[x, z, y],
+...] <every 2 m on the leg's own heights; an air leg its two ends>, "swap": <a mount, only where a swap marker stands at
+the leg's start>}, ...], "near": [<leg>, <point>]}` - the legs in travel order, their points cut to those within 300 m
+of you. "near" is written as a list of two whole numbers, [leg, point] (block 45): the first leg that starts within
+300 m of you (a teleport starts at your feet) and the index of its first near point among the points sent; null when
+no leg starts within 300 m of you. Standing on the target, "legs" is empty; a target whose map has no network,
+`"way": null`.
+
 On the PC where the game runs, the Command Center's map box says the same way under the name of the map you stand on
 (never under another map the box is showing), in the overlay's own words ("the way: 85 m, about 13 s - 43 m in the
 air, then 42 m on foot"), and it moves with you; standing on the target (within 3 m) it says "you are there" and the

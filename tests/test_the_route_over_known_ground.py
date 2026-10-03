@@ -287,6 +287,18 @@ class TheFeedsWayTests(unittest.TestCase):
         said = way_for_the_feed(way, (500.0, 100.0, 5.0))
         self.assertEqual([[500.0, 100.0, 5.0], [500.0, 0.0, 5.0]], said["legs"][0]["points"])
 
+    def test_near_is_written_leg_and_point_in_the_shapes_text_and_on_the_wire(self) -> None:
+        # Block 45, 1(i) (his 292's 6): "near" as [leg, point] written into the shape's text in the code and the
+        # README - the add-on reads it so already (overlay 5 reads three forms; Compass sends this one).
+        root = Path(__file__).resolve().parent.parent
+        self.assertIn('"near": [<leg>, <point>]}', (root / "compass" / "overlay.py").read_text(encoding="utf-8"))
+        self.assertIn('"near": [<leg>, <point>]}', (root / "README.md").read_text(encoding="utf-8"))
+        way = find_way(self.network, (0.0, 0.0, 5.0), (900.0, 0.0, None), to="t", waypoints=self.mine)
+        near = json.loads(json.dumps(way_for_the_feed(way, (0.0, 0.0, 5.0))))["near"]
+        self.assertIsInstance(near, list)
+        self.assertEqual(2, len(near))
+        self.assertTrue(all(isinstance(n, int) for n in near))
+
 
 class TheWaysWordsTests(unittest.TestCase):
     """The way's line: the add-on's own words (overlay 5's words.cpp), the same numbers giving the same line."""

@@ -31,7 +31,9 @@ out the zip lines, waypoints, etc"):
 
 THE FEED'S WAY (the shape shared word for word with the add-on's overlay 5): ``way_for_the_feed`` - the legs in travel
 order, each cut to its points within 300 m of him (an air leg keeps its two ends; a leg on another map, none), "near"
-the first near leg and point.  None when the target's map has no network: the feed keeps its straight line.
+written [leg, point]: the first leg that starts within 300 m of him and its first near point (block 45, section 1(i);
+compass.overlay's shape text says it whole).  None when the target's map has no network: the feed keeps its straight
+line.
 """
 
 from __future__ import annotations
