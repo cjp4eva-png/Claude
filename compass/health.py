@@ -570,6 +570,16 @@ def _packs_words(settings: Settings) -> str:
                               markers=len(said.get("markers") or ()), at=_day_month_clock(said.get("read_at")))
 
 
+def _packs_held_words(settings: Settings) -> str:
+    """"Blish's folders list no packs: nothing taken out; the packs read before stay", or "10 packs left his Blish
+    folders at once: nothing taken out until the list has stood a day" - the packs source's own words at its last look
+    (``reference\\blish-packs\\following.json``; block 46, (b)), "" while it follows his Blish folders."""
+    from .routes import PACKS_FOLLOWING_FILENAME, packs_folder
+
+    said, _ = _read_json(packs_folder(settings.reference.directory) / PACKS_FOLLOWING_FILENAME)
+    return str(said.get("words") or "") if isinstance(said, Mapping) else ""
+
+
 def _routes_words(settings: Settings) -> str:
     """"routes: 406 maps, 9.5 MB, rebuilt 3 Oct 03:14" - from the network's own summary
     (``reference\\routes\\routes.json``): its maps, its files' bytes, when it was built."""
@@ -642,8 +652,12 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     # The one place Compass reads Peu Research Center (block 41, section 6), and the rotations (block 43, section 1(j)).
     notes.append(_peu_words(settings))
     notes.append(_rotations_words(settings))
-    # His marker packs and the walked network the overlay's way is worked out over (block 44, section 4).
+    # His marker packs and the walked network the overlay's way is worked out over (block 44, section 4); and, when
+    # his Blish folders' lists are held back, why nothing was taken out (block 46, (b)).
     notes.append(_packs_words(settings))
+    held = _packs_held_words(settings)
+    if held:
+        notes.append(held)
     notes.append(_routes_words(settings))
     # A known source his settings leave out, named - never skipped without a word (block 43, section 1(j)).
     left_out = _left_out_words(settings)

@@ -49,6 +49,10 @@ PACK_SUFFIXES = (".taco", ".zip")
 #: the NAS (peers\\<PC>\\markers): the PC that builds the network follows it, so a pack he deletes from Blish leaves
 #: Compass's copy and the network (block 45, section 1(k); his 292's 11).
 PACKS_LIST_FILENAME = "packs-in-blish.json"
+#: What the copy here did with those lists at the packs source's last look, beside the packs on the PC that builds the
+#: network (never published): the health page's refresh row says its words when the lists were not followed - an
+#: emptied Blish folder, or one that lost more than half of the packs at once (block 46, (b)).
+PACKS_FOLLOWING_FILENAME = "following.json"
 
 
 def packs_folder(reference_dir: str | Path) -> Path:
@@ -68,5 +72,5 @@ def is_a_pack(path: Path) -> bool:
 
 
 __all__ = ["PACKS_DIRNAME", "ROUTES_DIRNAME", "PACKS_FILENAME", "ROUTES_FILENAME", "PACKS_SOURCE", "ROUTES_SOURCE",
-           "BLISH_MARKER_FOLDERS", "PACK_SUFFIXES", "PACKS_LIST_FILENAME", "packs_folder", "routes_folder", "map_file",
-           "is_a_pack"]
+           "BLISH_MARKER_FOLDERS", "PACK_SUFFIXES", "PACKS_LIST_FILENAME", "PACKS_FOLLOWING_FILENAME", "packs_folder",
+           "routes_folder", "map_file", "is_a_pack"]

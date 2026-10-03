@@ -29,6 +29,7 @@ import json
 import os
 import shutil
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -112,18 +113,40 @@ def _stat(folder: Path) -> list[tuple[str, int, int, Path]]:
         return []
 
 
-def held_by_blish(settings: Settings, nas_folders: list[Path] | None = None) -> set[str] | None:
+#: The health row's words when the copy here does not follow his Blish folders' lists this time (block 46, (b); the
+#: block-45 check's Finding 12): an emptied Blish folder is far more likely a reinstall of Blish HUD than his wish.
+NO_PACKS_LISTED = "Blish's folders list no packs: nothing taken out; the packs read before stay"
+MANY_LEFT_AT_ONCE = "{n} packs left his Blish folders at once: nothing taken out until the list has stood a day"
+#: A list that loses more than half of the packs at once is followed only once it has stood this long, by its own
+#: stamp (the window looks every pass and writes the list when it changes, so its stamp is when it last changed).
+LIST_STANDS_S = 24 * 3600.0
+
+
+def _stamp_of(text: Any) -> float | None:
+    """A list's own "written_at" as seconds since 1970; None when it does not read."""
+    try:
+        moment = _dt.datetime.fromisoformat(str(text))
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_dt.timezone.utc)
+    return moment.timestamp()
+
+
+def the_lists(settings: Settings, nas_folders: list[Path] | None = None) -> tuple[set[str] | None, float | None]:
     """The packs his Blish folders hold (block 45, section 1(k); his 292's 11): the lists the PCs he plays on wrote
     beside their packs on the NAS (``packs-in-blish.json``, by compass.local_copy) and Blish's own folders on this PC,
-    joined.  None - follow nothing, take nothing out - while no PC has listed its packs yet, when the NAS does not
-    answer, or when a list is there that does not read."""
+    joined - and the newest list's own stamp (its "written_at"; a folder of Blish's here, its own date): when the
+    joined list last changed (block 46, (b)).  None - follow nothing, take nothing out - while no PC has listed its
+    packs yet, when the NAS does not answer, or when a list is there that does not read."""
     from .. import nas
     from . import PACKS_LIST_FILENAME
 
     names: set[str] = set()
+    stamps: list[float] = []
     listed = False
     for folder in nas_marker_folders(settings) if nas_folders is None else nas_folders:
-        def read(_: str, folder: Path = folder) -> list[str] | None:
+        def read(_: str, folder: Path = folder) -> tuple[list[str], float] | None:
             path = folder / PACKS_LIST_FILENAME
             if not path.is_file():
                 return None
@@ -131,43 +154,111 @@ def held_by_blish(settings: Settings, nas_folders: list[Path] | None = None) -> 
             packs = said.get("packs") if isinstance(said, dict) else None
             if not isinstance(packs, dict):
                 raise ValueError(f"{path} holds no list of packs")
-            return [str(name) for name in packs]
+            stamp = _stamp_of(said.get("written_at"))
+            return [str(name) for name in packs], stamp if stamp is not None else path.stat().st_mtime
 
         try:
             found = nas.look(folder, read)
         except (OSError, ValueError, nas.NasNotAnswering):
-            return None
+            return None, None
         if found is not None:
             listed = True
-            names |= set(found)
+            names |= set(found[0])
+            stamps.append(found[1])
     for folder in blish_folders():
         listed = True
         names |= {name for name, _, _, _ in _stat(folder)}
-    return names if listed else None
+        try:
+            stamps.append(folder.stat().st_mtime)
+        except OSError:
+            pass
+    return (names, max(stamps) if stamps else None) if listed else (None, None)
 
 
-def packs_and_lists(settings: Settings) -> tuple[dict[str, tuple[int, int, Path]], set[str] | None]:
-    """Each pack by its name - the newest copy among the folders: the copy here, the NAS's, Blish's own on this PC - of
-    the packs his Blish folders hold, and the packs the joined lists name (None: no list to follow).  Once a PC he plays
-    on has listed them, a pack in no list is in none of his Blish folders any more: it is left out of the next read, and
-    leaves Compass's copy once that read is accepted, so the network (block 45, section 1(k); block 46, (a)).  Before
-    any list, every pack of the folders."""
+def held_by_blish(settings: Settings, nas_folders: list[Path] | None = None) -> set[str] | None:
+    """The packs his Blish folders hold, the lists joined (``the_lists``); None: no list to follow."""
+    return the_lists(settings, nas_folders)[0]
+
+
+@dataclass
+class Following:
+    """What the next read of the packs does with his Blish folders' lists (block 46, (a) and (b))."""
+
+    #: The packs the read reads, by name: the newest copy of each among the folders.
+    newest: dict[str, tuple[int, int, Path]]
+    #: The packs the joined lists name; None before any list.
+    listed: set[str] | None = None
+    #: Whether the read follows the lists - a pack in no list left out, and taken out of the copy here once the read
+    #: is accepted.  False before any list, and while a list is held back (``words``).
+    follows: bool = False
+    #: The health row's words for a list held back: none listed, or more than half gone at once and not a day old.
+    words: str = ""
+    #: The copy's packs no list names.
+    gone: list[str] = field(default_factory=list)
+    #: The newest list's own stamp, seconds since 1970.
+    stamp: float | None = None
+
+
+def following(settings: Settings, *, now: float | None = None) -> Following:
+    """Each pack by its name - the newest copy among the folders: the copy here, the NAS's, Blish's own on this PC - and
+    whether the next read follows the joined lists of his Blish folders.  Once a PC he plays on has listed them, a pack
+    in no list is in none of his Blish folders any more: it is left out of the next read, and leaves Compass's copy
+    once that read is accepted, so the network (block 45, section 1(k); block 46, (a)).  But a list of no pack takes
+    nothing out, ever, and a list that loses more than half of the copy's packs at once takes nothing out until it
+    has stood a day by its own stamp (block 46, (b)): then every pack of the folders is read, as before any list."""
+    here = packs_folder(settings.reference.directory)
+    held_here = _stat(here)
     nas_folders = nas_marker_folders(settings)
     newest: dict[str, tuple[int, int, Path]] = {}
-    for folder in [packs_folder(settings.reference.directory)] + nas_folders + blish_folders():
-        for name, size, mtime, path in _stat(folder):
+    for found in [held_here] + [_stat(folder) for folder in nas_folders + blish_folders()]:
+        for name, size, mtime, path in found:
             held = newest.get(name)
             if held is None or (mtime, size) > (held[1], held[0]):
                 newest[name] = (size, mtime, path)
-    kept = held_by_blish(settings, nas_folders)
-    if kept is not None:
-        newest = {name: found for name, found in newest.items() if name in kept}
-    return newest, kept
+    listed, stamp = the_lists(settings, nas_folders)
+    if listed is None:
+        return Following(newest)
+    if not listed:
+        return Following(newest, listed, False, NO_PACKS_LISTED, [], stamp)
+    gone = sorted(name for name, _, _, _ in held_here if name not in listed)
+    now = time.time() if now is None else now
+    if len(gone) * 2 > len(held_here) and (stamp is None or now - stamp < LIST_STANDS_S):
+        return Following(newest, listed, False, MANY_LEFT_AT_ONCE.format(n=len(gone)), gone, stamp)
+    return Following({name: found for name, found in newest.items() if name in listed}, listed, True, "", gone, stamp)
 
 
 def newest_packs(settings: Settings) -> dict[str, tuple[int, int, Path]]:
-    """The newest copy of each pack his Blish folders hold (``packs_and_lists``)."""
-    return packs_and_lists(settings)[0]
+    """The newest copy of each pack the next read reads (``following``)."""
+    return following(settings).newest
+
+
+def note_the_lists(settings: Settings, followed: Following, now: _dt.datetime | None = None) -> None:
+    """What the copy here does with his Blish folders' lists, beside the packs (``following.json``), written when it
+    changed: the health page's refresh row says its words (block 46, (b)).  Never a reason for a look to fail."""
+    from . import PACKS_FOLLOWING_FILENAME
+
+    path = packs_folder(settings.reference.directory) / PACKS_FOLLOWING_FILENAME
+    said = {"what": ("what the copy of his marker packs does with the lists of his Blish folders, at the packs "
+                     "source's last look: followed, or held back and why (block 46, (b))"),
+            "words": followed.words, "follows": followed.follows,
+            "listed": len(followed.listed) if followed.listed is not None else None,
+            "gone": list(followed.gone),
+            "the list's stamp": (_dt.datetime.fromtimestamp(followed.stamp, tz=_dt.timezone.utc).isoformat()
+                                 if followed.stamp is not None else None)}
+    try:
+        before = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = None
+    if isinstance(before, dict) and all(before.get(k) == v for k, v in said.items()):
+        return
+    said["looked_at"] = (now or _utc()).isoformat()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        part.write_text(json.dumps(said, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(part, path)
+    except OSError:
+        pass
 
 
 def _count(mark: str) -> int:
@@ -266,7 +357,9 @@ class BlishPacksSource(ReferenceSource):
         moved = _build_or_code_moved(self, entry, store)
         if moved:
             return True, moved
-        newest = newest_packs(store.settings)
+        followed = following(store.settings, now=now.timestamp() if isinstance(now, _dt.datetime) else None)
+        note_the_lists(store.settings, followed, now if isinstance(now, _dt.datetime) else None)
+        newest = followed.newest
         if not newest:
             return False, "no pack in any folder this time: the packs read before stay"
         mark = packs_mark(newest)
@@ -274,12 +367,17 @@ class BlishPacksSource(ReferenceSource):
             if _count(mark) < _count(entry.upstream_version):
                 return True, f"a pack left his Blish folders: {entry.upstream_version} -> {mark}"
             return True, f"a pack's date changed: {entry.upstream_version} -> {mark}"
+        if followed.words:
+            # A list held back (block 46, (b)): every pack read before stays - said as it is.
+            return False, followed.words
         return False, f"no pack changed ({mark})"
 
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         from .packs import read_packs, the_packs
 
-        newest, listed = packs_and_lists(settings)
+        followed = following(settings)
+        note_the_lists(settings, followed)
+        newest = followed.newest
         copied = copy_in(settings, newest)
         folder = packs_folder(settings.reference.directory)
         here = the_packs(folder)
@@ -294,9 +392,10 @@ class BlishPacksSource(ReferenceSource):
         packs, _ = read_packs(paths, with_points=False)
         said = {"what": PACKS_WHAT, "read_at": _utc().isoformat(), "folder": str(folder),
                 "copied in this time": copied, "taken out this time": leaving,
-                # The packs the joined lists of his Blish folders name - every PC he plays on - or null before any
-                # list: a read of exactly these, each read whole, is his packs as they are (``validate``).
-                "his Blish folders list": sorted(listed) if listed is not None else None,
+                # The packs the joined lists of his Blish folders name - every PC he plays on - when this read follows
+                # them; null before any list, and while a list is held back (block 46, (b)): a read of exactly these,
+                # each read whole, is his packs as they are (``validate``).
+                "his Blish folders list": sorted(followed.listed) if followed.follows else None,
                 "seconds": round(time.monotonic() - started, 1),
                 "packs": [{"name": p.name, "bytes": p.bytes, **p.counts(), "problems": p.problems[:20]}
                           for p in packs],
@@ -678,6 +777,7 @@ class RoutesSource(ReferenceSource):
         shutil.rmtree(nxt, ignore_errors=True)
 
 
-__all__ = ["BlishPacksSource", "RoutesSource", "blish_folders", "nas_marker_folders", "packs_and_lists", "newest_packs",
-           "packs_mark", "held_by_blish", "take_out", "copy_in", "his_rows", "his_saved_trails", "trails_mark",
+__all__ = ["BlishPacksSource", "RoutesSource", "blish_folders", "nas_marker_folders", "the_lists", "held_by_blish",
+           "Following", "following", "note_the_lists", "NO_PACKS_LISTED", "MANY_LEFT_AT_ONCE", "LIST_STANDS_S",
+           "newest_packs", "packs_mark", "take_out", "copy_in", "his_rows", "his_saved_trails", "trails_mark",
            "build_networks", "map_file"]
