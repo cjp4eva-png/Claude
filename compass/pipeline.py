@@ -187,6 +187,12 @@ class ReferenceSource(ABC):
     #: ``builder_version``, and there is a test that says so - it is how the next
     #: built dataset avoids the trap correction 9's legendary list fell into.
     builds_from_local_data: bool = False
+    #: The datasets this one reads while it is made: when both are due in one pass, they are refreshed FIRST
+    #: (``ReferenceStore.what_is_due``).  Block 44, section 1(c) (his 274; the block-43 check's Finding 9): the
+    #: rotations read the game's legends list for a revenant's bar, and a pass took the web sources before the
+    #: game's datasets - the ten revenant builds said "the game's legends list is not read on this PC yet" for an
+    #: hour after the install.
+    reads_first: tuple[str, ...] = ()
 
     @abstractmethod
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
@@ -538,7 +544,28 @@ class ReferenceStore:
                     looked = True
         if looked:
             self._save()
-        return due
+        return self.read_first_order(due)
+
+    def read_first_order(self, due: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """The due sources in registration order, except that a dataset another due one reads while it is made
+        (its ``reads_first``) comes before it (block 44, section 1(c)): the game's legends list before the
+        rotations' builds."""
+        names = [name for name, _ in due]
+        ordered: list[str] = []
+
+        def place(name: str, seen: tuple[str, ...] = ()) -> None:
+            if name in ordered or name in seen:
+                return
+            source = self.sources.get(name)
+            for first in getattr(source, "reads_first", ()) or ():
+                if first in names:
+                    place(first, seen + (name,))
+            ordered.append(name)
+
+        for name in names:
+            place(name)
+        why = dict(due)
+        return [(name, why[name]) for name in ordered]
 
     def decide(self, name: str, now: _dt.datetime | None = None) -> tuple[bool, str, bool]:
         """As ``is_due``, and whether the upstream was consulted to say so.

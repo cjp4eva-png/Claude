@@ -201,6 +201,10 @@ class SnowCrowsRotationsSource(ReferenceSource):
     refresh_on_game_build = True
     is_due_looks_upstream = False
     builder_version = build_module.MADE_BY
+    #: A revenant's two legends are read with the game's legends list: when both are due, the list is read first
+    #: (block 44, section 1(c); his 274) - the first pass after an install read the builds before it and left the
+    #: ten revenant builds "not read on this PC yet" for an hour.
+    reads_first = ("api-legends",)
     #: EVERY build of every character's pick list is read at a game update (block 43, section 3; his 241: "how would
     #: this work when I'm on my laptop"), so no pick ever says "not read yet" on any PC and nothing has to travel - a
     #: pick made on CHINO-DESKTOP never reaches this PC's pass.  False: rotation 1's set (the likeliest of each list,
