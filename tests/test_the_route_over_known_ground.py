@@ -160,6 +160,20 @@ class TheCheapestInSecondsTests(unittest.TestCase):
         back = find_way(network, (0.0, 300.0, 5.0), (0.0, 0.0, 5.0), to="t")
         self.assertEqual(["air"], kinds(back), "a zipline runs one way: back, the straight line")
 
+    def test_standing_on_the_target_he_is_there_and_the_way_has_no_leg(self) -> None:
+        # Block 45, 1(c) (his 284): within 3 m of the target the way has no leg and its line says "you are there" -
+        # the in-game overlay draws nothing.  The check of block 44 (T49) saw "the way: 0 m, about 0 s - " there.
+        way = self.way(998.0, to=(1000.0, 0.0, None))
+        self.assertEqual([], way.legs)
+        said = way_for_the_feed(way, (998.0, 0.0, 5.0))
+        self.assertEqual({"to": "Made Waypoint", "seconds": 0, "metres": 0, "legs": [], "near": None}, said)
+        self.assertEqual("you are there", way_words(said))
+        self.assertEqual(["foot"], kinds(self.way(996.0, to=(1000.0, 0.0, None))), "4 m away: a way of one leg")
+        # In three dimensions where both heights are known: 2 m across, but 10 m above it, he is not there yet.
+        self.assertTrue(route.arrived((998.0, 0.0, 6.0), (1000.0, 0.0, 5.0)))
+        self.assertFalse(route.arrived((998.0, 0.0, 15.0), (1000.0, 0.0, 5.0)))
+        self.assertTrue(find_way(self.network, (998.0, 0.0, 15.0), (1000.0, 0.0, 5.0), to="t").legs)
+
     def test_the_time_per_question(self) -> None:
         started = time.perf_counter()
         for x in range(0, 1000, 50):
@@ -382,6 +396,14 @@ class TheFeedCarriesTheWayTests(unittest.TestCase):
         self.assertEqual(3, feed.ways_worked_out)
         self.assertEqual(["mount"], [leg["kind"] for leg in mounted["way"]["legs"]])
         self.assertEqual("Roller Beetle", mounted["way"]["legs"][0]["mount"])
+        # Block 45, 1(c): 7 m from the waypoint, then 2 m - under the 10 m of a new work-out, but arriving within 3 m
+        # is worked out at once: the way of no leg, "to" the target; and walking off it again, a leg again.
+        near = keep(along(across - 7.0))
+        self.assertEqual(["foot"], [leg["kind"] for leg in near["way"]["legs"]])
+        there = keep(along(across - 2.0))
+        self.assertEqual({"to": "Homestead Waypoint", "seconds": 0, "metres": 0, "legs": [], "near": None},
+                         there["way"])
+        self.assertEqual(["foot"], [leg["kind"] for leg in keep(along(across - 6.0))["way"]["legs"]])
         map_file(Path(window.settings.reference.directory), 1558).unlink()
         self.assertIsNone(keep(here)["way"], "no network on the target's map: null, the straight line stays")
 

@@ -101,6 +101,12 @@ class TheWayLineTests(unittest.TestCase):
         self.assertIsNone(screen.way_line(None))
         self.assertIsNone(screen.way_line({"way": None, "note": ""}))
 
+    def test_standing_on_the_target_the_line_says_you_are_there(self) -> None:
+        # Block 45, 1(c) (his 284): the feed's way of no leg - the check of block 44 saw "the way: 0 m, about 0 s - ".
+        there = {"to": "Harvest Den Waypoint", "seconds": 0, "metres": 0, "legs": [], "near": None}
+        line = screen.way_line({"way": there, "note": ""})
+        self.assertEqual(("you are there", "Harvest Den Waypoint"), (line["words"], line["to"]))
+
     def test_the_panel_draws_it_under_the_maps_name_and_the_light_read_moves_it(self) -> None:
         js = (WEB / "map.js").read_text(encoding="utf-8")
         self.assertIn('if (you && "way" in you) wayLine(you.way);', js)

@@ -78,6 +78,10 @@ NEAR_STRETCH_M = 300.0
 MOVED_M = 10.0
 #: A waypoint is his once a position of his lies within this of it (compass.routes.network.HIS_WAYPOINT_M).
 HIS_WAYPOINT_M = 30.0
+#: Standing this near the target he is there (block 45, section 1(c); his 284): the way has no leg, and its line says
+#: so - the in-game overlay draws nothing then (overlay 6 writes the same words).
+ARRIVED_M = 3.0
+YOU_ARE_THERE = "you are there"
 
 
 def speed_of(mount: int | None) -> float:
@@ -300,6 +304,15 @@ def off_the_known_ground(network: Network, place: tuple[float, float, float | No
     return not _ends(network, x, z, y, TO_TARGET_M)
 
 
+def arrived(here: tuple[float, float, float | None], target: tuple[float, float, float | None]) -> bool:
+    """Whether he stands on the target: within 3 m of it - in three dimensions where both heights are known (on a
+    roof 10 m above a waypoint he is not there yet)."""
+    across = math.hypot(target[0] - here[0], target[1] - here[1])
+    if here[2] is None or target[2] is None:
+        return across <= ARRIVED_M
+    return math.hypot(across, target[2] - here[2]) <= ARRIVED_M
+
+
 def his_waypoints(network: Network, *, every: bool = False,
                   near_him: Callable[[float, float], bool] | None = None) -> list[dict[str, Any]]:
     """The map's waypoints that are his: reached by his positions when the network was built, or since (the
@@ -322,6 +335,10 @@ def find_way(network: Network, here: tuple[float, float, float] | None, target: 
     import time
 
     started = time.perf_counter()
+    if not another_map and here is not None and arrived(here, target):
+        # He stands on it (block 45, section 1(c); his 284): a way of no leg - its line says "you are there", and the
+        # in-game overlay draws nothing.
+        return Way(to=to, legs=[], searched_s=time.perf_counter() - started)
     speed = speed_of(mount)
     tx, tz, ty = target
     # The target's end: from any node within 60 m, or the nearest of each big piece, an air leg (weighed double).
@@ -482,6 +499,9 @@ def way_words(way: Mapping[str, Any] | None) -> str:
     word for word: the Command Center's map box says the same sentence under the Next line)."""
     if not way:
         return ""
+    if not way.get("legs"):
+        # A way of no leg: he stands on the target (block 45, section 1(c)).
+        return YOU_ARE_THERE
     seconds = max(0, int(way.get("seconds") or 0))
     about = f"about {seconds} s" if seconds < 60 else f"about {whole(seconds / 60.0)} min"
     return (f"the way: {int(way.get('metres') or 0)} m, {about} - "
@@ -490,5 +510,6 @@ def way_words(way: Mapping[str, Any] | None) -> str:
 
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
            "TELEPORT_SAVES_S", "AIR_WEIGHT", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
-           "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "speed_of", "Network", "Networks", "Leg", "Way",
-           "find_way", "his_waypoints", "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "way_words"]
+           "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "speed_of",
+           "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints", "off_the_known_ground",
+           "way_for_the_feed", "whole", "leg_words", "way_words"]

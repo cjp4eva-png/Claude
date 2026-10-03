@@ -1277,8 +1277,8 @@ class Feed:
         stretch each second.  None where the target's map has no walked network."""
         from .everywhere import NO_ROUTES_HERE, TARGET_OFF_THE_KNOWN_GROUND
         from .overlay_places import APPOINTMENT
-        from .route import (HIS_WAYPOINT_M, MOVED_M, Networks, find_way, his_waypoints, off_the_known_ground,
-                            way_for_the_feed)
+        from .route import (HIS_WAYPOINT_M, MOVED_M, Networks, arrived, find_way, his_waypoints,
+                            off_the_known_ground, way_for_the_feed)
 
         self._way_note = ""
         if not needle or needle.get("map_id") is None:
@@ -1308,12 +1308,19 @@ class Feed:
         # From another map the way does not hang on where he stands: it begins with the teleport.
         moved = same and (here is None or kept is None or kept[2] is None
                           or math.hypot(here[0] - kept[2][0], here[1] - kept[2][1]) >= MOVED_M)
+        # ...and arriving within 3 m of the target, or leaving it, is worked out at once, however few metres it took
+        # (block 45, section 1(c): "you are there").
+        there = same and here is not None and arrived(here, target)
+        if kept is not None and kept[3] is not None and there != (not kept[3].legs):
+            moved = True
         if kept is None or kept[0] != key or kept[1] is not network or moved:
             mine = his_waypoints(network, every=every, near_him=lambda wx, wz: self.ground_reading.any_within(
                 target_map, wx, wz, HIS_WAYPOINT_M))
             way = find_way(network, here if same else None, target, to=name, mount=mount, waypoints=mine,
                            another_map=not same)
-            note = TARGET_OFF_THE_KNOWN_GROUND if way is not None and off_the_known_ground(network, target) else ""
+            # Standing on it, there is no last stretch to speak of.
+            note = TARGET_OFF_THE_KNOWN_GROUND if way is not None and way.legs \
+                and off_the_known_ground(network, target) else ""
             kept = self._way_kept = (key, network, here, way, note)
             self.ways_worked_out = getattr(self, "ways_worked_out", 0) + 1
         way = kept[3]
