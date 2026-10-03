@@ -460,8 +460,8 @@ class RoutesSource(ReferenceSource):
     refresh_on_game_build = True
     builds_from_local_data = True
     #: 1: block 44's network (section 2(c)); 2: block 45's - every step of his rows at a walking pace, mount 0 too
-    #: (section 1(e)).
-    builder_version = 2
+    #: (section 1(e)); 3: the dashed hops between pieces (section 1(g)).
+    builder_version = 3
     #: The packs read first when both are due in a pass (block 44, section 1(c)'s rule).
     reads_first = (PACKS_SOURCE,)
     is_due_looks_upstream = True

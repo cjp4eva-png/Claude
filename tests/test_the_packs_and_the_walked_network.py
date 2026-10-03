@@ -209,6 +209,48 @@ class TheNetworkTests(unittest.TestCase):
         self.assertEqual(0, len(walking_lines(fly)), "20 m a second is not walking")
         self.assertEqual(0, len(walking_lines(climb)), "5 m a second up is not walking")
 
+    def test_two_pieces_within_50_m_get_a_dashed_hop_and_his_saved_trails_never(self) -> None:
+        # Block 45, 1(g) (his 292's 4): Hot Springs and Journeykin Outpost lie on a piece his ground never reaches.
+        near = build_map(1, ground=[[(float(x), 0.0, 0.0) for x in range(0, 101)],
+                                    [(float(x), 0.0, 30.0) for x in range(0, 101)]])
+        self.assertEqual(2, near.counts["pieces"])
+        self.assertGreaterEqual(near.counts["hops"], 1)
+        self.assertEqual(near.counts["hops"], len(near.hops))
+        for a, b, metres in near.hops:
+            self.assertNotEqual(near.pieces[a], near.pieces[b], "a hop joins two pieces, never one to itself")
+            self.assertAlmostEqual(30.0, metres, delta=0.5, msg="the nearest pair")
+        far = build_map(1, ground=[[(float(x), 0.0, 0.0) for x in range(0, 101)],
+                                   [(float(x), 0.0, 60.0) for x in range(0, 101)]])
+        self.assertEqual(0, far.counts["hops"], "60 m apart: no hop")
+        high = build_map(1, ground=[[(float(x), 0.0, 0.0) for x in range(0, 101)],
+                                    [(float(x), 45.0, 30.0) for x in range(0, 101)]])
+        self.assertEqual(0, high.counts["hops"], "30 m across and 45 m up: 54 m in three dimensions, no hop")
+        saved = build_map(1, ground=[[(float(x), 0.0, 0.0) for x in range(0, 101)]],
+                          saved=[{"id": "t", "name": "firefly", "points": [[0.0, 20.0, 0.0], [100.0, 20.0, 0.0]]}])
+        self.assertEqual(2, saved.counts["pieces"])
+        self.assertEqual(0, saved.counts["hops"], "his saved trails never hop (his 268)")
+
+    def test_the_hops_travel_in_the_file_and_a_file_of_block_44_has_none(self) -> None:
+        built = build_map(1, ground=[[(float(x), 0.0, 0.0) for x in range(0, 101)],
+                                     [(float(x), 0.0, 30.0) for x in range(0, 101)]])
+        decoded = decode(encode(built))
+        self.assertEqual([(a, b, round(m, 1)) for a, b, m in built.hops], decoded.hops)
+        self.assertEqual(len(built.hops), decoded.meta["hops"])
+        # A file written before the hops: no "hops" in its meta, nothing after the links - read as before, no hop.
+        none = build_map(1, ground=[[(float(x), 0.0, 0.0) for x in range(0, 101)]])
+        data = decode_raw = encode(none)
+        import zlib
+
+        body = zlib.decompress(data[4:])
+        (length,) = struct.unpack_from("<I", body, 0)
+        meta = json.loads(body[4:4 + length].decode("utf-8"))
+        meta.pop("hops")
+        raw = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+        older = b"CWN1" + zlib.compress(struct.pack("<I", len(raw)) + raw + body[4 + length:], 9)
+        self.assertNotEqual(decode_raw, older)
+        self.assertEqual([], decode(older).hops)
+        self.assertEqual(len(none.xs), len(decode(older).xs))
+
     def test_since_the_mount_is_recorded_gliding_and_falling_are_not_walking_either(self) -> None:
         # Block 45, 1(e) (his 288; the check of block 44, T23): the game says mount 0 while he glides or falls - 1,924
         # such steps had joined the walked ground.  The same pace as the older rows: 10 m a second, 2 up or down.

@@ -180,6 +180,22 @@ class TheCheapestInSecondsTests(unittest.TestCase):
         self.assertEqual(("", "Raptor"), (way.legs[0].swap, way.legs[1].swap))
         self.assertLessEqual(abs(way.legs[1].points[0][0] - 600.0), route.SWAP_AT_M)
 
+    def test_a_dashed_hop_between_two_pieces_in_the_middle_of_a_way(self) -> None:
+        # Block 45, 1(g) (his 292's 4): two trails, two pieces 35 m apart where they pass; he 302 m from the second,
+        # out of every reach of the two ends - block 44 sent the straight line, 801 m in the air.
+        network = a_network(self.root, ground=[a_line(0, 400), a_line(300, 800, z=35.0)], waypoints=())
+        self.assertGreaterEqual(network.hops, 1)
+        way = find_way(network, (0.0, 0.0, 5.0), (800.0, 35.0, 5.0), to="t")
+        self.assertEqual(["foot", "air", "foot"], kinds(way))
+        hop = way.legs[1]
+        self.assertEqual(2, len(hop.points), "the hop's two ends")
+        self.assertAlmostEqual(35.0, hop.metres, delta=0.5)
+        self.assertAlmostEqual(hop.metres / FOOT_MPS, hop.seconds, delta=0.01, msg="said at the foot speed")
+        self.assertLess(way.legs[0].metres + way.legs[2].metres, 870.0, "across where they pass, never round about")
+        # Where the ground leads there itself, no hop: the way along the first trail.
+        along = find_way(network, (0.0, 0.0, 5.0), (390.0, 0.0, 5.0), to="t")
+        self.assertEqual(["foot"], kinds(along))
+
     def test_a_zipline_at_its_kinds_speed(self) -> None:
         network = a_network(self.root, ground=[a_line(0, 100), a_line(0, 100, z=300.0)], waypoints=(),
                             links=[("zipline", False, [(100.0, 5.0, 0.0), (100.0, 5.0, 300.0)])])

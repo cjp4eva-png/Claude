@@ -21,12 +21,15 @@ Built by the refresh job after the packs are read, one compact file a map, ``ref
   within 3 m, so every arrival is within it; the route facts' part 2.4);
 * HIS SAVED TRAILS (his 268: "my manual tracks don't need to be joined to anything"): pieces of their own, never
   joined - his points every metre, on his positions' heights where he walked near them;
-* THE MOUNT MARKERS kept as "swap to <mount> here" points with their place (his 266: a look, never a filter).
+* THE MOUNT MARKERS kept as "swap to <mount> here" points with their place (his 266: a look, never a filter);
+* THE HOPS (block 45, section 1(g); his 292's 4): a dashed hop of up to 50 m between two pieces of the known ground,
+  for the middle of a way - the nearest pair of their nodes in each 50 m square where they come that near; his saved
+  trails never hop.
 
 THE FILE: ``CWN1`` then zlib of: the meta as JSON (the waypoints, the markers, his saved trails, the counts) and the
 arrays - the nodes' places to the decimetre (each the difference from the one before), their kinds and pieces, the
-walked edges and the links.  Read by :mod:`compass.route` on the PC he plays on, from its copy of the reference
-mirror.
+walked edges and the links, and last the hops (an older reader stops before them).  Read by :mod:`compass.route` on
+the PC he plays on, from its copy of the reference mirror.
 """
 
 from __future__ import annotations
@@ -64,6 +67,14 @@ HIS_WAYPOINT_M = 30.0
 #: The ground height of a point from his positions: within 5 m, else 10 m (block 43's reading, compass.maps.ground).
 NEAR_M = (5.0, 10.0)
 
+#: A dashed HOP between two pieces of the known ground, for the middle of a way (block 45, section 1(g); his 292's
+#: 4): up to 50 m in three dimensions, between the nearest nodes of two pieces - one hop for each two pieces in each
+#: 50 m square; never into or out of his saved trails (his 268).  Found from one node of each piece in each 10 m
+#: square, the nearest pair then looked for among the two squares' nodes.
+HOP_M = 50.0
+HOP_SQUARE_M = 10.0
+HOP_REGION_M = 50.0
+
 #: A node's kind, as bits: what made it.
 PACK, TRACK, SAVED, WAYPOINT, LINK = 1, 2, 4, 8, 16
 #: A link's kind, by number in the file.
@@ -90,6 +101,8 @@ class Built:
     markers: list[list[Any]] = field(default_factory=list)
     saved: list[dict[str, Any]] = field(default_factory=list)
     pieces: list[int] = field(default_factory=list)
+    #: The dashed hops between pieces (block 45, section 1(g)): (node, node, metres).
+    hops: list[tuple[int, int, float]] = field(default_factory=list)
     counts: dict[str, Any] = field(default_factory=dict)
 
 
@@ -247,6 +260,66 @@ class Builder:
         return piece
 
 
+def hops(built: Built) -> list[tuple[int, int, float]]:
+    """The dashed hops between the pieces of a built map (block 45, section 1(g)): for each two pieces that come within
+    50 m of each other, in each 50 m square where they do, the nearest pair of their nodes - found from one node of
+    each piece in each 10 m square, then looked for among the two squares' nodes.  His saved trails, and a node with
+    no height, never hop.  A 50 m square whose neighbourhood holds one piece is passed over at once."""
+    xs, ys, zs, kinds, pieces = built.xs, built.ys, built.zs, built.kinds, built.pieces
+    squares: dict[tuple[int, int], dict[int, list[int]]] = {}
+    regions: dict[tuple[int, int], set[int]] = {}
+    for i in range(len(xs)):
+        if kinds[i] & SAVED or ys[i] != ys[i]:
+            continue
+        squares.setdefault((math.floor(xs[i] / HOP_SQUARE_M), math.floor(zs[i] / HOP_SQUARE_M)), {}) \
+            .setdefault(pieces[i], []).append(i)
+        regions.setdefault((math.floor(xs[i] / HOP_REGION_M), math.floor(zs[i] / HOP_REGION_M)), set()).add(pieces[i])
+    reach = int(math.ceil(HOP_M / HOP_SQUARE_M))
+    #: One node of a square may lie up to a square's diagonal from the nearest pair: look a little further first.
+    first_look = HOP_M + 2 * HOP_SQUARE_M * math.sqrt(2)
+    per_square = int(HOP_REGION_M / HOP_SQUARE_M)
+    best: dict[tuple[int, int, int, int], tuple[float, tuple[int, int], tuple[int, int]]] = {}
+    for (cx, cz), here in squares.items():
+        rx, rz = cx // per_square, cz // per_square
+        around: set[int] = set()
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                around |= regions.get((rx + dx, rz + dz), set())
+        if len(around) < 2:
+            continue
+        for dx in range(-reach, reach + 1):
+            for dz in range(-reach, reach + 1):
+                there = squares.get((cx + dx, cz + dz))
+                if there is None:
+                    continue
+                for pa, a_nodes in here.items():
+                    a = a_nodes[0]
+                    for pb, b_nodes in there.items():
+                        if pa >= pb:
+                            continue
+                        b = b_nodes[0]
+                        far = math.sqrt((xs[a] - xs[b]) ** 2 + (zs[a] - zs[b]) ** 2 + (ys[a] - ys[b]) ** 2)
+                        if far > first_look:
+                            continue
+                        key = (pa, pb, rx, rz)
+                        held = best.get(key)
+                        if held is None or far < held[0]:
+                            best[key] = (far, (cx, cz), (cx + dx, cz + dz))
+    found: list[tuple[int, int, float]] = []
+    seen: set[tuple[int, int]] = set()
+    for (pa, pb, _, _), (_, here, there) in sorted(best.items()):
+        nearest = None
+        for a in squares[here][pa]:
+            for b in squares[there][pb]:
+                far = math.sqrt((xs[a] - xs[b]) ** 2 + (zs[a] - zs[b]) ** 2 + (ys[a] - ys[b]) ** 2)
+                if nearest is None or far < nearest[0]:
+                    nearest = (far, a, b)
+        if nearest is not None and nearest[0] <= HOP_M and (nearest[1], nearest[2]) not in seen:
+            seen.add((nearest[1], nearest[2]))
+            found.append((nearest[1], nearest[2], round(nearest[0], 1)))
+    return found
+
+
 # ---------------------------------------------------------------- his positions --
 
 def walking_lines(rows: Sequence[tuple[str, float, float, float, float, Any]]) -> list[list[tuple[float, float, float]]]:
@@ -399,6 +472,8 @@ def build_map(map_id: int, *, name: str = "", ground: Iterable[Sequence[Sequence
         seen.add(key)
         built.markers.append([round(float(x), 2), round(float(z), 2), round(float(y), 2), str(mount)])
     pieces = builder.pieces()
+    # The dashed hops between the pieces (block 45, section 1(g)): the route may use one in the middle of a way.
+    built.hops = hops(built)
     sizes: dict[int, int] = {}
     for p in pieces:
         sizes[p] = sizes.get(p, 0) + 1
@@ -410,7 +485,7 @@ def build_map(map_id: int, *, name: str = "", ground: Iterable[Sequence[Sequence
                     "nodes of the packs": sum(1 for k in built.kinds if k & PACK),
                     "nodes of his track": track_nodes, "nodes of both": both,
                     "waypoints": len(built.waypoints), "his waypoints": sum(1 for w in built.waypoints if w["his"]),
-                    "markers": len(built.markers), "saved trails": len(built.saved)}
+                    "markers": len(built.markers), "saved trails": len(built.saved), "hops": len(built.hops)}
     return built
 
 
@@ -451,11 +526,12 @@ def _bytes(values: array) -> bytes:
 
 def encode(built: Built) -> bytes:
     """The compact file: ``CWN1`` + zlib(the meta's length, the meta as JSON, then the arrays - the places to the
-    decimetre as differences, the kinds, the pieces, the walked edges as differences, the links)."""
+    decimetre as differences, the kinds, the pieces, the walked edges as differences, the links - and last the hops
+    (block 45, section 1(g)), after everything an older reader takes: an older window reads the file as before)."""
     edges = sorted(built.edges)
     meta = {"format": FORMAT_VERSION, "map_id": built.map_id, "name": built.name, "nodes": len(built.xs),
-            "edges": len(edges), "links": len(built.links), "waypoints": built.waypoints, "markers": built.markers,
-            "saved": built.saved, "counts": built.counts}
+            "edges": len(edges), "links": len(built.links), "hops": len(built.hops), "waypoints": built.waypoints,
+            "markers": built.markers, "saved": built.saved, "counts": built.counts}
     raw = json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     first = array("i")
     previous = 0
@@ -469,14 +545,17 @@ def encode(built: Built) -> bytes:
              _bytes(array("I", (link[0] for link in built.links))), _bytes(array("I", (link[1] for link in built.links))),
              _bytes(array("B", (link[2] for link in built.links))),
              _bytes(array("B", (1 if link[4] else 0 for link in built.links))),
-             _bytes(array("i", (int(round(link[3] * 10)) for link in built.links)))]
+             _bytes(array("i", (int(round(link[3] * 10)) for link in built.links))),
+             _bytes(array("I", (hop[0] for hop in built.hops))), _bytes(array("I", (hop[1] for hop in built.hops))),
+             _bytes(array("i", (int(round(hop[2] * 10)) for hop in built.hops)))]
     return MAGIC + zlib.compress(b"".join(parts), 9)
 
 
 @dataclass
 class Decoded:
     """A network as its file holds it: the places in metres (a height no one knows: nan), each node's kind and piece,
-    the walked edges (a, b), the links (from, to, kind number, both ways, metres)."""
+    the walked edges (a, b), the links (from, to, kind number, both ways, metres), the hops (node, node, metres; none
+    in a file built before block 45)."""
 
     meta: dict[str, Any]
     xs: list[float]
@@ -486,6 +565,7 @@ class Decoded:
     pieces: array
     edges: list[tuple[int, int]]
     links: list[tuple[int, int, int, bool, float]]
+    hops: list[tuple[int, int, float]] = field(default_factory=list)
 
 
 def decode(data: bytes) -> Decoded:
@@ -518,7 +598,10 @@ def decode(data: bytes) -> Decoded:
     edges = [(a, a + d) for a, d in zip(first, second)]
     link_a, link_b, link_kind, link_both, link_dm = take("I", k), take("I", k), take("B", k), take("B", k), take("i", k)
     links = [(link_a[i], link_b[i], link_kind[i], bool(link_both[i]), link_dm[i] / 10.0) for i in range(k)]
-    return Decoded(meta, xs, zs, ys, kinds, pieces, edges, links)
+    h = int(meta.get("hops") or 0)
+    hop_a, hop_b, hop_dm = take("I", h), take("I", h), take("i", h)
+    hops_read = [(hop_a[i], hop_b[i], hop_dm[i] / 10.0) for i in range(h)]
+    return Decoded(meta, xs, zs, ys, kinds, pieces, edges, links, hops_read)
 
 
 def write(path: Path, built: Built) -> int:
@@ -530,7 +613,7 @@ def write(path: Path, built: Built) -> int:
     return len(data)
 
 
-__all__ = ["CELL_M", "LEVEL_M", "JOIN_DH_M", "MAX_STEP_M", "ROW_GAP_S", "ROW_STEP_M", "WALKING_MPS",
+__all__ = ["CELL_M", "LEVEL_M", "JOIN_DH_M", "MAX_STEP_M", "ROW_GAP_S", "ROW_STEP_M", "WALKING_MPS", "HOP_M", "hops",
            "WALKING_CLIMB_MPS", "WAYPOINT_JOIN_M", "WAYPOINT_JOIN_DH_M", "HIS_WAYPOINT_M", "PACK", "TRACK", "SAVED",
            "WAYPOINT", "LINK", "LINK_NUMBERS", "LINK_NAMES", "Built", "Builder", "HisRows", "walking_lines",
            "build_map", "encode", "decode", "write", "Decoded", "MAGIC", "FORMAT_VERSION", "NO_HEIGHT_DM"]

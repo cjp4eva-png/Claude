@@ -23,9 +23,11 @@ out the zip lines, waypoints, etc"):
   facts' prototype found the search cut corners through it otherwise).  From him: to any node within 30 m, or to the
   nearest node of every big piece (100 nodes or more) within 300 m - standing on a small piece, the dashed first
   stretch goes to the nearest known ground (his 268 (a)); to the target: from any node within 60 m, or the nearest
-  of each big piece within 300 m.  The straight line from him to the target only where no way over the known ground
-  exists (he or the target off every piece, or their pieces never come within reach): the known ground, where it
-  leads there, is always the way (his 264: "never plates pretending to be ground").
+  of each big piece within 300 m.  In the middle of a way, A DASHED HOP of up to 50 m between two pieces of the known
+  ground (block 45, section 1(g); his 292's 4), weighed the same, so it is taken only where it makes the way shorter
+  in time.  The straight line from him to the target only where no way over the known ground exists (he or the
+  target off every piece, or their pieces never come within reach): the known ground, where it leads there, is
+  always the way (his 264: "never plates pretending to be ground").
 
 THE FEED'S WAY (the shape shared word for word with the add-on's overlay 5): ``way_for_the_feed`` - the legs in travel
 order, each cut to its points within 300 m of him (an air leg keeps its two ends; a leg on another map, none), "near"
@@ -65,6 +67,10 @@ TELEPORT_OTHER_MAP_S = 17.0
 TELEPORT_SAVES_S = 30.0
 #: An air leg weighs double in the search (said at the foot speed).
 AIR_WEIGHT = 2.0
+#: A dashed hop between two pieces in the middle of a way (block 45, section 1(g); compass.routes.network.hops): an
+#: air leg like the two ends' - said at the foot speed, weighed double in the search, so it is taken only where it
+#: makes the way shorter in time.  Its kind in a node's neighbours, beside the walked ground (0) and the links.
+HOP_KIND = -1
 #: Where the air legs may land: any node this near him / the target, or the nearest node of a big piece this near.
 FROM_HIM_M = 30.0
 TO_TARGET_M = 60.0
@@ -121,6 +127,11 @@ class Network:
             self.adjacency[a].append((b, metres, kind))
             if both:
                 self.adjacency[b].append((a, metres, kind))
+        # The dashed hops between pieces (block 45, section 1(g)), both ways.
+        self.hops = len(decoded.hops)
+        for a, b, metres in decoded.hops:
+            self.adjacency[a].append((b, metres, HOP_KIND))
+            self.adjacency[b].append((a, metres, HOP_KIND))
         self.cells: dict[tuple[int, int], list[int]] = {}
         for i in range(n):
             self.cells.setdefault((math.floor(xs[i] / self.CELL), math.floor(zs[i] / self.CELL)), []).append(i)
@@ -266,7 +277,12 @@ def _search(network: Network, starts: Sequence[tuple[int, float, Any]], goals: M
             if u in goals:
                 edges.append((_GOAL, goals[u][0], goals[u][1]))
             for v, metres, kind in adjacency[u]:
-                edges.append((v, metres / (speed if kind == 0 else LINK_MPS), kind))
+                if kind == 0:
+                    edges.append((v, metres / speed, kind))
+                elif kind == HOP_KIND:
+                    edges.append((v, metres / FOOT_MPS * AIR_WEIGHT, kind))
+                else:
+                    edges.append((v, metres / LINK_MPS, kind))
         for v, cost, kind in edges:
             nd = d + cost
             if nd < dist.get(v, math.inf):
@@ -451,6 +467,11 @@ def _legs(network: Network, found: tuple[float, list[int], dict[int, Any]], here
             continue
         p, q = network.place(a, hy), network.place(b, hy)
         metres = math.dist(p, q)
+        if kind == HOP_KIND:
+            # A dashed hop between two pieces (block 45, section 1(g)): an air leg of its two ends, at the foot speed.
+            legs.append(Leg("air", metres, metres / FOOT_MPS, [p, q], on_another_map=another_map))
+            marker_here = ""
+            continue
         last = legs[-1] if legs else None
         if kind == 0:
             leg_kind, seconds = walk_kind, metres / speed
@@ -556,7 +577,7 @@ def way_words(way: Mapping[str, Any] | None) -> str:
 
 
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
-           "TELEPORT_SAVES_S", "AIR_WEIGHT", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
+           "TELEPORT_SAVES_S", "AIR_WEIGHT", "HOP_KIND", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
            "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "FLYING_MOUNTS",
            "speed_of", "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints",
            "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "way_words"]
