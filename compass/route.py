@@ -626,11 +626,45 @@ def said_legs(legs: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any] | str
     return said
 
 
+#: THE SIXTH RULE OF THE WAY'S LINE - THE FOLD (block 46, (f); the block-45 report's Finding 5: Journeykin Outpost's
+#: line ran to twelve pieces): a piece whose whole metres are under this, between two pieces of one kind, is folded.
+FOLD_UNDER_M = 10
+
+
+def folded(said: Iterable[Mapping[str, Any] | str]) -> list[Mapping[str, Any] | str]:
+    """RULE 6, IN THE LINE'S WORDS ONLY (the feed's legs stay as they are: the game draws every hop): after rules 1 to 4
+    have made the pieces (``said_legs``), a piece whose whole metres are under 10 that stands BETWEEN two pieces of one
+    kind (and, on a mount, one mount) is folded into them: the three become one piece with their metres added; from
+    the start of the line, the first such piece each time, again until none is left; a piece under 10 m at the start or
+    at the end of the way, or between two pieces of different kinds, stays as it is; a teleport piece and a swap piece
+    are never folded and nothing folds across them; the line's seconds are the way's, unchanged."""
+    pieces = list(said)
+
+    def leg(item: Any) -> bool:
+        return not isinstance(item, str) and str(item.get("kind") or "foot") != "teleport"
+
+    def metres(item: Any) -> float:
+        return float(item.get("metres") or 0)
+
+    while True:
+        for i in range(1, len(pieces) - 1):
+            before, piece, after = pieces[i - 1], pieces[i], pieces[i + 1]
+            if not (leg(before) and leg(piece) and leg(after)) or whole(metres(piece)) >= FOLD_UNDER_M:
+                continue
+            if before["kind"] != after["kind"] or str(before.get("mount") or "") != str(after.get("mount") or ""):
+                continue
+            pieces[i - 1:i + 2] = [dict(before, metres=metres(before) + metres(piece) + metres(after))]
+            break
+        else:
+            return pieces
+
+
 def way_words(way: Mapping[str, Any] | None) -> str:
     """"the way: 323 m, about 50 s - 17 m in the air, then 305 m on foot" - the way's line, the add-on's words leg by
     leg (overlay 5's words.cpp way_line, word for word), its legs as ``said_legs`` says them: "... then 171 m on foot,
-    then swap to Griffon, then 1115 m on foot" (block 45, section 1(j); overlay 6 gives the add-on the same).
-    "you are there" for a way of no leg (section 1(c))."""
+    then swap to Griffon, then 1115 m on foot" (block 45, section 1(j); overlay 6 gives the add-on the same), and a
+    piece under 10 m between two of one kind folded into them (``folded``; block 46, (f); overlay 7 gives the add-on
+    the same).  "you are there" for a way of no leg (section 1(c))."""
     if not way:
         return ""
     if not way.get("legs"):
@@ -640,7 +674,7 @@ def way_words(way: Mapping[str, Any] | None) -> str:
     about = f"about {seconds} s" if seconds < 60 else f"about {whole(seconds / 60.0)} min"
     return (f"the way: {int(way.get('metres') or 0)} m, {about} - "
             + ", then ".join(item if isinstance(item, str) else leg_words(item)
-                               for item in said_legs(way.get("legs") or ())))
+                               for item in folded(said_legs(way.get("legs") or ()))))
 
 
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
@@ -648,4 +682,4 @@ __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS"
            "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "FLYING_MOUNTS",
            "OTHER_FLYER", "speed_of", "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints",
            "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "waypoint_name", "said_legs",
-           "way_words"]
+           "FOLD_UNDER_M", "folded", "way_words"]
