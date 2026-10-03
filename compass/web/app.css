@@ -489,7 +489,7 @@ dialog .err{color:var(--down);font-size:12px}
 /* Its room holds EVERY line the box has (block 45, section 1(b); his 283 and 285): the map's name, the way on two
    lines, "every waypoint here is yours", your position, the timed row, the pin and the trails - 296 px, where the
    room of 76 px showed two of them and cut the third in half.  Nothing scrolls and nothing is cut: a map with more
-   timed rows than one grows the box for them; the gauges below give up the space. */
+   timed rows than one grows the box for them; the column grew for the box, the gauges keep their height. */
 .rightcol > .panel.map .maplines{min-height:296px;overflow:visible}
 /* And the gauges take the rest of it, down to the foot of Do next. */
 .rightcol > .panel.gauges{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
