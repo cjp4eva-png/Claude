@@ -99,6 +99,35 @@ class TheCheapestInSecondsTests(unittest.TestCase):
                         waypoints=his_waypoints(network, every=True))
         self.assertEqual(["teleport"], kinds(jump))
 
+    def test_on_a_flying_mount_one_air_leg_straight_to_the_target_at_its_own_speed(self) -> None:
+        # Block 45, 1(f) (his 289): on the skyscale or the griffon the way is the dashed line in the game, never the
+        # ground - from 2 October's skyscale row block 44 sent "15 m in the air, then 291 m on Skyscale".
+        way = self.way(700.0, z=40.0, mount=8, to=(900.0, 0.0, 5.0), mine=())
+        self.assertEqual(["air"], kinds(way))
+        air = way.legs[0]
+        self.assertEqual([(700.0, 40.0, 5.0), (900.0, 0.0, 5.0)], air.points, "the two ends only")
+        self.assertAlmostEqual(math.hypot(200.0, 40.0), air.metres, delta=0.01)
+        self.assertAlmostEqual(math.hypot(200.0, 40.0) / speed_of(8), air.seconds, delta=0.01)
+        griffon = self.way(700.0, z=40.0, mount=2, to=(900.0, 0.0, 5.0), mine=())
+        self.assertEqual(["air"], kinds(griffon))
+        self.assertAlmostEqual(math.hypot(200.0, 40.0) / speed_of(2), griffon.seconds, delta=0.01)
+        # Its height too: from 60 m above the trail, the straight line down to the target.
+        high = find_way(self.network, (800.0, 0.0, 65.0), (900.0, 0.0, 5.0), to="t", mount=8)
+        self.assertEqual(["air"], kinds(high))
+        self.assertAlmostEqual(math.hypot(100.0, 60.0), high.metres, delta=0.01)
+
+    def test_a_flyers_teleport_as_for_every_way_then_one_air_leg(self) -> None:
+        far = self.way(0.0, mount=8, to=(990.0, 0.0, None))          # 990 m: 63 s on the skyscale; teleport 9 s + 10 m
+        self.assertEqual(["teleport", "air"], kinds(far))
+        self.assertEqual([(1000.0, 0.0, 5.0), (990.0, 0.0, 5.0)], far.legs[1].points)
+        near = self.way(600.0, mount=8, to=(990.0, 0.0, None))       # 390 m: 25 s - a teleport saves under 30 s
+        self.assertEqual(["air"], kinds(near))
+        other = find_way(self.network, None, (900.0, 0.0, None), to="t", mount=8, waypoints=self.mine,
+                         another_map=True)
+        self.assertEqual(["teleport", "air"], kinds(other))
+        self.assertEqual(TELEPORT_OTHER_MAP_S, other.legs[0].seconds)
+        self.assertAlmostEqual(100.0 / speed_of(8), other.legs[1].seconds, delta=0.01)
+
     def test_on_a_mount_at_its_own_speed_and_a_mount_without_a_row_at_the_foot_speed(self) -> None:
         way = self.way(700.0, mount=4)                          # the skimmer: 300 m in 14.3 s, no teleport
         self.assertEqual(["mount"], kinds(way))
@@ -220,9 +249,9 @@ class TheFeedsWayTests(unittest.TestCase):
 
     def test_a_mount_leg_names_its_mount_and_a_swap_its_marker(self) -> None:
         network = a_network(temp_root(), markers=[(600.0, 5.0, 0.0, "raptor")])
-        way = find_way(network, (500.0, 0.0, 5.0), (700.0, 0.0, None), to="t", mount=8)
+        way = find_way(network, (500.0, 0.0, 5.0), (700.0, 0.0, None), to="t", mount=6)
         said = way_for_the_feed(way, (500.0, 0.0, 5.0))
-        self.assertEqual([("mount", "Skyscale", None), ("mount", "Skyscale", "Raptor")],
+        self.assertEqual([("mount", "Roller Beetle", None), ("mount", "Roller Beetle", "Raptor")],
                          [(leg["kind"], leg["mount"], leg.get("swap")) for leg in said["legs"]])
 
     def test_an_air_leg_keeps_its_two_ends(self) -> None:

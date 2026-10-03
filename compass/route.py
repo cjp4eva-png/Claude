@@ -5,6 +5,8 @@ a marked place, his own target, a saved trail's nearest point): THE CHEAPEST IN 
 network (:mod:`compass.routes.network`), every kind a leg of its own costed in time (his 263: "why would we leave
 out the zip lines, waypoints, etc"):
 
+* ON A FLYING MOUNT (the griffon, the skyscale): ONE air leg, the straight line from him to the target at that mount's
+  own speed - never a ground route (block 45, section 1(f); his 289) - a teleport first only as for every way;
 * A FOOT OR MOUNT LEG along the known ground at HIS OWN SPEED for the mount he is on (the newest reading's mount):
   on foot 6.77 m/s, skyscale 15.64, skimmer 20.93, roller beetle 30.54, warclaw 16.38 - the steady stretches of his
   own positions (the route facts' part 2.2).  The raptor, springer, jackal, griffon, siege turtle and skiff have no
@@ -82,6 +84,10 @@ HIS_WAYPOINT_M = 30.0
 #: so - the in-game overlay draws nothing then (overlay 6 writes the same words).
 ARRIVED_M = 3.0
 YOU_ARE_THERE = "you are there"
+#: The mounts that fly - the griffon and the skyscale (Mumble's 2 and 8): on one of them the way is ONE air leg, the
+#: straight line from him to the target, at that mount's speed - never a ground route (block 45, section 1(f); his
+#: 289: the dashed line in the game).
+FLYING_MOUNTS = frozenset({2, 8})
 
 
 def speed_of(mount: int | None) -> float:
@@ -339,6 +345,9 @@ def find_way(network: Network, here: tuple[float, float, float] | None, target: 
         # He stands on it (block 45, section 1(c); his 284): a way of no leg - its line says "you are there", and the
         # in-game overlay draws nothing.
         return Way(to=to, legs=[], searched_s=time.perf_counter() - started)
+    if int(mount or 0) in FLYING_MOUNTS:
+        return _flying(network, here, target, to=to, mount=int(mount), waypoints=waypoints, another_map=another_map,
+                       started=started)
     speed = speed_of(mount)
     tx, tz, ty = target
     # The target's end: from any node within 60 m, or the nearest of each big piece, an air leg (weighed double).
@@ -373,6 +382,44 @@ def find_way(network: Network, here: tuple[float, float, float] | None, target: 
     way = Way(to=to, legs=chosen, searched_s=time.perf_counter() - started,
               without_teleport_s=sum(l.seconds for l in walk) if walk is not None and jump is not None else None)
     return way
+
+
+def _flying(network: Network, here: tuple[float, float, float] | None, target: tuple[float, float, float | None], *,
+            to: str, mount: int, waypoints: Sequence[Mapping[str, Any]], another_map: bool,
+            started: float) -> Way | None:
+    """On a flying mount (block 45, section 1(f); his 289): ONE air leg, the straight line from him to the target at
+    the mount's own speed - never the ground.  A teleport first only as for every way: from another map, or where it
+    saves 30 seconds or more (his 267) - then the one air leg from the waypoint."""
+    import time
+
+    fly = speed_of(mount)
+    tx, tz, ty = target
+
+    def air_to_it(start: tuple[float, float, float]) -> list[Leg]:
+        end = (tx, tz, ty if ty is not None else start[2])
+        metres = math.dist(start, end)
+        return [Leg("air", metres, metres / fly, [start, end], on_another_map=another_map)] \
+            if metres > ON_THE_GROUND_M else []
+
+    flown = None
+    if not another_map and here is not None:
+        flown = air_to_it((here[0], here[1], here[2] if here[2] is not None else (ty if ty is not None else 0.0)))
+    teleport_s = TELEPORT_OTHER_MAP_S if another_map else TELEPORT_S
+    jump = None
+    for wp in waypoints:
+        at = network.place(int(wp["node"]), here[2] if here is not None else None)
+        legs = [Leg("teleport", 0.0, teleport_s, waypoint=f"{wp.get('name')} {wp.get('link')}".strip(), waypoint_at=at,
+                    on_another_map=another_map)] + air_to_it(at)
+        if jump is None or sum(leg.seconds for leg in legs) < sum(leg.seconds for leg in jump):
+            jump = legs
+    chosen = flown
+    if jump is not None and (flown is None or sum(leg.seconds for leg in flown) - sum(leg.seconds for leg in jump)
+                             >= TELEPORT_SAVES_S):
+        chosen = jump
+    if chosen is None:
+        return None
+    return Way(to=to, legs=chosen, searched_s=time.perf_counter() - started,
+               without_teleport_s=sum(leg.seconds for leg in flown) if flown is not None and jump is not None else None)
 
 
 def _legs(network: Network, found: tuple[float, list[int], dict[int, Any]], here: Any, target: Any, speed: float,
@@ -510,6 +557,6 @@ def way_words(way: Mapping[str, Any] | None) -> str:
 
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
            "TELEPORT_SAVES_S", "AIR_WEIGHT", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
-           "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "speed_of",
-           "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints", "off_the_known_ground",
-           "way_for_the_feed", "whole", "leg_words", "way_words"]
+           "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "FLYING_MOUNTS",
+           "speed_of", "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints",
+           "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "way_words"]
