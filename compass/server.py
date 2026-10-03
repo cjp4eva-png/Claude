@@ -5213,12 +5213,15 @@ class AppState:
             payload["stamp"] = stamp
         return payload
 
-    def command_search(self, text: str) -> dict[str, Any]:
+    def command_search(self, text: str, *, now: _dt.datetime | None = None) -> dict[str, Any]:
         """What he can pin or add, from what the data already knows.
 
         Never a free-typed thing pretending to be one the API can see: an
         activity the API ticks has to be one of its own ids, and everything else
-        is plainly his own words.
+        is plainly his own words.  ``now``: the clock its "next at" and "on now"
+        are counted from - the PC's own when not given (block 44, section 1(f):
+        a test names its moment, outside a run, or it fails a quarter of an hour
+        every three hours).
         """
         wanted = str(text or "").strip().lower()
         if len(wanted) < 2:
@@ -5242,7 +5245,7 @@ class AppState:
 
         pairing = self._schedule_pairing(reference)
         metas, names_by_id = pairing["metas"], pairing["map_names"]
-        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
         theirs: list[tuple[str, str, str, str, Any]] = []
         paired: set[str] = set()
         # Named, not title-cased: "Tequatl the Sunless", not "Tequatl The

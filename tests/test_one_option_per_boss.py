@@ -267,7 +267,11 @@ class TheSearchOffersOneOptionTests(unittest.TestCase):
             _schedule_pairing=lambda where: {**AppState._schedule_pairing(where), "map_names": MAP_NAMES})
 
     def search(self, typed: str) -> list[dict]:
-        return AppState.command_search(self.app, typed)["matches"]
+        # The clock pinned OUTSIDE a run (block 44, section 1(f); the block-43 check's Finding 7): NOW is 22:50 UTC,
+        # ten minutes before the made schedule's 23:00 run (02:00 and every 3 hours, 15 minutes) - on the PC's own
+        # clock the Golem Mark II and Janthir Syntri tests failed from 23:00 to 23:15, every three hours ("on now,
+        # every 3 hours" where "next at" is asked for).
+        return AppState.command_search(self.app, typed, now=NOW)["matches"]
 
     def test_golem_mark_is_one_option_with_both_halves(self) -> None:
         found = [m for m in self.search("golem mark") if "golem" in m["what"].lower()]
