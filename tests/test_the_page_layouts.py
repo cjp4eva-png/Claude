@@ -220,6 +220,46 @@ class TheLegendsListTests(unittest.TestCase):
         with self.assertRaisesRegex(LookupError, "no legend whose stance is skill 28494"):
             self.a_reference().legend_bar([76610, 28494])
 
+    def a_renegades_reference(self, skills: list[dict]) -> Reference:
+        """The game's own Legend5 (the renegade's: its stance 41858) and Legend2, and the skills list's rows given."""
+        ref = self.a_reference()
+        rows = [{"id": "Legend5", "code": 5, "swap": 41858, "heal": 45686, "elite": 45773,
+                 "utilities": [42949, 40485, 41220]},
+                {"id": "Legend2", "code": 2, "swap": 28134, "heal": 26937, "elite": 28406,
+                 "utilities": [29209, 28231, 27107]}]
+        (ref.root / "api-legends" / "legends.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n",
+                                                                encoding="utf-8")
+        (ref.root / "api-skills").mkdir()
+        (ref.root / "api-skills" / "skills.jsonl").write_text("\n".join(json.dumps(r) for r in skills) + "\n",
+                                                              encoding="utf-8")
+        return ref
+
+    def test_a_renegades_legend_named_by_another_stance_skill_is_found_through_the_skills_list(self) -> None:
+        # Block 45, 1(a) (his 282): the four renegade pages name their legend by 46409, "Legendary Renegade Stance",
+        # which the game's skills list ties by its flip skill to 41858 - the legends list's Legend5.
+        ref = self.a_renegades_reference([
+            {"id": 41858, "name": "Legendary Renegade Stance", "type": "Profession", "flip_skill": None},
+            {"id": 46409, "name": "Legendary Renegade Stance", "type": "Profession", "flip_skill": 41858}])
+        bar = ref.legend_bar([46409, 28134])
+        self.assertEqual(["Legend5", "Legend2"], [one["legend"] for one in bar["legends"]])
+        self.assertEqual((45686, [42949, 40485, 41220], 45773), (bar["heal"], bar["utilities"], bar["elite"]))
+        self.assertEqual(46409, bar["legends"][0]["stance"], "the page's own stance skill, as it named it")
+        self.assertEqual(["Legend5", "Legend2"], [one["legend"] for one in ref.legend_bar([41858, 28134])["legends"]])
+
+    def test_the_flip_the_other_way_and_the_same_name_and_nothing_that_ties_them(self) -> None:
+        ref = self.a_renegades_reference([
+            {"id": 41858, "name": "Legendary Renegade Stance", "type": "Profession", "flip_skill": 46409},
+            {"id": 46409, "name": "Legendary Renegade Stance", "type": "Profession", "flip_skill": None}])
+        self.assertEqual("Legend5", ref.legend_of(46409)["id"], "the legend's stance flips to the page's skill")
+        ref = self.a_renegades_reference([
+            {"id": 41858, "name": "Legendary Renegade Stance", "type": "Profession"},
+            {"id": 46409, "name": "Legendary Renegade Stance", "type": "Profession"},
+            {"id": 99999, "name": "A Made Stance", "type": "Profession"}])
+        self.assertEqual("Legend5", ref.legend_of(46409)["id"], "the one legend whose stance has the same name")
+        self.assertIsNone(ref.legend_of(99999))
+        with self.assertRaisesRegex(LookupError, "no legend whose stance is skill 99999"):
+            ref.legend_bar([99999, 28134])
+
 
 if __name__ == "__main__":
     unittest.main()

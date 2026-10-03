@@ -118,6 +118,29 @@ class Reference:
                              if r.get("swap")}
         return self._legends
 
+    def legend_of(self, stance: int) -> dict[str, Any] | None:
+        """The legends list's legend whose stance is this skill - by its own "swap", or else through the game's skills
+        list (block 45, section 1(a); his 282): a renegade's build page names its legend by skill 46409, "Legendary
+        Renegade Stance", which the skills list ties by its flip skill to 41858, the legends list's Legend5.  So: the
+        skill whose flip is a legend's stance, a legend's stance whose flip is the skill, or the one legend whose
+        stance skill has the same name.  None when nothing ties them."""
+        legends = self.legends
+        found = legends.get(int(stance))
+        if found is not None:
+            return found
+        skills = self.skills
+        skill = skills.get(int(stance)) or {}
+        flip = skill.get("flip_skill")
+        if isinstance(flip, int) and flip in legends:
+            return legends[flip]
+        for swap, legend in legends.items():
+            if (skills.get(swap) or {}).get("flip_skill") == int(stance):
+                return legend
+        name = str(skill.get("name") or "").strip().lower()
+        same = [legend for swap, legend in legends.items()
+                if name and str((skills.get(swap) or {}).get("name") or "").strip().lower() == name]
+        return same[0] if len(same) == 1 else None
+
     def legend_bar(self, stances: Iterable[int]) -> dict[str, Any]:
         """A revenant's bar from its two legends' stance skills (the page writes no bar of five): the first legend's
         heal, utilities and elite as the bar, and both legends with theirs - a legend's skills sit in the same keys
@@ -125,12 +148,13 @@ class Reference:
         stances = [int(s) for s in stances]
         if not self.legends:
             raise LookupError("the game's legends list is not read on this PC yet (the refresh job reads api-legends)")
-        missing = [s for s in stances if s not in self.legends]
+        found = {s: self.legend_of(s) for s in stances}
+        missing = [s for s in stances if found[s] is None]
         if missing:
             raise LookupError(f"the game's legends list has no legend whose stance is skill {missing[0]}")
-        legends = [{"legend": str(self.legends[s].get("id") or ""), "stance": s,
-                    "heal": int(self.legends[s]["heal"]), "utilities": [int(u) for u in self.legends[s]["utilities"]],
-                    "elite": int(self.legends[s]["elite"])} for s in stances]
+        legends = [{"legend": str(found[s].get("id") or ""), "stance": s,
+                    "heal": int(found[s]["heal"]), "utilities": [int(u) for u in found[s]["utilities"]],
+                    "elite": int(found[s]["elite"])} for s in stances]
         first = legends[0]
         return {"heal": first["heal"], "utilities": list(first["utilities"]), "elite": first["elite"],
                 "legends": legends}
