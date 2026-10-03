@@ -15,6 +15,15 @@ temporary folder that this process makes at start and removes at exit.  The
 copy is topped up from his store as it changes, file by file, so an answer is
 never older than the last top-up; his files are only ever opened for reading.
 
+The door's copy is not in the temporary folder (block 44, section 1(b); his 272;
+the block-43 check's Finding 5): Windows' Storage Sense deletes week-old files
+there, and the door - running for days - would not notice a copied file gone
+until it restarted.  It lives in the door's own folder, ``state\\door\\copy``,
+kept between its starts: each start looks at every file of the copy against his
+(its size and time), copies again what is missing or changed - a file the door
+wrote into is his again - and takes away what his state no longer has; a file
+copied carries his file's own time, so the next start knows it as his.
+
 The reference data, the archive the recorder writes, and Black Box's drop
 archive are read where they are: nothing here writes to any of them.
 """
@@ -52,10 +61,11 @@ OWNER_FILE = "owner.pid"
 #: question reads it from this copy; a reader of it reads it where it is.
 #: The judged drop days (block 43, section 4; the facts' PART 5) are derived files, never data a question reads
 #: from this copy: a window's own (drops\judged, beside its state) and the door's (door\judged, kept between the
-#: door's starts and read where they are).
+#: door's starts and read where they are).  And the door's own copy of his state (door\copy, block 44, section
+#: 1(b)): copied into itself it would grow at every top-up.
 SKIPPED_FOLDERS = (("window", "engine-profile"), ("window", "profile"),
                    ("window", "browser-profile"), ("market", "index"), ("market", "history"),
-                   ("drops", "judged"), ("door", "judged"))
+                   ("drops", "judged"), ("door", "judged"), ("door", "copy"))
 
 #: Files that belong to a running program, never to the data: its lock, its
 #: pid, and a write in progress (``.tmp``; ``.writing``, the history store's and
@@ -268,6 +278,95 @@ class StateCopy:
         files = ", ".join([f"*{suffix}" for suffix in SKIPPED_SUFFIXES] + [f"*{mark}*" for mark in SKIPPED_MARKS])
         return f"folders={folders} files={files}"
 
+    @staticmethod
+    def _his_time(destination: Path, stat: os.stat_result) -> None:
+        """The copy carries his file's own time (block 44, section 1(b)): a copy kept between starts is known as his at
+        the next start by its size and time - and a file the door wrote into, by a time that is not his."""
+        os.utime(destination, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    def _copy_whole(self, path: Path, destination: Path, stat: os.stat_result) -> bool:
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            partial = destination.with_name(destination.name + ".copying")
+            shutil.copyfile(path, partial)
+            self._his_time(partial, stat)
+            replace_patiently(partial, destination)
+        except OSError:
+            return False
+        self.bytes_copied += stat.st_size
+        self.whole_copies += 1
+        return True
+
+    def _tail(self, path: Path, destination: Path, stat: os.stat_result) -> bool:
+        """His file's new tail alone, onto a copy that is the start of it (block 43, section 1(k))."""
+        try:
+            added = self.take_the_tail(path, destination, stat.st_size)
+            if added is None:
+                return False
+            self._his_time(destination, stat)
+        except OSError:
+            return False
+        self.bytes_copied += added
+        self.tails += 1
+        return True
+
+    def _listing(self, root: Path) -> dict[str, tuple[tuple[str, ...], os.stat_result]]:
+        """Every file under ``root`` the copy takes (the same folders and files left out), by its path in the state."""
+        found: dict[str, tuple[tuple[str, ...], os.stat_result]] = {}
+        if not root.is_dir():
+            return found
+        for folder, dirs, files in os.walk(root):
+            here = Path(folder)
+            relative_folder = here.relative_to(root).parts if here != root else ()
+            dirs[:] = [d for d in dirs if not self._skipped(tuple(relative_folder) + (d,))]
+            for name in files:
+                relative = tuple(relative_folder) + (name,)
+                if self._skipped(relative):
+                    continue
+                try:
+                    found["/".join(relative)] = (relative, (here / name).stat())
+                except OSError:
+                    continue
+        return found
+
+    def resume(self) -> dict[str, int]:
+        """At a start, over the copy kept from the start before (the door's, block 44, section 1(b); his 272): every
+        file looked at against his - the same size and time, it is his as it was and nothing is copied; missing,
+        copied again; changed (his moved, or the door wrote into the copy), copied again - a file that only grows, its
+        new tail alone when the copy is the start of it; a file his state no longer has, taken away.  Afterwards the
+        top-ups go on as ever.  Returns what it did: kept, missing, changed, tails (of the changed), taken away."""
+        said = {"kept": 0, "missing": 0, "changed": 0, "tails": 0, "taken away": 0}
+        with self._lock:
+            if not self.source.is_dir():
+                return said
+            his = self._listing(self.source)
+            mine = self._listing(self.target)
+            for key, (relative, stat) in his.items():
+                mark = (stat.st_mtime_ns, stat.st_size)
+                have = mine.get(key)
+                if have is not None and (have[1].st_mtime_ns, have[1].st_size) == mark:
+                    self._seen[key] = mark
+                    said["kept"] += 1
+                    continue
+                said["missing" if have is None else "changed"] += 1
+                path, destination = self.source.joinpath(*relative), self.target.joinpath(*relative)
+                if have is not None and self.append_only(relative) and have[1].st_size < stat.st_size \
+                        and self._tail(path, destination, stat):
+                    self._seen[key] = mark
+                    said["tails"] += 1
+                    continue
+                if self._copy_whole(path, destination, stat):
+                    self._seen[key] = mark
+            for key, (relative, _) in mine.items():
+                if key in his:
+                    continue
+                try:
+                    self.target.joinpath(*relative).unlink()
+                    said["taken away"] += 1
+                except OSError:
+                    continue
+        return said
+
     def top_up(self, *only: str) -> int:
         """Copy what changed; ``only`` limits it to those top-level folders.
 
@@ -302,27 +401,13 @@ class StateCopy:
                             continue
                         destination = self.target.joinpath(*relative)
                         # A file that only grows takes its new tail alone (block 43, section 1(k)).
-                        if key in self._seen and self.append_only(relative):
-                            try:
-                                added = self.take_the_tail(path, destination, stat.st_size)
-                            except OSError:
-                                continue
-                            if added is not None:
-                                self._seen[key] = mark
-                                self.bytes_copied += added
-                                self.tails += 1
-                                copied += 1
-                                continue
-                        try:
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            partial = destination.with_name(destination.name + ".copying")
-                            shutil.copyfile(path, partial)
-                            replace_patiently(partial, destination)
-                        except OSError:
+                        if key in self._seen and self.append_only(relative) and self._tail(path, destination, stat):
+                            self._seen[key] = mark
+                            copied += 1
+                            continue
+                        if not self._copy_whole(path, destination, stat):
                             continue
                         self._seen[key] = mark
-                        self.bytes_copied += stat.st_size
-                        self.whole_copies += 1
                         copied += 1
         return copied
 
@@ -333,7 +418,7 @@ class World:
     def __init__(self, settings: Settings, *, logger: Any = None, scratch_root: Path | None = None,
                  top_up_seconds: float = TOP_UP_SECONDS,
                  state_factory: Callable[[Settings], Any] | None = None,
-                 kept_days: Path | None = None) -> None:
+                 kept_days: Path | None = None, copy_folder: Path | None = None) -> None:
         self.his = settings
         #: The door's own folder for the drop days it judges, kept between its starts (block 43, section 4; his
         #: 248): None for a server that keeps nothing past its stop (the pipe).  With it, every start warms the drops
@@ -347,10 +432,21 @@ class World:
         self._warming_lock = threading.Lock()
         self._warm_thread: threading.Thread | None = None
         self.log = logger or get_logger("questions")
-        root = Path(scratch_root or tempfile.gettempdir())
-        remove_abandoned(root)
-        self.folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
-        (self.folder / OWNER_FILE).write_text(str(os.getpid()), encoding="utf-8")
+        #: The door's copy of his state, kept between its starts in its own folder (block 44, section 1(b); his 272):
+        #: looked at against his files at the start, never removed at the stop.  None (the pipe): a folder of the
+        #: temporary folder's, made now and removed at the stop.  Nothing is written into a kept copy before
+        #: ``start`` - a second door, refused its port, closes again without touching the first one's copy.
+        self.kept_copy = copy_folder is not None
+        #: What the start's look at a kept copy did (``StateCopy.resume``).
+        self.resumed: dict[str, int] | None = None
+        if self.kept_copy:
+            self.folder = Path(copy_folder)
+            self.folder.mkdir(parents=True, exist_ok=True)
+        else:
+            root = Path(scratch_root or tempfile.gettempdir())
+            remove_abandoned(root)
+            self.folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
+            (self.folder / OWNER_FILE).write_text(str(os.getpid()), encoding="utf-8")
         self.settings = scratch_settings(settings, self.folder)
         self.copy = StateCopy(Path(settings.storage.state_directory),
                               Path(self.settings.storage.state_directory))
@@ -373,7 +469,17 @@ class World:
         """Copy his state, load the data, and keep both current, behind the caller."""
         self.log.info("the copy of his state skips %s note=never copied, never walked at a top-up",
                       StateCopy.skipping())
-        self.copy.top_up()
+        if self.kept_copy:
+            (self.folder / OWNER_FILE).write_text(str(os.getpid()), encoding="utf-8")
+            # A copy an older door left in the temporary folder, its owner gone, is taken away (block 44, 1(b)).
+            remove_abandoned(Path(tempfile.gettempdir()))
+            started = time.monotonic()
+            self.resumed = self.copy.resume()
+            self.log.info("the door's copy of his state is kept in %s: %s in %.1f s", self.folder,
+                          ", ".join(f"{count:,} {what}" for what, count in self.resumed.items()),
+                          time.monotonic() - started)
+        else:
+            self.copy.top_up()
         self.state = self._state_factory(self.settings)
         if self.kept_days is not None:
             try:
@@ -514,7 +620,8 @@ class World:
             time.sleep(0.5)
 
     def close(self) -> None:
-        """Stop topping up and remove the scratch folder."""
+        """Stop topping up and remove the scratch folder - or, for the door's kept copy (block 44, section 1(b)),
+        leave it for the next start and take away only this process's owner note."""
         self._stop.set()
         state = self.state
         if state is not None and hasattr(state, "stop"):
@@ -537,6 +644,14 @@ class World:
                     closing()
                 except Exception:                                    # noqa: BLE001
                     pass
+        if self.kept_copy:
+            owner = self.folder / OWNER_FILE
+            try:
+                if owner.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                    owner.unlink()
+            except OSError:
+                pass
+            return
         for _ in range(10):
             shutil.rmtree(self.folder, ignore_errors=True)
             if not self.folder.exists():

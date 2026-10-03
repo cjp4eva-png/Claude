@@ -1577,7 +1577,16 @@ judged them, so the first start after an install empties the folder and
 judges every recorded day again behind the scenes: the Door row then says
 "warming the drops record: 4 of 23 days", and a question asked meanwhile
 answers from the days that are ready and says which days it leaves out.
-The folder is derived, never a record; removing it costs one warming.
+The folder is derived, never a record; removing it costs one warming. Every
+other start warms too: the kept days are read into memory behind the scenes,
+and the few whose looked-at prices moved are judged again, so the first
+question after a start is as fast as a later one. `copy\` is the door's copy
+of your state, which its answers are read from: kept between its starts
+(out of Windows' temporary folder, whose week-old files Storage Sense
+deletes), each start looks at every file of it against yours - one missing or
+changed is copied again, one you no longer have is taken away - and the copy
+is topped up every 30 seconds while the door runs. Nothing in it is yours to
+keep: removing it costs one whole copy at the next start.
 
 **Words on the screens are the game's words.** Buy orders and sell listings,
 not an order book; cost of what you hold, not a basis; average cost, worth

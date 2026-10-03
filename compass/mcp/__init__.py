@@ -73,7 +73,7 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     """
     import threading
 
-    from .door import is_on, judged_folder, open_door, port_of, write_health
+    from .door import copy_folder, is_on, judged_folder, open_door, port_of, write_health
 
     state_dir = settings.storage.state_directory
     if not is_on(state_dir):
@@ -84,7 +84,9 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     # The drop days the door judges are kept in its own folder between its starts, and warmed once the data is in -
     # after every start (block 43, section 4, his 248; block 44, section 1(a), his 271): the first drops question
     # after a start was 96 to 305 s, then 20.5 s (36.7 s once a price had moved).
-    world = World(settings, logger=log, kept_days=judged_folder(state_dir))
+    # ...and its copy of his state is kept in its own folder too, out of the temporary folder whose week-old files
+    # Windows' Storage Sense deletes (block 44, section 1(b); his 272): every start looks at it against his files.
+    world = World(settings, logger=log, kept_days=judged_folder(state_dir), copy_folder=copy_folder(state_dir))
     questions = Questions(world, health_settings=settings)
     protocol = Protocol(questions.tools(), logger=log)
     from .live import key_parts

@@ -124,8 +124,19 @@ JUDGED_DIRNAME = "judged"
 
 def judged_folder(state_directory: str | os.PathLike[str]) -> Path:
     """Where the door keeps the drop days it judged, between its starts: in its own folder on this PC, never in
-    the copy of his state it answers from - that copy goes at every stop."""
+    the copy of his state it answers from."""
     return door_folder(state_directory) / JUDGED_DIRNAME
+
+
+#: The door's copy of his state, beside its other files and kept between its starts (block 44, section 1(b); his
+#: 272): out of the temporary folder, whose week-old files Windows' Storage Sense deletes.
+COPY_DIRNAME = "copy"
+
+
+def copy_folder(state_directory: str | os.PathLike[str]) -> Path:
+    """Where the door keeps its copy of his state: ``state/door/copy`` on this PC (never copied into itself:
+    ``world.SKIPPED_FOLDERS``), looked at against his files at every start."""
+    return door_folder(state_directory) / COPY_DIRNAME
 
 
 def _utcnow() -> _dt.datetime:
@@ -1049,7 +1060,7 @@ def open_door(protocol: Protocol, state_directory: str | os.PathLike[str], *, po
 
 
 __all__ = ["Door", "Login", "QuestionLog", "open_door", "make_handler", "door_folder", "judged_folder",
-           "JUDGED_DIRNAME", "read_door", "setup",
+           "JUDGED_DIRNAME", "copy_folder", "COPY_DIRNAME", "read_door", "setup",
            "switch", "is_on", "port_of", "address_of", "pin_address", "answered_from", "setup_code_matches",
            "read_health", "write_health", "SCOPE",
            "LOGIN_DAYS", "WRONG_TRIES", "LOCK_SECONDS", "SETUP_CODE_WORDS", "DEFAULT_PORT", "ALLOWED_ORIGINS",
