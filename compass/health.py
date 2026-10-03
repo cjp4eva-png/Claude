@@ -1769,17 +1769,34 @@ def _peer_rows(settings: Settings, now: _dt.datetime) -> list[Row]:
         name = f"{machine} window"
         waiting = _changes_waiting(settings, machine, now)
         files = peer_files_words(settings, machine)
+        # The speeds that PC works his ways out at, as its window wrote them (block 46, (d)).
+        speeds = [str(line) for line in peer.get("speeds") or () if line]
         if written is not None and now - written <= PEER_ALLOWANCE:
             read = peer.get("read_mirror_at") or peer.get("written_at")
             rows.append(Row(f"peer-{machine}", name, Chip("alive"),
                             f"alive, read the mirror at {when(read)}" + waiting,
                             ([str(peer.get("window_words") or "")] if peer.get("window_words") else [])
-                            + ([files] if files else [])))
+                            + ([files] if files else []) + speeds))
         else:
             rows.append(Row(f"peer-{machine}", name, Chip("not heard from", "warn"),
                             f"not heard from since {when(peer.get('written_at'))}" + waiting,
-                            [files] if files else []))
+                            ([files] if files else []) + speeds))
     return rows
+
+
+#: The speeds table (block 46, (d)): the speeds this PC works his ways out at - measured from his own rows as he rides
+#: (compass.routes.speeds; written where the game runs) - on the row of the window that measures them, and on
+#: DEDICATED-PC's page under that PC's row (the window writes them beside its row on the NAS each minute).
+SPEEDS_LEAD = "your speeds, measured from your own rows as you ride:"
+
+
+def speeds_words(settings: Settings) -> list[str]:
+    """The lead and the table - "on foot: 6.77 m/s", ..., "griffon: the skyscale's 15.64 m/s until your own rows
+    measure it" - or none where this PC has measured none (no game here, or no way worked out yet)."""
+    from .routes import speeds as speeds_module
+
+    kept = speeds_module.read(settings.storage.state_directory)
+    return [SPEEDS_LEAD] + speeds_module.table_words(kept) if kept else []
 
 
 #: What each of a PC's files under the mirror's peers folder is called on its row, in the
@@ -1854,15 +1871,18 @@ def _changes_waiting(settings: Settings, machine: str, now: _dt.datetime) -> str
 
 
 def _own_window_row(settings: Settings, now: _dt.datetime) -> Row:
-    """On a viewer: whether this PC's Compass window is open, and when it read the mirror."""
+    """On a viewer: whether this PC's Compass window is open, and when it read the mirror - and the speeds it works his
+    ways out at (block 46, (d))."""
     beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
     name = f"Compass window on {machine_name().upper()}"
     stamp = (beat or {}).get("written_at")
+    speeds = speeds_words(settings)
     if beat is None:
-        return Row("window", name, Chip("not open", "warn"), "not opened on this PC yet", [])
+        return Row("window", name, Chip("not open", "warn"), "not opened on this PC yet", speeds)
     if _too_quiet(stamp, now):
-        return Row("window", name, Chip("not open", "warn"), f"last open {when(stamp)}", [])
-    return Row("window", name, Chip("alive"), f"read the mirror at {when(beat.get('read_mirror_at') or stamp)}", [])
+        return Row("window", name, Chip("not open", "warn"), f"last open {when(stamp)}", speeds)
+    return Row("window", name, Chip("alive"), f"read the mirror at {when(beat.get('read_mirror_at') or stamp)}",
+               speeds)
 
 
 def _reading_cell(settings: Settings, now: _dt.datetime) -> Cell:
@@ -1942,7 +1962,9 @@ def _write_peer_file(settings: Settings, now: _dt.datetime, *, window_open: bool
         return
     _PEER_WRITTEN[key] = _time.monotonic()
     said = {"machine": machine_name().upper(), "written_at": now.isoformat(),
-            "read_mirror_at": read_mirror_at, "window_open": window_open, "window_words": words}
+            "read_mirror_at": read_mirror_at, "window_open": window_open, "window_words": words,
+            # The speeds table, for DEDICATED-PC's page under this PC's row (block 46, (d)).
+            "speeds": speeds_words(settings)}
     folder = root / PEERS_DIRNAME / machine_name().upper()
 
     def put(_: str) -> None:

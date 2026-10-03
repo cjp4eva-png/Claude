@@ -628,9 +628,12 @@ map with no network gets no way, and the overlay draws its straight line.
 Your speeds (block 45) are measured from your own positions as you ride: for each mount, the metres over every steady
 stretch - five moving seconds or more in a row - by their seconds. The PC where the game runs measures them when it
 first works out a way and again every hour, and keeps them in `state\routes\speeds.json`, so a mount you ride for the
-first time gets its own speed within the hour; a mount with no rows of yours yet goes at your own foot speed. Until the
-first measure, Compass's own numbers stand: on foot 6.77 m/s, skyscale 15.64, skimmer 20.93, roller beetle 30.54,
-warclaw 16.38, every other mount the foot speed.
+first time gets its own speed within the hour; a ground mount with no rows of yours yet goes at your own foot speed,
+and a flying mount with none at the other flyer's measured speed - the griffon at the skyscale's, the skyscale at the
+griffon's - until your own rows measure it (block 46). Until the first measure, Compass's own numbers stand: on foot
+6.77 m/s, skyscale 15.64, skimmer 20.93, roller beetle 30.54, warclaw 16.38, the griffon the skyscale's 15.64, every
+other mount the foot speed. The health page shows the table under the row of the window that measures them - "griffon:
+the skyscale's 15.64 m/s until your own rows measure it" - and DEDICATED-PC's page under that PC's row.
 
 The overlay feed carries the way in its ground part, in the shape the add-on reads (block 44 and overlay 5, word for
 word): `"way": {"to": <the target's name>, "seconds": <whole seconds>, "metres": <whole metres>, "legs": [{"kind":

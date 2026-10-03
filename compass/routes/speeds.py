@@ -13,8 +13,10 @@ its own), so a mount he rides for the first time gets its own speed within the h
 * HIS SPEED on a mount: the metres over all its steady stretches by their seconds.  Beside it, for the record, the
   middle (the median) of its moving pairs - it counts every slow second of turning and climbing, so it is slower.
 
-A mount with no steady stretch of his yet goes at the foot speed - his own measured foot speed - and the file says it
-has none.  Nothing here is a record kind: it is worked out from the positions record and written over each time.
+A ground mount with no steady stretch of his yet goes at the foot speed - his own measured foot speed - and a flying
+mount with none at the other flyer's measured speed, the griffon at the skyscale's (block 46, (d)); the file says it
+has none, and the health page's table says so ("griffon: the skyscale's 15.64 m/s until your own rows measure it").
+Nothing here is a record kind: it is worked out from the positions record and written over each time.
 """
 
 from __future__ import annotations
@@ -105,6 +107,36 @@ def table_of(measured: Mapping[int, Mapping[str, Any]]) -> dict[int, float]:
     return {int(mount): float(row["speed"]) for mount, row in measured.items() if row.get("speed")}
 
 
+#: The speeds table's words (block 46, (d)): a flyer with no rows of his - "griffon: the skyscale's 15.64 m/s until your
+#: own rows measure it" (the design's words); the ground mounts with none, together, at the foot speed.
+OWN_WORDS = "{name}: {mps:.2f} m/s"
+FLYER_WORDS = "{name}: the {other}'s {mps:.2f} m/s until your own rows measure it"
+GROUND_WORDS = "{names}: the foot speed, {mps:.2f} m/s, until your own rows measure {them}"
+
+
+def table_words(speeds: Mapping[int, float]) -> list[str]:
+    """The table the route works his ways out at, a line each, on foot first: a mount his rows measured, its speed; a
+    flying mount with none, the other flyer's (compass.route.speed_of); the ground mounts with none, the foot speed."""
+    from ..route import FOOT_MPS, OTHER_FLYER, speed_of
+
+    foot = speeds.get(0) or FOOT_MPS
+    lines = [OWN_WORDS.format(name=NAMES[0], mps=foot)]
+    waiting: list[str] = []
+    for mount in sorted(m for m in NAMES if m):
+        name = NAMES[mount].lower()
+        if speeds.get(mount):
+            lines.append(OWN_WORDS.format(name=name, mps=speeds[mount]))
+        elif mount in OTHER_FLYER and speeds.get(OTHER_FLYER[mount]):
+            lines.append(FLYER_WORDS.format(name=name, other=NAMES[OTHER_FLYER[mount]].lower(),
+                                            mps=speed_of(mount, speeds)))
+        else:
+            waiting.append(name)
+    if waiting:
+        lines.append(GROUND_WORDS.format(names=", ".join(waiting), mps=foot,
+                                         them="them" if len(waiting) > 1 else "it"))
+    return lines
+
+
 def write(state_dir: str | Path, measured: Mapping[int, Mapping[str, Any]], *, rows_through: str = "",
           now: _dt.datetime | None = None) -> Path:
     """The file, written over (beside and renamed in)."""
@@ -150,4 +182,5 @@ def measure_and_keep(state_dir: str | Path, *, now: _dt.datetime | None = None) 
 
 
 __all__ = ["DIRNAME", "FILENAME", "PAIR_SECONDS", "MOVING_MPS", "STEADY_PAIRS", "MEASURE_EVERY_S", "NAMES", "path_of",
-           "measure", "table_of", "write", "read", "measure_and_keep"]
+           "measure", "table_of", "OWN_WORDS", "FLYER_WORDS", "GROUND_WORDS", "table_words", "write", "read",
+           "measure_and_keep"]

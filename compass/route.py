@@ -9,8 +9,9 @@ out the zip lines, waypoints, etc"):
   own speed - never a ground route (block 45, section 1(f); his 289) - a teleport first only as for every way;
 * A FOOT OR MOUNT LEG along the known ground at HIS OWN SPEED for the mount he is on (the newest reading's mount):
   on foot 6.77 m/s, skyscale 15.64, skimmer 20.93, roller beetle 30.54, warclaw 16.38 - the steady stretches of his
-  own positions (the route facts' part 2.2).  The raptor, springer, jackal, griffon, siege turtle and skiff have no
-  row of his, and the gate found no speed of theirs on disk: the foot speed, said so (block 44's report);
+  own positions (the route facts' part 2.2).  The raptor, springer, jackal, siege turtle and skiff have no row of
+  his, and the gate found no speed of theirs on disk: the foot speed, said so (block 44's report); the griffon, a
+  flyer with no row of his, the skyscale's measured speed (block 46, (d));
 * A ZIPLINE, LAUNCH PAD OR PORTAL LEG along its link at its kind's speed - none in his record and none on disk:
   the foot speed over its length, said so;
 * A TELEPORT LEG - 9 s standing still before a jump on the same map, 17 s before a map change (his own record) -
@@ -98,16 +99,26 @@ YOU_ARE_THERE = "you are there"
 #: straight line from him to the target, at that mount's speed - never a ground route (block 45, section 1(f); his
 #: 289: the dashed line in the game).
 FLYING_MOUNTS = frozenset({2, 8})
+#: A flying mount with no rows of his flies at the other one's measured speed until its own rows measure it (block 46,
+#: (d); the block-45 check's T19: the griffon at the foot speed made its 292 m air leg 43 s, and the way a teleport).
+OTHER_FLYER = {2: 8, 8: 2}
 
 
 def speed_of(mount: int | None, speeds: Mapping[int, float] | None = None) -> float:
     """His speed on a mount, metres a second: measured from his own rows as he rides it (``speeds``: the table kept in
-    his state, compass.routes.speeds - block 45, section 1(h)); a mount with no rows yet at his measured foot speed.
-    With none measured on this PC yet: the code's own table, block 44's five numbers, every other mount on foot."""
-    if speeds is None:
-        return MEASURED_MPS.get(int(mount or 0), FOOT_MPS)
-    foot = speeds.get(0) or FOOT_MPS
-    return speeds.get(int(mount or 0)) or foot
+    his state, compass.routes.speeds - block 45, section 1(h)); a FLYING mount with no rows yet at the other flyer's
+    measured speed - the griffon at the skyscale's, the skyscale at the griffon's (block 46, (d)); a ground mount with
+    no rows yet at his measured foot speed.  With none measured on this PC yet: the code's own table, block 44's five
+    numbers, by the same rules."""
+    table = MEASURED_MPS if speeds is None else speeds
+    foot = table.get(0) or FOOT_MPS
+    mount = int(mount or 0)
+    own = table.get(mount)
+    if own:
+        return own
+    if mount in OTHER_FLYER and table.get(OTHER_FLYER[mount]):
+        return table[OTHER_FLYER[mount]]
+    return foot
 
 
 # ---------------------------------------------------------------- one map's network, loaded --
@@ -635,6 +646,6 @@ def way_words(way: Mapping[str, Any] | None) -> str:
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
            "TELEPORT_SAVES_S", "AIR_WEIGHT", "HOP_KIND", "FROM_HIM_M", "TO_TARGET_M", "BIG_PIECE_NODES", "PIECE_REACH_M",
            "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "FLYING_MOUNTS",
-           "speed_of", "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints",
+           "OTHER_FLYER", "speed_of", "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints",
            "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "waypoint_name", "said_legs",
            "way_words"]
