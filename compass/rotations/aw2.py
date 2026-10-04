@@ -264,7 +264,9 @@ def rotation(body: str) -> dict[str, Any]:
                 numbered = bool(block["ordered"])
                 between = last = ""
                 continue
-            if block["tag"] != "li" or block["holds_a_list"] or not numbered or list_left_out:
+            # A numbered list's items - bullets inside one of its items among them - and a numbered list inside a
+            # bullet ("Your combo will therefore be: 1. ... 2. ...").
+            if block["tag"] != "li" or block["holds_a_list"] or not (numbered or block.get("ordered")) or list_left_out:
                 continue
             steps = [s for s in chips.item_steps(block["tokens"]) if s != chips.LOOP_END]
             chip_count += len(chips.skills_of(block["tokens"]))

@@ -268,6 +268,12 @@ class Aw2Read(unittest.TestCase):
         self.assertEqual(("[&DQUcMhMuBzcAAAAA]", {"heal": 13021, "utilities": [13037, 13093, 13028], "elite": 13082},
                           SPECS, ["Staff"]), (part["chat_code"], part["bar"], part["specializations"], part["weapons"]))
 
+    def test_a_numbered_list_inside_a_bullet(self) -> None:
+        body = ('<h2 id="rotation">Rotation</h2><h4>Made combo</h4><ul><li>Made words ' + chip(13037) + '</li>'
+                '<li>Your combo will therefore be:<ol><li>' + chip(30775) + '</li><li>' + chip(29911) + '</li></ol>'
+                '</li></ul><ol><li>' + chip(30520) + '</li></ol>')
+        self.assertEqual([30775, 29911, 30520], aw2.rotation(body)["priority"], "a bullet's prose is no step")
+
     def test_the_rotation_an_opener_and_a_priority(self) -> None:
         said = aw2.rotation(aw2_body())
         self.assertEqual([13082], said["opener"])
