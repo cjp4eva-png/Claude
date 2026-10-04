@@ -629,6 +629,10 @@ def said_legs(legs: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any] | str
 #: THE SIXTH RULE OF THE WAY'S LINE - THE FOLD (block 46, (f); the block-45 report's Finding 5: Journeykin Outpost's
 #: line ran to twelve pieces): a piece whose whole metres are under this, between two pieces of one kind, is folded.
 FOLD_UNDER_M = 10
+#: The pieces of a kind RULE 6 never folds and never folds across (a swap piece, words, neither): a teleport (block 46,
+#: (f)); a portal, a zipline, a launch pad (block 47, (d); his 308 - the game draws each, so the line says each:
+#: "100 m on foot, then through a portal, then 50 m on foot" read "155 m on foot").
+NEVER_FOLDED = frozenset({"teleport", "portal", "zipline", "launch"})
 
 
 def folded(said: Iterable[Mapping[str, Any] | str]) -> list[Mapping[str, Any] | str]:
@@ -636,12 +640,13 @@ def folded(said: Iterable[Mapping[str, Any] | str]) -> list[Mapping[str, Any] | 
     have made the pieces (``said_legs``), a piece whose whole metres are under 10 that stands BETWEEN two pieces of one
     kind (and, on a mount, one mount) is folded into them: the three become one piece with their metres added; from
     the start of the line, the first such piece each time, again until none is left; a piece under 10 m at the start or
-    at the end of the way, or between two pieces of different kinds, stays as it is; a teleport piece and a swap piece
-    are never folded and nothing folds across them; the line's seconds are the way's, unchanged."""
+    at the end of the way, or between two pieces of different kinds, stays as it is; a teleport piece, a swap piece, a
+    portal piece, a zipline piece and a launch pad piece are never folded and nothing folds across them; the line's
+    seconds are the way's, unchanged."""
     pieces = list(said)
 
     def leg(item: Any) -> bool:
-        return not isinstance(item, str) and str(item.get("kind") or "foot") != "teleport"
+        return not isinstance(item, str) and str(item.get("kind") or "foot") not in NEVER_FOLDED
 
     def metres(item: Any) -> float:
         return float(item.get("metres") or 0)
@@ -664,7 +669,8 @@ def way_words(way: Mapping[str, Any] | None) -> str:
     leg (overlay 5's words.cpp way_line, word for word), its legs as ``said_legs`` says them: "... then 171 m on foot,
     then swap to Griffon, then 1115 m on foot" (block 45, section 1(j); overlay 6 gives the add-on the same), and a
     piece under 10 m between two of one kind folded into them (``folded``; block 46, (f); overlay 7 gives the add-on
-    the same).  "you are there" for a way of no leg (section 1(c))."""
+    the same) - never a portal, a zipline or a launch pad (block 47, (d); overlay 8 the same).  "you are there" for a
+    way of no leg (section 1(c))."""
     if not way:
         return ""
     if not way.get("legs"):
@@ -682,4 +688,4 @@ __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS"
            "SWAP_AT_M", "NEAR_STRETCH_M", "MOVED_M", "HIS_WAYPOINT_M", "ARRIVED_M", "YOU_ARE_THERE", "FLYING_MOUNTS",
            "OTHER_FLYER", "speed_of", "Network", "Networks", "Leg", "Way", "find_way", "arrived", "his_waypoints",
            "off_the_known_ground", "way_for_the_feed", "whole", "leg_words", "waypoint_name", "said_legs",
-           "FOLD_UNDER_M", "folded", "way_words"]
+           "FOLD_UNDER_M", "NEVER_FOLDED", "folded", "way_words"]

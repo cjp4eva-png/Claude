@@ -6,8 +6,10 @@ hop), after rules 1 to 4 have made the pieces, a piece whose whole metres are un
 one kind (and, on a mount, one mount) is folded into them - the three become one piece with their metres added; from
 the start of the line, the first such piece each time, again until none is left; a piece under 10 m at the start or at
 the end, or between two pieces of different kinds, stays; a teleport piece and a swap piece are never folded and
-nothing folds across them; the line's seconds are the way's.  Overlay 7 builds the same into the add-on's way_line.  On
-made ways (never his).
+nothing folds across them; the line's seconds are the way's.  Overlay 7 builds the same into the add-on's way_line.
+Block 47, (d) (his 308): a portal piece, a zipline piece and a launch pad piece are never folded and nothing folds across
+them either - "100 m on foot, then through a portal, then 50 m on foot" read "155 m on foot" when the portal measured
+under 10 m between its ends; overlay 8 builds the same.  On made ways (never his).
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from __future__ import annotations
 import copy
 import unittest
 
-from compass.route import FOLD_UNDER_M, folded, said_legs, way_words
+from compass.route import FOLD_UNDER_M, NEVER_FOLDED, folded, said_legs, way_words
 
 
 def way(*legs: tuple, metres: int = 0, seconds: int = 0) -> dict:
@@ -82,6 +84,27 @@ class TheSixthRuleTests(unittest.TestCase):
                          "Waypoint, then 100 m on foot",
                          way_words(way(("foot", 100), ("air", 5), ("teleport", 0), ("foot", 100), metres=205,
                                        seconds=39)))
+
+    def test_a_portal_a_zipline_and_a_launch_pad_are_never_folded(self) -> None:
+        self.assertEqual("the way: 155 m, about 26 s - 100 m on foot, then through a portal, then 50 m on foot",
+                         way_words(way(("foot", 100), ("portal", 5), ("foot", 50), metres=155, seconds=26)),
+                         "was '155 m on foot': the game draws the portal, the line says it")
+        self.assertEqual("the way: 155 m, about 26 s - 100 m on foot, then 5 m by zipline, then 50 m on foot",
+                         way_words(way(("foot", 100), ("zipline", 5), ("foot", 50), metres=155, seconds=26)))
+        self.assertEqual("the way: 155 m, about 26 s - 100 m on foot, then 5 m by launch pad, then 50 m on foot",
+                         way_words(way(("foot", 100), ("launch", 5), ("foot", 50), metres=155, seconds=26)))
+        self.assertEqual({"teleport", "portal", "zipline", "launch"}, set(NEVER_FOLDED))
+
+    def test_nothing_folds_across_a_portal_a_zipline_or_a_launch_pad(self) -> None:
+        self.assertEqual("the way: 75 m, about 10 s - 30 m by zipline, then 5 m on foot, then 40 m by zipline",
+                         way_words(way(("zipline", 30), ("foot", 5), ("zipline", 40), metres=75, seconds=10)))
+        self.assertEqual("the way: 65 m, about 9 s - through a portal, then 5 m on foot, then through a portal",
+                         way_words(way(("portal", 30), ("foot", 5), ("portal", 30), metres=65, seconds=9)))
+        self.assertEqual("the way: 73 m, about 9 s - 30 m by launch pad, then 3 m in the air, then 40 m by launch pad",
+                         way_words(way(("launch", 30), ("air", 3), ("launch", 40), metres=73, seconds=9)))
+        self.assertEqual("the way: 209 m, about 31 s - 209 m on foot",
+                         way_words(way(("foot", 100), ("air", 3), ("foot", 4), ("air", 2), ("foot", 100), metres=209,
+                                       seconds=31)), "a short air piece between two foot pieces still folds")
 
     def test_whole_metres_under_ten(self) -> None:
         self.assertEqual(10, FOLD_UNDER_M)
