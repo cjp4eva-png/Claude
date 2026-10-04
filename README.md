@@ -653,7 +653,10 @@ On the PC where the game runs, the Command Center's map box says the same way un
 one kind folded into them ("... then 584 m on foot, then 12 m in the air, then 463 m on foot" - block 46; in the
 words only: the overlay still draws every hop) - but a teleport, a swap, a portal, a zipline or a launch pad piece is
 never folded and nothing folds across one ("100 m on foot, then through a portal, then 50 m on foot" - block 47), and
-it moves with you; standing on the target (within 3 m) it says "you are there" and the
+it moves with you. RULE 7 - when the way's whole metres are 0 (every piece a teleport, or nothing to walk), the line
+opens "the way: about <s> s - " without the metres; otherwise "the way: <m> m, about <s> s - " as today ("the way:
+about 17 s - teleport to Harvest Den Waypoint" from another map - block 48). Standing on the target (within 3 m) it says
+"you are there" and the
 feed's way has no leg, so the overlay draws nothing; where the target's map has no network it names that map - "no
 routes known for Victory or Death yet" - and after a target off every known path it adds "the target lies off every
 known path: the last stretch is through the air". The box has room for every line it holds - the

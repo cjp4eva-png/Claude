@@ -670,7 +670,12 @@ def way_words(way: Mapping[str, Any] | None) -> str:
     then swap to Griffon, then 1115 m on foot" (block 45, section 1(j); overlay 6 gives the add-on the same), and a
     piece under 10 m between two of one kind folded into them (``folded``; block 46, (f); overlay 7 gives the add-on
     the same) - never a portal, a zipline or a launch pad (block 47, (d); overlay 8 the same).  "you are there" for a
-    way of no leg (section 1(c))."""
+    way of no leg (section 1(c)).
+
+    RULE 7 - when the way's whole metres are 0 (every piece a teleport, or nothing to walk), the line opens
+    "the way: about <s> s - " without the metres; otherwise "the way: <m> m, about <s> s - " as today.
+    (Block 48, (e); the design chat's 331 - his screenshot's "the way: 0 m, about 17 s - teleport to Harvest Den
+    Waypoint"; overlay 9 builds the same into the add-on's way_line.)"""
     if not way:
         return ""
     if not way.get("legs"):
@@ -678,9 +683,10 @@ def way_words(way: Mapping[str, Any] | None) -> str:
         return YOU_ARE_THERE
     seconds = max(0, int(way.get("seconds") or 0))
     about = f"about {seconds} s" if seconds < 60 else f"about {whole(seconds / 60.0)} min"
-    return (f"the way: {int(way.get('metres') or 0)} m, {about} - "
-            + ", then ".join(item if isinstance(item, str) else leg_words(item)
-                               for item in folded(said_legs(way.get("legs") or ()))))
+    metres = int(way.get("metres") or 0)
+    opens = f"the way: {metres} m, {about} - " if metres else f"the way: {about} - "
+    return opens + ", then ".join(item if isinstance(item, str) else leg_words(item)
+                                  for item in folded(said_legs(way.get("legs") or ())))
 
 
 __all__ = ["FOOT_MPS", "MEASURED_MPS", "MOUNT_NAMES", "MARKER_NAMES", "LINK_MPS", "TELEPORT_S", "TELEPORT_OTHER_MAP_S",
