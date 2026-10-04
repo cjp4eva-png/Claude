@@ -39,7 +39,7 @@ from gw2api.settings import Settings
 
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from . import (BLISH_MARKER_FOLDERS, PACKS_DIRNAME, PACKS_FILENAME, PACKS_SOURCE, ROUTES_DIRNAME, ROUTES_FILENAME,
-               ROUTES_SOURCE, is_a_pack, map_file, packs_folder)
+               ROUTES_SOURCE, is_a_pack, map_file, packs_folder, routes_folder)
 
 #: What the two files say about themselves.
 PACKS_WHAT = ("His Blish HUD marker packs as Compass read them: every pack, every trail with its map, its category "
@@ -334,6 +334,46 @@ def exactly_his_list(said: Any) -> list[str] | None:
                                                                                           for p in packs):
         return None
     return sorted(str(n) for n in listed)
+
+
+#: The packs read's counts (``BlishPacksSource.validate``): a read of exactly his listed packs passes every one's floor.
+PACKS_COUNTS = ("packs", "trails", "trail_files", "maps", "markers")
+#: The routes' count floors a network built from exactly his listed packs passes (block 47, (a)): its maps and its
+#: nodes - the waypoints' floor still stands.
+ROUTES_COUNT_FLOORS = ("maps", "nodes")
+#: ``check``'s words when it sets the count floors aside for a copy in use, as the refresh sets them aside for a read
+#: (block 48, (a); the block-47 report's Finding 1) - the design's words.
+PACKS_FLOORS_SET_ASIDE = ("the count floors set aside: the copy is exactly the packs his Blish folders list, every one "
+                          "read whole")
+ROUTES_FLOORS_SET_ASIDE = "the count floors set aside: built from exactly the packs his Blish folders list"
+
+
+def floors_set_aside_in_use(dataset: str, reference_dir: str | Path) -> tuple[frozenset[str], str]:
+    """The count floors the copy IN USE passes, as the refresh passed it (block 48, (a); the block-47 report's Finding
+    1: ``check`` still measured the copies in use against the floors the refresh had set aside, and printed [fail]
+    after his own deletions): the packs read of exactly the packs his Blish folders list, every one read whole
+    (``exactly_his_list``), passes every count floor (block 46, (a)); the network built from such a copy - routes.json
+    says "built from exactly his Blish folders list" - passes the floors of its maps and nodes (block 47, (a)).  The
+    names set aside and ``check``'s words for them; (none, "") for any other copy, any other dataset, or a file that
+    does not read: every floor judges, as before."""
+    if dataset == PACKS_SOURCE:
+        path = packs_folder(reference_dir) / PACKS_FILENAME
+    elif dataset == ROUTES_SOURCE:
+        path = routes_folder(reference_dir) / ROUTES_FILENAME
+    else:
+        return frozenset(), ""
+    try:
+        said = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset(), ""
+    if not isinstance(said, Mapping):
+        return frozenset(), ""
+    if dataset == PACKS_SOURCE:
+        return (frozenset(PACKS_COUNTS), PACKS_FLOORS_SET_ASIDE) if exactly_his_list(said) is not None \
+            else (frozenset(), "")
+    if said.get("built from exactly his Blish folders list"):
+        return frozenset(ROUTES_COUNT_FLOORS), ROUTES_FLOORS_SET_ASIDE
+    return frozenset(), ""
 
 
 def _build_or_code_moved(source: ReferenceSource, entry: Any, store: Any) -> str:
@@ -785,7 +825,7 @@ class RoutesSource(ReferenceSource):
             # take the network under the routes' count floors, and his folders are the truth about his packs.  Never
             # refused by the floors of its maps and nodes, nor by their fall against the copy in use (its bytes fall
             # with its nodes); the waypoints' floor and the golden questions stand.
-            result.floors_set_aside = {"maps", "nodes"}
+            result.floors_set_aside = set(ROUTES_COUNT_FLOORS)
             result.notes |= {"maps", "nodes", "bytes"}
         if not maps:
             result.problems.append("no map has a network")
@@ -820,4 +860,5 @@ class RoutesSource(ReferenceSource):
 __all__ = ["BlishPacksSource", "RoutesSource", "blish_folders", "nas_marker_folders", "the_lists", "held_by_blish",
            "Following", "following", "note_the_lists", "NO_PACKS_LISTED", "MANY_LEFT_AT_ONCE", "LIST_STANDS_S",
            "newest_packs", "packs_mark", "take_out", "copy_in", "exactly_his_list", "his_rows", "his_saved_trails",
-           "trails_mark", "build_networks", "map_file"]
+           "trails_mark", "build_networks", "map_file", "PACKS_COUNTS", "ROUTES_COUNT_FLOORS", "PACKS_FLOORS_SET_ASIDE",
+           "ROUTES_FLOORS_SET_ASIDE", "floors_set_aside_in_use"]

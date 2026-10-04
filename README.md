@@ -764,6 +764,15 @@ python -m compass check
 Every dataset is measured against what it must contain, and every golden
 question is asked of the data actually in use. It ends with
 `20 contract(s), 32 of 32 question(s) answered as written down.`
+The copies in use are judged as the refresh judged them (block 48): your marker
+packs read as exactly the packs your Blish folders list, every one read whole,
+and the network built from them, pass the count floors the refresh set aside for
+them, and their lines say so - "blish-packs: contract satisfied (4 checked; the
+count floors set aside: the copy is exactly the packs his Blish folders list,
+every one read whole)" and "routes: contract satisfied (3 checked; the count
+floors set aside: built from exactly the packs his Blish folders list)"; every
+other check stands (each count still required to be there, the routes' waypoints'
+floor, the golden questions). `status` prints the same contract lines.
 
 **Your projects, one project's plan, and what to do next, as text:**
 

@@ -337,16 +337,12 @@ def contract_problems(dataset: str, counts: Mapping[str, int], *, floors: bool =
     ``set_aside``: the counts whose floors alone are not asked - each is still
     required to be there (``Validation.floors_set_aside``).
     """
-    from dataclasses import replace
-
     from .contracts import check, load_contracts
 
     contracts = load_contracts()
     contract = contracts.get(dataset)
-    aside = {str(name) for name in set_aside}
-    if contract is not None and aside:
-        contract = replace(contract, requires=tuple(replace(r, minimum=0) if r.name in aside else r
-                                                    for r in contract.requires))
+    if contract is not None:
+        contract = contract.with_floors_set_aside(set_aside)
     if contract is None:
         # A dataset may be named inside a group contract - every ArenaNet dataset
         # is one requirement of "api-datasets" - in which case only its own line

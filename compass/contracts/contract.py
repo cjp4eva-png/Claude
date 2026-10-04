@@ -53,6 +53,16 @@ class Contract:
                 return entry
         return None
 
+    def with_floors_set_aside(self, names: Iterable[str]) -> "Contract":
+        """This contract with the named requirements' floors at 0 - each is still required to be there (block 47, (a):
+        the refresh's ``Validation.floors_set_aside``; block 48, (a): ``check`` judges the copies in use the same way)."""
+        from dataclasses import replace
+
+        aside = {str(name) for name in names}
+        if not aside:
+            return self
+        return replace(self, requires=tuple(replace(r, minimum=0) if r.name in aside else r for r in self.requires))
+
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "Contract":
         return cls(dataset=str(raw["dataset"]), what=str(raw.get("what") or ""),

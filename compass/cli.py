@@ -215,7 +215,18 @@ def _contract_line(dataset: str, counts: dict, fetched_at: str = "",
                             requires=tuple(r for r in contract.requires if r.name not in waiting),
                             minimum_total=contract.minimum_total)
         counts = {k: v for k, v in counts.items() if k not in waiting}
+    # The copy in use judged as the refresh judged it (block 48, (a); the block-47 report's Finding 1): his marker
+    # packs read as exactly the packs his Blish folders list, every one whole, and the network built from them, pass the
+    # count floors the refresh set aside for them - each still required to be there - and the line says so.
+    aside_words = ""
+    if reference_dir:
+        from .routes.source import floors_set_aside_in_use
+
+        aside, aside_words = floors_set_aside_in_use(dataset, reference_dir)
+        contract = contract.with_floors_set_aside(aside)
     result = check(contract, counts)
+    if aside_words and result.ok:
+        return f"contract satisfied ({result.checked} checked; {aside_words})"
     if waiting and result.ok:
         return (f"{result.describe()}; {len(waiting)} not pulled on this PC yet: "
                 + ", ".join(sorted(waiting)[:4]) + ("..." if len(waiting) > 4 else ""))
@@ -279,7 +290,10 @@ def cmd_status(args: argparse.Namespace) -> int:
             # so here rather than looking simply "current" until a clock agrees.
             if row.get("due") and row.get("due_reason") == "builder changed":
                 print(f"       {INFO} due at the next pass: builder changed")
-            print(f"       {_contract_line(row['source'], row.get('record_counts') or {}, row.get('fetched_at') or '')}")
+            # The same line `check` prints, the copy in use judged as the refresh judged it (block 48, (a)).
+            contract_words = _contract_line(row['source'], row.get('record_counts') or {}, row.get('fetched_at') or '',
+                                            settings.reference.directory)
+            print(f"       {contract_words}")
         if row.get("failure_reason"):
             print(f"       last problem: {row['failure_reason']}")
         pending = row.get("pending")
