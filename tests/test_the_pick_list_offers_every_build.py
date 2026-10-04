@@ -79,6 +79,13 @@ class TheOrder(unittest.TestCase):
                          "another site's build his bar matches (spear, condition) when Snow Crows has none")
         self.assertIsNone(self.deadeye["matched"])
 
+    def test_snow_crows_benchmark_build_stays_the_likeliest(self) -> None:
+        """Kept as today: another site's build his bar matches - named its own way, no boon word in "[aDPS]" - never
+        takes the place of the Snow Crows benchmark build his bar matched before."""
+        other = made("aw2.help", "aw2-made-spear", "Antiquary", weapons=[["Spear"]], name="Made Spear [aDPS]")
+        said = match.match([antiquary_record()], self.rows, Reference(REFERENCE), others=OTHERS + [other])[0]
+        self.assertEqual(SLUG, said["matched"]["slug"])
+
     def test_his_pick_among_the_wvw_builds(self) -> None:
         picked = match.match([antiquary_record()], self.rows, Reference(REFERENCE),
                              {"Seianyx": "guildjen-made-wvw"}, others=OTHERS)[0]

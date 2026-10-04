@@ -206,11 +206,13 @@ def match(characters: Iterable[Mapping[str, Any]], rows: Sequence[Mapping[str, A
                     and str(r.get("specialisation")) == str(elite.get("name"))
                     and (sets_match(_sets_of_row(r), sets) if r["site"] == SNOW_CROWS and not r.get("accessibuild")
                          else _site_sets_match(_sets_of_row(r), sets))}
-        # The likeliest as rotation 1 chose it - the gear's kind, damage before boons - then the sites in their order,
-        # a benchmark build before an AccessiBuild (two lists' ranks are not one order), then the site's own rank.
+        # The likeliest kept as today (block 49, section 3): Snow Crows' benchmark builds first, as rotation 1 chose
+        # among them - the gear's kind, damage before boons, its rank -; another site's (or an AccessiBuild) only where
+        # none of them matches, the sites in their order (each site names its builds its own way: "[aDPS]" is no word
+        # the gear's or the boon's order reads, so the sites are never mixed in one order).
         candidates = sorted((r for r in mine if id(r) in matching),
-                            key=lambda r: (_order(r, kind)[:2], SITE_ORDER.index(r["site"]) if r["site"] in SITE_ORDER
-                                           else 0, 1 if r.get("accessibuild") else 0, _order(r, kind)[2]))
+                            key=lambda r: (SITE_ORDER.index(r["site"]) if r["site"] in SITE_ORDER else 0,
+                                           1 if r.get("accessibuild") else 0, *_order(r, kind)))
 
         def key(r: Mapping[str, Any]) -> tuple:
             return (*place(r, profession), 0 if id(r) in matching else 1, *_order(r, kind))
