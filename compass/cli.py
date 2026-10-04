@@ -2663,7 +2663,7 @@ def cmd_rotations_status(args: argparse.Namespace) -> int:
     from .rotations.status import lines
 
     settings = load_settings(args.config)
-    for line in lines(settings.reference.directory):
+    for line in lines(settings.reference.directory, lists=bool(getattr(args, "lists", False))):
         print(line)
     return 0
 
@@ -3175,6 +3175,8 @@ def build_parser() -> argparse.ArgumentParser:
     rotations = sub.add_parser("rotations", help="the rotation helper's builds, read once per game build "
                                                  "(rotation 1)").add_subparsers(dest="rotations_command")
     p = rotations.add_parser("status", help="the builds read, when and at which game build, and each character's match")
+    p.add_argument("--lists", action="store_true",
+                   help="every character's pick list in its groups, each entry's words (block 49)")
     p.set_defaults(func=cmd_rotations_status)
     p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
                                              "the three it replaces; --remove removes it")

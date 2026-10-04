@@ -21,6 +21,42 @@ def _clock(stamp: Any) -> str:
         return "?"
 
 
+#: The health page's order of the four sites in its rotations line (block 49, section 5, the design's words).
+LINE_ORDER = ("Snow Crows", "aw2.help", "GuildJen", "MetaBattle")
+#: The heading over the low intensity builds of a pick list (overlay 10 draws the same groups).
+LOW_INTENSITY_HEADING = "low intensity"
+WVW_HEADING = "WvW"
+
+
+def sites_counts(by_site: Any, read_here: Any = None) -> str:
+    """"rotations: Snow Crows 208 builds (196 read), aw2.help 73 (61 read), GuildJen 276 (150 read), MetaBattle 333
+    (280 read)" - the four sites' builds of the pick lists and how many have a rotation on the strip (block 49,
+    section 5); a site not read on this PC yet says so."""
+    from ..everywhere import SITE_COUNTS, SITE_COUNTS_FIRST, SITE_NOT_READ_YET
+
+    parts = []
+    for index, site in enumerate(LINE_ORDER):
+        counts = (by_site or {}).get(site) or (read_here or {}).get(site)
+        if not counts:
+            parts.append(SITE_NOT_READ_YET.format(site=site))
+            continue
+        words = SITE_COUNTS_FIRST if index == 0 else SITE_COUNTS
+        parts.append(words.format(site=site, builds=int(counts.get("builds") or 0), read=int(counts.get("read") or 0)))
+    return "rotations: " + ", ".join(parts)
+
+
+def groups(choices: Iterable[Any]) -> list[tuple[str, list[Any]]]:
+    """A pick list in its groups, as the add-on draws it (block 49, sections 3 and 5): "low intensity" over the low
+    intensity builds, then one heading a specialisation."""
+    found: list[tuple[str, list[Any]]] = []
+    for choice in choices:
+        heading = LOW_INTENSITY_HEADING if choice.get("low_intensity") else str(choice.get("specialisation") or "")
+        if not found or found[-1][0] != heading:
+            found.append((heading, []))
+        found[-1][1].append(choice)
+    return found
+
+
 def rotations_counts(counts: Any) -> str:
     """"rotations: 154 builds, 131 read, 23 cannot be read" - every build of every pick list, counted (block 43,
     section 3); the health page's refresh row and this command say the same words.  Builds a pass has not reached
@@ -31,7 +67,7 @@ def rotations_counts(counts: Any) -> str:
     return said + (f", {later:,} not read yet" if later else "")
 
 
-def lines(reference_dir: str | Path) -> Iterable[str]:
+def lines(reference_dir: str | Path, lists: bool = False) -> Iterable[str]:
     path = builds_path(reference_dir)
     try:
         said = json.loads(path.read_text(encoding="utf-8"))
@@ -40,7 +76,14 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
         return
     builds = said.get("builds") or {}
     characters = said.get("characters") or []
-    if said.get("counts"):
+    if said.get("counts_by_site"):
+        # Every build of every pick list by its site (block 49, section 5), in the health page's own words - a site
+        # read but not yet in the pick lists with its own copy's counts.
+        from .site_source import SITE_SOURCES, site_index
+
+        here = {cls.site: site_index(reference_dir, cls).get("counts") for cls in SITE_SOURCES}
+        yield sites_counts(said["counts_by_site"], {k: v for k, v in here.items() if v})
+    elif said.get("counts"):
         # Every build of every pick list (block 43, section 3), in the health page's own words.
         yield rotations_counts(said["counts"])
     # His pick decides a character's build, the match only orders its list (block 42, section 2(b)).
@@ -68,19 +111,30 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
                + (f" - {build['not_timed']}" if build.get("not_timed") else ""))
     for character in characters:
         choices = character.get("choices") or []
-        pick = next((c.get("name") for c in choices if c.get("slug") == character.get("pick")), None)
+        wvw = character.get("choices_wvw") or []
+        pick = next((c.get("words") or c.get("name") for c in choices + wvw if c.get("slug") == character.get("pick")),
+                    None)
+        apart = f", {counted(len(wvw), 'WvW build')} apart" if wvw else ""
         if pick:
             yield f"  {character['character']}: picked {pick}"
-        elif choices:
-            yield (f"  {character['character']}: no pick yet - {counted(len(choices), 'build')} to pick from, "
-                   f"{choices[0].get('name')} first" + ("" if character.get("matched") else
-                                                        f" ({character.get('sentence')})"))
+        elif choices or wvw:
+            first = (choices or wvw)[0]
+            yield (f"  {character['character']}: no pick yet - {counted(len(choices), 'build')} to pick from{apart}, "
+                   f"{first.get('words') or first.get('name')} first" + ("" if character.get("matched") else
+                                                                        f" ({character.get('sentence')})"))
         else:
             yield f"  {character['character']}: {character.get('sentence')}"
+        if lists:
+            # The pick list as the add-on draws it (block 49, section 5): its groups, each entry's words.
+            for heading, entries in groups(choices) + ([(WVW_HEADING, wvw)] if wvw else []):
+                yield f"    {heading}"
+                for choice in entries:
+                    yield f"      {choice.get('words') or choice.get('name')}"
     log = folder(reference_dir) / REQUESTS_LOG
     if log.is_file():
         rows = log.read_text(encoding="utf-8").splitlines()[1:]
         yield f"requests.log: {counted(len(rows), 'request')} in all" + (f", the last {rows[-1].split(chr(9))[0]}" if rows else "")
 
 
-__all__ = ["lines", "rotations_counts"]
+__all__ = ["lines", "rotations_counts", "sites_counts", "groups", "LINE_ORDER", "LOW_INTENSITY_HEADING",
+           "WVW_HEADING"]

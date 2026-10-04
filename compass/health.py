@@ -527,15 +527,22 @@ ROTATIONS_READ = "rotations: read with the reference data at a game update"
 
 
 def _rotations_words(settings: Settings) -> str:
-    """"rotations: 154 builds, 131 read, 23 cannot be read; read with the reference data at a game update; last read
-    2 October, build 208039" - every build of every pick list counted (block 43, section 3) once a pass has counted
-    them, the Peu way after."""
+    """"rotations: Snow Crows 208 builds (196 read), aw2.help 73 (61 read), GuildJen 276 (150 read), MetaBattle 333
+    (280 read); read with the reference data at a game update; last read 4 October, build 208039" - every build of
+    every pick list counted by its site (block 49, section 5) once a pass has counted them; before that the Snow
+    Crows count of block 43 ("rotations: 154 builds, 131 read, 23 cannot be read"), the Peu way after."""
     from .rotations import SOURCE_NAME, builds_path
-    from .rotations.status import rotations_counts
+    from .rotations.site_source import SITE_SOURCES, site_index
+    from .rotations.status import rotations_counts, sites_counts
 
     said, _ = _read_json(builds_path(settings.reference.directory))
     counts = (said or {}).get("counts") if isinstance(said, Mapping) else None
+    by_site = (said or {}).get("counts_by_site") if isinstance(said, Mapping) else None
     when = _read_at_an_update(settings, SOURCE_NAME, ROTATIONS_READ)
+    if by_site:
+        # A site whose copy is read but not yet in the pick lists: its own copy's counts.
+        here = {cls.site: site_index(settings.reference.directory, cls).get("counts") for cls in SITE_SOURCES}
+        return f"{sites_counts(by_site, {k: v for k, v in here.items() if v})}; {when[len('rotations: '):]}"
     if not counts:
         return when
     return f"{rotations_counts(counts)}; {when[len('rotations: '):]}"

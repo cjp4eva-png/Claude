@@ -948,6 +948,12 @@ true | false, "says": "<why not ready>", "words": "<the entry's words>"}, ...], 
 "priority", `"opener"` (its steps, walked as a precast before combat), `"priority"` (its
 skills in order, in the loop steps' shape) and `"words": "use these off cooldown, in this
 order"`; for "loop", `"precast"` and `"loop"` as before. The way's ground part is untouched.
+The health page's refresh row counts them by site - "rotations: Snow Crows 208 builds (196
+read), aw2.help 73 (61 read), GuildJen 276 (150 read), MetaBattle 333 (280 read); read with
+the reference data at a game update; last read 4 October, build 208039" (a site not read on
+this PC yet: "GuildJen not read yet"); the window lists the builds nowhere - `rotations status
+--lists` prints every character's pick list in the add-on's groups ("low intensity", then
+one heading a specialisation, then "WvW"), each entry's words.
 
 ```
 python -m compass rotations status

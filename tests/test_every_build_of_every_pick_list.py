@@ -120,7 +120,8 @@ class EveryBuildOfEveryPickList(unittest.TestCase):
         self.assertEqual(CANNOT_READ_THE_PAGE.format(reason=WHY), choice["says"])
         self.assertEqual("Compass cannot read this build's page: " + WHY, choice["says"])
         # The others read - the revenant's loop, timed by a thief's made log, says so on its row (block 44, 1(h)).
-        self.assertFalse([c for c in answer["choices"] if c["slug"] not in (REFUSED, LEGENDARY) and "says" in c],
+        # (Every entry carries "says" since block 49's feed shape - "" when there is nothing to say.)
+        self.assertFalse([c for c in answer["choices"] if c["slug"] not in (REFUSED, LEGENDARY) and c.get("says")],
                          "the others read")
         self.assertEqual("its loop is not timed by its log",
                          next(c for c in answer["choices"] if c["slug"] == LEGENDARY)["says"])
@@ -133,7 +134,9 @@ class EveryBuildOfEveryPickList(unittest.TestCase):
         part.files = type(part.files)()
         self.assertEqual("Compass cannot read this build's page: " + WHY, part.answer("El Chavo")["reason"])
         lines = list(status.lines(self.reference))
-        self.assertEqual("rotations: 8 builds, 7 read, 1 cannot be read", lines[0])
+        # By site since block 49 (section 5): the other three not read in this made pass.
+        self.assertEqual("rotations: Snow Crows 8 builds (7 read), aw2.help not read yet, GuildJen not read yet, "
+                         "MetaBattle not read yet", lines[0])
         self.assertTrue(any(line.endswith(": Compass cannot read this build's page: " + WHY) for line in lines), lines)
 
     def test_a_revenants_page_waits_for_the_legends_list_and_is_read_when_it_comes(self) -> None:
