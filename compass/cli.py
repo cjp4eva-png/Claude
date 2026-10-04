@@ -184,8 +184,10 @@ def _not_pulled_here(contract: Any, reference_dir: str | Path) -> set[str]:
 
 
 def _contract_line(dataset: str, counts: dict, fetched_at: str = "",
-                   reference_dir: str | Path = "") -> str:
-    """Whether this dataset satisfies its contract, or exactly what is missing."""
+                   reference_dir: str | Path = "", older_code: bool = False) -> str:
+    """Whether this dataset satisfies its contract, or exactly what is missing.  ``older_code``: the copy in use was
+    made by older code than the source's (its builder moved) - a count the contract asks for since then is not the
+    copy's fault (block 49: Snow Crows' AccessiBuilds count; the refresh job makes the copy again at its next pass)."""
     from .contracts import check, load_contracts
 
     contracts = load_contracts()
@@ -230,6 +232,9 @@ def _contract_line(dataset: str, counts: dict, fetched_at: str = "",
     if waiting and result.ok:
         return (f"{result.describe()}; {len(waiting)} not pulled on this PC yet: "
                 + ", ".join(sorted(waiting)[:4]) + ("..." if len(waiting) > 4 else ""))
+    if result.missing and older_code:
+        return (f"contract not checked: this copy was made by older code, before it counted "
+                f"{', '.join(result.missing)} - the refresh job makes it again at its next pass")
     if result.missing and fetched_at and contract.measured_at and fetched_at[:10] < contract.measured_at[:10]:
         # The copy in use was adopted before this contract was written, so these
         # counts were never taken against it.  That is not the same as the data
@@ -292,7 +297,8 @@ def cmd_status(args: argparse.Namespace) -> int:
                 print(f"       {INFO} due at the next pass: builder changed")
             # The same line `check` prints, the copy in use judged as the refresh judged it (block 48, (a)).
             contract_words = _contract_line(row['source'], row.get('record_counts') or {}, row.get('fetched_at') or '',
-                                            settings.reference.directory)
+                                            settings.reference.directory,
+                                            older_code=row.get("due_reason") == "builder changed")
             print(f"       {contract_words}")
         if row.get("failure_reason"):
             print(f"       last problem: {row['failure_reason']}")
@@ -2196,7 +2202,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                          market_dir=Path(settings.storage.directory) / "market", settings=settings)
         row = rows.get(name) or {}
         line = _contract_line(name, counts, row.get("fetched_at") or "",
-                              settings.reference.directory)
+                              settings.reference.directory, older_code=row.get("due_reason") == "builder changed")
         if name == "legendaries":
             # Its counts are the manifest's; the file itself is checked too, row
             # by row and against the hash the manifest adopted.

@@ -784,7 +784,12 @@ count floors set aside: the copy is exactly the packs his Blish folders list,
 every one read whole)" and "routes: contract satisfied (3 checked; the count
 floors set aside: built from exactly the packs his Blish folders list)"; every
 other check stands (each count still required to be there, the routes' waypoints'
-floor, the golden questions). `status` prints the same contract lines.
+floor, the golden questions). `status` prints the same contract lines. A copy made
+by older code than its source's (its builder moved on) is not failed for a count
+its contract asks for since then: "contract not checked: this copy was made by older
+code, before it counted accessibuilds - the refresh job makes it again at its next
+pass" (block 49), and the rotations' golden question judges a pick list made before
+block 49 by its own order.
 
 **Your projects, one project's plan, and what to do next, as text:**
 

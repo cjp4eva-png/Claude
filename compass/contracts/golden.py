@@ -1561,8 +1561,9 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         if not choices and not str(character.get("sentence") or "").startswith("no benchmark build matches"):
             unlisted += 1
         # The order of block 49, section 3 (his 337): the low intensity builds first, then the specialisations
-        # alphabetically (the core profession's last), within each the sites in their fixed order.
-        for listing in (choices, character.get("choices_wvw") or []):
+        # alphabetically (the core profession's last), within each the sites in their fixed order - asked of lists
+        # made by that code (a copy of before kept its own order until the refresh job's next pass).
+        for listing in ((choices, character.get("choices_wvw") or []) if said.get("counts_by_site") else ()):
             places = [place(c, str(character.get("profession") or "")) for c in listing]
             if places != sorted(places):
                 unordered += 1
@@ -1580,7 +1581,8 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         listed += 1 if choices else 0
     timed, untimed, unreadable = 0, 0, 0
     for slug, build in builds.items():
-        if not build.get("file"):
+        if not build.get("file") or build.get("accessibuild"):
+            # An AccessiBuild (block 49) is a priority with no benchmark log: nothing for a log to time.
             continue
         try:
             made = json.loads(build_path(reference, build["profession"], slug).read_text(encoding="utf-8"))
