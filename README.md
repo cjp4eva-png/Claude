@@ -939,6 +939,16 @@ first within their own; the WvW builds in a list of their own; each entry "<name
 " · no rotation Compass can read" after a build with none. When another site's copy
 changes, the next pass makes the lists again, asking nothing it has read.
 
+The overlay feed carries them in THE FEED SHAPE (block 49, section 4; the add-on's overlay 10
+reads it word for word): `"rotation": {"choices": [{"slug", "name", "site": "<Snow Crows |
+aw2.help | GuildJen | MetaBattle>", "mode": "<raid | open world | wvw>", "specialisation",
+"low_intensity": true | false, "updated": "<the site's words>", "apm": <n or null>, "ready":
+true | false, "says": "<why not ready>", "words": "<the entry's words>"}, ...], "choices_wvw":
+[<the WvW builds, the same shape>], "kind": "loop" | "priority", ...}` - for a pick of kind
+"priority", `"opener"` (its steps, walked as a precast before combat), `"priority"` (its
+skills in order, in the loop steps' shape) and `"words": "use these off cooldown, in this
+order"`; for "loop", `"precast"` and `"loop"` as before. The way's ground part is untouched.
+
 ```
 python -m compass rotations status
 ```

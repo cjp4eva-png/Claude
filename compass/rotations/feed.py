@@ -8,9 +8,14 @@ For the character the game says he is on (the feed's "character"):
   add-on keeps his pick in its own settings file (``rotation_picks`` in overlay.json, written by its one worker),
   and this window reads that file in the add-on's own folder (the folder it writes its port note in) - the add-on
   makes no write to Compass;
-* ``choices``: always, his pick list - the builds of his elite specialisation (builds.json, the refresh job's pass
-  on the recording PC), the builds his active bar matches first, the likeliest at the top: the add-on draws the
-  list in this order; each says whether it is read yet;
+* ``choices``: always, his pick list - since block 49 (section 4, THE FEED SHAPE shared with the add-on's overlay 10
+  word for word) every raid and open world build of his profession from the four sites, in builds.json's order (the
+  low intensity builds first, then the specialisations), each ``{"slug", "name", "site", "mode", "specialisation",
+  "low_intensity", "updated", "apm", "ready", "says", "words"}``; and ``choices_wvw``, the WvW builds in the same
+  shape, apart;
+* ``kind``: "loop" - the ``precast`` and the ``loop`` below, as rotation 1 drew them - or "priority" (aw2.help's
+  builds, Snow Crows' AccessiBuilds, a priority list): ``opener`` (its steps walked as a precast), ``priority`` (its
+  skills in order, the loop steps' shape) and ``words``, "use these off cooldown, in this order";
 * ``precast`` and ``loop``: every step with its skill id and name, its key slot (``weapon2``, ``profession2``,
   ``utility1`` ... - the add-on turns a slot into his own key), its ms from the loop's start and its cast's
   length from the benchmark log, or the sentence "no cast in the log"; ``pictures`` holds each skill's picture
@@ -34,9 +39,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..everywhere import (HOLDINGS_NOT_READ, LOOP_NOT_TIMED, NONE_HELD, NO_ROTATIONS_YET, NOT_IN_THE_CHARACTERS_RECORD,
-                          PICK_A_BUILD, ROTATION_NOT_READ_YET)
+                          PICK_A_BUILD, ROTATION_NOT_READ_YET, USE_OFF_COOLDOWN, choice_words)
 from . import build_path, builds_path, cannot_read_words
 from .match import ADDON_SETTINGS, PICKS_KEY
+from .sites import PRIORITY, RAID, SNOW_CROWS
 
 #: The skills' pictures, beside the items' (overlay-icons/skills/<skill id>.png): a skill's number and an item's
 #: can be the same number.
@@ -106,8 +112,9 @@ class RotationPart:
     def answer(self, character: str) -> dict[str, Any] | None:
         if not character:
             return None
-        said: dict[str, Any] = {"character": character, "build": None, "reason": "", "precast": [], "loop": [],
-                                "pictures": {}, "food": None, "utility": None, "choices": []}
+        said: dict[str, Any] = {"character": character, "build": None, "reason": "", "kind": "loop", "precast": [],
+                                "loop": [], "pictures": {}, "food": None, "utility": None, "choices": [],
+                                "choices_wvw": []}
         builds = self.files.read(builds_path(self.reference))
         if not isinstance(builds, Mapping):
             said["reason"] = NO_ROTATIONS_YET
@@ -129,30 +136,52 @@ class RotationPart:
                 return LOOP_NOT_TIMED if found.get("not_timed") else ""
             return cannot_read_words(found)
 
-        # His pick list, always, in builds.json's order - the builds his bar matches first (block 42, section 2(b));
-        # a build of it Compass cannot read says so on its own row (block 43, section 3).
-        said["choices"] = [{"slug": c.get("slug"), "name": c.get("name"),
-                            "ready": bool((index.get(c.get("slug")) or {}).get("file")),
-                            **({"says": cannot(c.get("slug"))} if cannot(c.get("slug")) else {})}
-                           for c in entry.get("choices") or ()]
+        def shaped(c: Mapping[str, Any]) -> dict[str, Any]:
+            """A pick list entry in THE FEED SHAPE (block 49, section 4 - shared with the add-on's overlay 10 word for
+            word): who, from which site and mode, its specialisation, the low intensity mark, the site's own updated
+            words, its APM (a number, or null), whether it is read, why not, and its words."""
+            slug = c.get("slug")
+            if "words" in c:
+                ready, says = bool(c.get("ready")), str(c.get("says") or "")
+            else:
+                # builds.json made by older code (before block 49): the Snow Crows index says it.
+                ready, says = bool((index.get(slug) or {}).get("file")), cannot(slug)
+            return {"slug": slug, "name": c.get("name"), "site": c.get("site") or SNOW_CROWS,
+                    "mode": c.get("mode") or RAID, "specialisation": c.get("specialisation"),
+                    "low_intensity": bool(c.get("low_intensity")), "updated": str(c.get("updated") or ""),
+                    "apm": c.get("apm") if isinstance(c.get("apm"), int) else None, "ready": ready, "says": says,
+                    "words": str(c.get("words") or choice_words(str(c.get("name") or ""), SNOW_CROWS,
+                                                                str(c.get("updated") or ""), None, ready))}
+
+        # His pick lists, always, in builds.json's order (block 49, section 3): the raid and open world builds, and
+        # the WvW builds apart - the add-on shows those behind its own switch (overlay 10).
+        said["choices"] = [shaped(c) for c in entry.get("choices") or ()]
+        said["choices_wvw"] = [shaped(c) for c in entry.get("choices_wvw") or ()]
         # HIS PICK decides the build, never the match: no pick, no strip.
         pick = self._picks().get(str(entry.get("character"))) or entry.get("pick")
-        chosen = next((c for c in entry.get("choices") or () if c.get("slug") == pick), None)
+        chosen = next((c for c in list(entry.get("choices") or ()) + list(entry.get("choices_wvw") or ())
+                       if c.get("slug") == pick), None)
         picked = chosen is not None
         if chosen is None:
-            said["reason"] = PICK_A_BUILD if said["choices"] else str(entry.get("sentence") or "")
+            said["reason"] = PICK_A_BUILD if said["choices"] or said["choices_wvw"] else str(entry.get("sentence") or "")
             return said
         document = self.files.read(build_path(self.reference, str(chosen.get("profession")), str(chosen.get("slug"))))
         if not isinstance(document, Mapping):
-            said["reason"] = cannot(chosen.get("slug")) or ROTATION_NOT_READ_YET.format(build=chosen.get("name"))
+            said["reason"] = (str(chosen.get("says") or "") if "words" in chosen else cannot(chosen.get("slug"))) \
+                or ROTATION_NOT_READ_YET.format(build=chosen.get("name"))
             return said
+        kind = PRIORITY if document.get("kind") == PRIORITY else "loop"
+        said["kind"] = kind
         said["build"] = {"slug": document.get("slug"), "name": document.get("name"), "picked": picked,
-                         "loop_kind": document.get("loop_kind") or "loop",
+                         "loop_kind": document.get("loop_kind") or "loop", "kind": kind,
+                         "site": document.get("site") or SNOW_CROWS, "mode": document.get("mode") or RAID,
+                         "updated": str(document.get("updated") or ""),
                          "profession": document.get("profession"), "specialisation": document.get("specialisation"),
                          "dps": (document.get("log") or {}).get("dps"), "game_build": document.get("game_build"),
                          "log": (document.get("sources") or {}).get("log"), "page": (document.get("sources") or {}).get("page")}
         pictures: dict[str, str] = {}
-        for part in ("precast", "loop"):
+
+        def steps_of(part: str) -> list[dict[str, Any]]:
             steps = []
             for step in document.get(part) or ():
                 skill_id = int(step.get("skill_id") or 0)
@@ -160,11 +189,21 @@ class RotationPart:
                 steps.append({"skill_id": skill_id, "name": step.get("name"), "slot": slot,
                               "set": weapon_set, "ms": step.get("ms"), "duration": step.get("duration"),
                               "note": step.get("note") or ""})
-                if skill_id and str(skill_id) not in pictures:
+                if skill_id > 0 and str(skill_id) not in pictures:
                     uri = self.icons.data_uri(skill_id, str(step.get("icon") or ""))
                     if uri:
                         pictures[str(skill_id)] = uri
-            said[part] = steps
+            return steps
+
+        if kind == PRIORITY:
+            # A priority build (block 49, section 4; his 335): its opener walked as a precast before combat, then
+            # its skills in order - "use these off cooldown, in this order" - never a loop.
+            said["opener"] = steps_of("precast")
+            said["priority"] = steps_of("loop")
+            said["words"] = USE_OFF_COOLDOWN
+        else:
+            said["precast"] = steps_of("precast")
+            said["loop"] = steps_of("loop")
         said["pictures"] = pictures
         said["food"] = self._consumable(document.get("food"))
         said["utility"] = self._consumable(document.get("utility"))
