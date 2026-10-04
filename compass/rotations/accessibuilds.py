@@ -53,6 +53,12 @@ def page_words(page: str) -> dict[str, str]:
     return said
 
 
+def chat_code(page: str) -> str:
+    """The build's chat code, as its "Build Template" button carries it in the page ("" when the page has none)."""
+    found = re.search(r"\[&([A-Za-z0-9+/]+=*)\]", _html.unescape(page))
+    return f"[&{found.group(1)}]" if found else ""
+
+
 _ROW = re.compile(r'<a href="(?:https://snowcrows\.com)?(/builds/accessibuilds/([a-z-]+)/([a-z0-9-]+))"[^>]*>(.*?)</a>',
                   re.S)
 _SPEC_HEADING = re.compile(r'<h2 class="text-lg font-medium[^"]*"[^>]*>\s*([^<]+?)\s*</h2>')
@@ -186,5 +192,5 @@ def rotation(page: str) -> dict[str, Any]:
     return {"kind": "priority", "opener": opener, "steps": steps, "form": form}
 
 
-__all__ = ["page_words", "build_list", "checked", "list_component", "load_more_call", "load_more_answer", "rotation",
+__all__ = ["page_words", "chat_code", "build_list", "checked", "list_component", "load_more_call", "load_more_answer", "rotation",
            "LIST_URL", "LIVEWIRE_URL", "MODE", "LIST_FLOOR"]

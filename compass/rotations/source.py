@@ -794,7 +794,7 @@ class SnowCrowsRotationsSource(ReferenceSource):
             said["refused"].append(f"{slug}: {exc}")
             return build
         build["updated"] = page["words"]["words"]
-        build["chat_code"] = ""
+        build["chat_code"] = accessibuilds.chat_code(text)
         build["bar"] = dict(page["bar"])
         build["rotation_form"] = rotation.get("form") or ""
         if rotation.get("kind") != sites.PRIORITY or len(rotation.get("steps") or ()) < sites.FEWEST_STEPS:

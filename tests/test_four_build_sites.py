@@ -172,7 +172,8 @@ def accessi_page() -> str:
     rest = SC_PAGE.decode("utf-8").split("<h3>Skills</h3>", 1)[1]
     words = ('<div class="md:inline block mb-2"><i class="fa-solid fa-calendar mr-1"></i> Updated <span class="x">'
              'Jan 02, 2026</span></div><div class="md:inline"><i class="fa-solid fa-info-circle mr-1 "></i> <span '
-             'class="x">AccessiBuilds - January 2026 Balance</span></div>')
+             'class="x">AccessiBuilds - January 2026 Balance</span></div>'
+             '<button x-on:click="copy(&#39;[&amp;DQUcMhMuBzcAAAAA]&#39;)">Build Template</button>')
     rotation = ('<div id="rotation"><h3 id="key">Key Concepts</h3><p>' + chip(13026) + '</p>'
                 '<h3 id="opener">Opener</h3><ol><li>' + chip(13028) + '</li><li>' + chip(13050) + '</li></ol>'
                 '<h3 id="step-one">Step One</h3><p>Use these off cooldown:</p><ul><li>' + chip(13037) + '</li>'
@@ -355,6 +356,7 @@ class GuildJenRead(unittest.TestCase):
 
 class AccessiBuildsRead(unittest.TestCase):
     def test_a_snow_crows_pages_words(self) -> None:
+        self.assertEqual("[&DQUcMhMuBzcAAAAA]", accessibuilds.chat_code(accessi_page()), "its template button's code")
         said = accessibuilds.page_words(accessi_page())
         self.assertEqual(("Updated Jan 02, 2026", "AccessiBuilds - January 2026 Balance",
                           "Updated Jan 02, 2026, AccessiBuilds - January 2026 Balance"),
