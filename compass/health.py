@@ -551,6 +551,14 @@ PACKS_NOT_READ = "marker packs: not read yet"
 PACKS_TAKEN_OUT = "taken out at the last read: {names}"
 ROUTES_WORDS = "routes: {maps:,} maps, {size} MB, rebuilt {at}"
 ROUTES_NOT_BUILT = "routes: not built yet"
+#: While a network built is refused, the routes line says so and why (block 48, (c); the block-47 check's T34 and
+#: Finding 5: the reason lived in the refresh log alone, the page showed "72 of 73 current" in red and the refusal
+#: repeated every hourly pass): the refusal's reason as the log writes it, the network in use with its maps and its
+#: time; gone once a build is accepted.
+ROUTES_REFUSED = ("routes: the network built at {at} was refused: {reason}; the network in use stays ({maps:,} maps, "
+                  "built {built})")
+#: The pipeline's own opening of a refusal's reason ("rejected as invalid: ..."): "was refused" says it already.
+REFUSED_OPENING = "rejected as invalid: "
 
 
 def _day_month_clock(stamp: Any) -> str:
@@ -601,9 +609,32 @@ def _routes_words(settings: Settings) -> str:
     said, _ = _read_json(routes_folder(settings.reference.directory) / ROUTES_FILENAME)
     if not isinstance(said, Mapping) or not said.get("built_at"):
         return ROUTES_NOT_BUILT
+    refused = _routes_refused(settings)
+    if refused is not None:
+        at, reason = refused
+        return ROUTES_REFUSED.format(at=at, reason=reason, maps=len(said.get("maps") or ()),
+                                     built=_day_month_clock(said.get("built_at")))
     megabytes = float(said.get("bytes") or 0) / 1_000_000
     size = f"{megabytes:.1f}" if megabytes < 10 else f"{megabytes:,.0f}"
     return ROUTES_WORDS.format(maps=len(said.get("maps") or ()), size=size, at=_day_month_clock(said.get("built_at")))
+
+
+def _routes_refused(settings: Settings) -> tuple[str, str] | None:
+    """(when, why) a network built after the one in use was refused - while that refusal stands: the manifest's routes
+    entry keeps its reason, its time and how it ended ("refused") until a build is accepted (block 48, (c)).  None
+    when the last build was accepted, or ended any other way."""
+    from .routes import ROUTES_SOURCE
+
+    manifest, _ = _read_json(Path(settings.reference.directory) / MANIFEST_FILENAME)
+    entry = ((manifest or {}).get("sources") or {}).get(ROUTES_SOURCE) if isinstance(manifest, Mapping) else None
+    if not isinstance(entry, Mapping) or not entry.get("failure_reason"):
+        return None
+    if str((entry.get("failed_under") or {}).get("how") or "") != "refused":
+        return None
+    reason = str(entry["failure_reason"])
+    if reason.startswith(REFUSED_OPENING):
+        reason = reason[len(REFUSED_OPENING):]
+    return _day_month_clock(entry.get("failed_at")), reason
 
 
 def _read_at_an_update(settings: Settings, source: str, said: str) -> str:

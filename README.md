@@ -664,7 +664,10 @@ counts - "marker packs: 18 packs, 14,559 trails, 6,741 mount markers, read 3 Oct
 rebuilt 3 Oct 18:48" (10.4 MB with the hops; from 10 MB on the row says whole megabytes). After a read that took packs
 out of Compass's copy, the packs line names them after its counts - "marker packs: 16 packs, 7,985 trails, 2,006 mount
 markers, read 3 Oct 21:53; taken out at the last read: LadyElyssa, LadyElyssaAP" (the archives' names without .taco;
-nothing when the last read took none out - block 48).
+nothing when the last read took none out - block 48). While a network built after the one in use is refused, the
+routes line says so and why, in the refresh log's words - "routes: the network built at 3 Oct 22:00 was refused: below
+the contract's floor: nodes 882,520 of 1,000,000; the network in use stays (406 maps, built 3 Oct 21:58)" - until a
+build is accepted (block 48).
 
 The local copies go under `C:\Users\<you>\GW2Compass\reference\`.
 
