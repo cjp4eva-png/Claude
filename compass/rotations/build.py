@@ -29,8 +29,9 @@ from .skills import Reference
 #: Raise by one whenever how a build file is made changes: every file made by older code is made again from
 #: the sources kept on this PC at the next pass - no request.  4 (block 43, section 3): the loop's kind ("loop" or
 #: "priority"), a revenant's two legends on its bar, the page layouts rotation 1 refused - and every page refused
-#: by older code read again from the page kept here.
-MADE_BY = 4
+#: by older code read again from the page kept here.  5 (block 48, (d); list item 195): a step tied to the page's
+#: bar by the skill's name when its number and the flip miss (Sword of Justice 55027 -> the bar's 9168, utility2).
+MADE_BY = 5
 #: The longest the first repetition of the loop may stretch over the log, in ms: past it, a "match" is chance.
 LOOP_SPAN_MS = 120_000
 #: A weapon swap's name on a step (the game's own control is "Swap Weapons"; the pages write "Weapon Swap").

@@ -915,7 +915,11 @@ build each character's active bar matches (or the sentence that says none does),
 builds the refresh job read, when and at which game build, and how many requests it made.
 The refresh job reads them itself, inside its hourly pass, only when the game build
 changes or a build that matters has no file yet; this prints what it read and asks
-nothing.
+nothing. Each step's key slot comes from the page's bar: by the skill's number, by a
+bar skill's flip, or - when both miss - by the skill's name (a page may write Sword of
+Justice 9168 in its bar and 55027 in its opener - block 48); when how a build file is
+made changes, every file is made again from the sources kept on this PC at the next
+pass, with no request.
 
 ```
 python -m compass rotations status

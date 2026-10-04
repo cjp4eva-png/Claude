@@ -7,7 +7,9 @@ THE SLOTS are the eighteen the add-on learns keys for (rotation 1, section 3): `
 skill's slot, in this order:
 
 1. the bar: the heal, the three utilities and the elite by id - and a skill that is one of them flipped
-   (Thousand Needles is Prepare Thousand Needles' second press);
+   (Thousand Needles is Prepare Thousand Needles' second press) - and, when the number and the flip miss, by the
+   skill's name: the bar skill of the same name, then a bar skill whose flip has it (block 48, (d): a page names
+   Sword of Justice 9168 in its bar and 55027 in its opener);
 2. the profession's own skills (Compass's professions list, ``Profession_N``) by id, then by name -
    Antiquary's artifacts are listed there as profession skill 2 under one id while the log casts them
    under another (Forged Surfer Dash: 76550 in the list, 76633 in the log);
@@ -241,6 +243,18 @@ class Reference:
                 return slot, ""
         row = self.skill(skill_id) or {}
         name = str(row.get("name") or "")
+        # By NAME when the number and the flip miss (block 48, (d); list item 195): Snow Crows' page names Sword of
+        # Justice 9168 in its bar and 55027 in its opener - api-skills holds four skills of that name (9168, 44846,
+        # 55027, 55019), one icon - so the step had no slot and the add-on drew no key; Well of Darkness, Well of
+        # Suffering and Grenade Kit the same.  The bar skill of the same name, then a bar skill whose flip has it.
+        if name:
+            for held, slot in on_bar.items():
+                if str((self.skill(held) or {}).get("name") or "") == name:
+                    return slot, ""
+            for held, slot in on_bar.items():
+                flip = (self.skill(held) or {}).get("flip_skill")
+                if flip and str((self.skill(int(flip)) or {}).get("name") or "") == name:
+                    return slot, ""
         prof = self.professions.get(profession.lower()) or {}
         listed = [one for one in prof.get("skills") or () if str(one.get("slot") or "").startswith("Profession_")]
         for one in listed:
