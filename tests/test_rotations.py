@@ -378,7 +378,7 @@ class ThePass(unittest.TestCase):
         ok, got, _ = ask({"settings": self.settings})
         self.assertTrue(ok, got)
         # Block 43, section 3: every build of the pick lists counted, in the health page's words.
-        self.assertIn("rotations: 7 builds, 1 read, 0 cannot be read, 6 not read yet; 1 build read, each loop timed "
+        self.assertIn("rotations: 8 builds, 1 read, 0 cannot be read, 7 not read yet; 1 build read, each loop timed "
                       "by its own log, every other with its reason (a pass limited to 1 of them", got)
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         said["limited_to"] = None
@@ -420,23 +420,29 @@ class TheMatch(unittest.TestCase):
         self.assertEqual("no benchmark build matches El Chavo's bar: Thief, Deadeye, Pistol & Pistol / Shortbow",
                          deadeye["sentence"])
         self.assertTrue(deadeye["choices"])
-        self.assertTrue(all(c["specialisation"] == "Deadeye" for c in deadeye["choices"]))
+        # Every build of his profession since block 49 (section 3), not his elite specialisation's alone.
+        self.assertTrue(all(c["profession"] == "thief" for c in deadeye["choices"]))
+        self.assertTrue({"Deadeye", "Antiquary"} <= {c["specialisation"] for c in deadeye["choices"]})
 
     def test_every_character_has_its_pick_list_the_match_only_orders_it(self) -> None:
-        """Block 42, section 2(b) (his 167): the builds his bar matches first - the likeliest as "matched" - then
-        every other build of his elite specialisation in the gear's order; none left out, and nothing picked."""
+        """Block 42, section 2(b) (his 167), widened by block 49 (section 3; his 337): EVERY build of his profession,
+        the specialisations in alphabetical order (the core profession's last), within each the builds his bar matches
+        first - the likeliest as "matched" - then the rest in the gear's order; none left out, and nothing picked."""
         antiquary, deadeye = match.match([antiquary_record(), deadeye_record()], self.rows, self.ref)
-        theirs = [r["slug"] for r in self.rows if r["profession"] == "thief" and r.get("specialisation") == "Antiquary"]
-        self.assertEqual(sorted(theirs), sorted(c["slug"] for c in antiquary["choices"]), "every Antiquary build")
-        self.assertEqual(SLUG, antiquary["choices"][0]["slug"], "the likeliest first")
-        self.assertEqual(antiquary["matched"]["slug"], antiquary["choices"][0]["slug"])
+        thieves = [r["slug"] for r in self.rows if r["profession"] == "thief"]
+        self.assertEqual(sorted(thieves), sorted(c["slug"] for c in antiquary["choices"]), "every thief build")
+        specs = [c["specialisation"] for c in antiquary["choices"]]
+        self.assertEqual(sorted(specs, key=lambda s: (s == "Thief", s)), specs, "the specialisations in a fixed order")
+        first_antiquary = next(c for c in antiquary["choices"] if c["specialisation"] == "Antiquary")
+        self.assertEqual(SLUG, first_antiquary["slug"], "the likeliest first within its specialisation")
+        self.assertEqual(antiquary["matched"]["slug"], first_antiquary["slug"])
         self.assertEqual("", antiquary["sentence"])
         self.assertIsNone(antiquary["pick"])
-        deadeyes = [r["slug"] for r in self.rows if r["profession"] == "thief" and r.get("specialisation") == "Deadeye"]
-        self.assertEqual(sorted(deadeyes), sorted(c["slug"] for c in deadeye["choices"]))
-        # In the gear's order where his bar matches none: a "Power" build before a "Condition" one for gear without
-        # condition damage, damage before boons, then Snow Crows' own order.
-        kinds = [c["name"].split(" ")[0].lower() for c in deadeye["choices"]]
+        self.assertEqual(sorted(thieves), sorted(c["slug"] for c in deadeye["choices"]))
+        # In the gear's order where his bar matches none, within each specialisation: a "Power" build before a
+        # "Condition" one for gear without condition damage, damage before boons, then Snow Crows' own order.
+        deadeyes = [c for c in deadeye["choices"] if c["specialisation"] == "Deadeye"]
+        kinds = [c["name"].split(" ")[0].lower() for c in deadeyes]
         self.assertEqual(sorted(kinds, key=lambda k: k != "power"), kinds)
 
     def test_every_build_of_every_pick_list_is_read(self) -> None:
@@ -455,7 +461,8 @@ class TheMatch(unittest.TestCase):
         answered = match.match([antiquary_record(), deadeye_record()], self.rows, self.ref)
         source = SnowCrowsRotationsSource(addon_dir=temp_root() / "no-add-on")
         source.pull_every_choice = False
-        deadeyes = {r["slug"] for r in self.rows if r["profession"] == "thief" and r.get("specialisation") == "Deadeye"}
+        # A no-match character's whole list is every build of its profession since block 49.
+        deadeyes = {r["slug"] for r in self.rows if r["profession"] == "thief"}
         self.assertEqual({SLUG} | deadeyes, set(source._to_pull(answered)))
         other = answered[0]["choices"][1]["slug"]
         answered[0]["pick"] = other

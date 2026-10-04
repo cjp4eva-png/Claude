@@ -136,11 +136,13 @@ class OnlyACopyWithNoBuildIsRefusedTests(APass):
         store, _ = self.store(207970, only={SLUG})
         store.refresh("snowcrows-rotations")
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
-        said["limited_to"] = None                  # every build of the lists asked for: 6 neither read nor refused
+        # every build of the lists asked for: 7 a list neither read nor refused (every thief build on both lists
+        # since block 49)
+        said["limited_to"] = None
         builds_path(self.reference).write_text(json.dumps(said), encoding="utf-8")
         ok, got, _ = ask({"settings": self.settings})
         self.assertTrue(ok, got)
-        self.assertIn("; 6 builds of the pick lists not read yet, said on its row", got)
+        self.assertIn("; 14 builds of the pick lists not read yet, said on its row", got)
 
 
 class AFailedCopyWaitsForTheNextGameUpdateTests(APass):

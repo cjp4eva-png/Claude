@@ -43,16 +43,17 @@ from urllib.parse import urlparse
 from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
 
-from ..everywhere import LOOP_NOT_TIMED
+from ..everywhere import LOOP_NOT_TIMED, ROTATION_NOT_READ_YET
 from ..http import HttpClient, HttpError
 from ..words import counted
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from . import (BUILDS_FILENAME, CANNOT_READ_THE, DIRNAME, REQUESTS_LOG, SOURCE_NAME, SOURCES_DIRNAME, build_path,
-               sources_folder)
+               cannot_read_words, sources_folder)
 from . import accessibuilds
 from . import build as build_module
 from . import match as match_module
 from . import shapes, sites
+from .shapes import weapon_sets
 from .skills import Reference
 
 BENCHMARKS_URL = "https://snowcrows.com/benchmarks"
@@ -75,10 +76,12 @@ USER_AGENT = "GW2Compass-rotations/1 (personal use; one read per game build)"
 #: The staging folder's name for the files that go into place when builds.json is adopted.
 NEXT_DIRNAME = "next"
 #: How builds.json's characters are kept apart from its builds.
-WHAT = ("The builds that matter to him: every character of the newest characters record with its pick list - the "
-        "Snow Crows benchmark builds of its elite specialisation, the ones its active bar matches (profession, elite "
-        "specialisation, weapon sets) first, the likeliest as 'matched' - or the sentence that says none matches; "
-        "his pick decides the build, never the match; and every build read, at which game build.")
+WHAT = ("The builds that matter to him: every character of the newest characters record with its pick list - every "
+        "build of its profession from the four sites (Snow Crows' benchmark builds and AccessiBuilds, MetaBattle, "
+        "GuildJen, aw2.help), the low intensity ones first, then the specialisations alphabetically (the core "
+        "profession's last), within each the sites in a fixed order and the ones its active bar matches first; the WvW "
+        "builds apart - the likeliest as 'matched', or the sentence that says none matches; his pick decides the "
+        "build, never the match; and every Snow Crows build read, at which game build.")
 
 
 def _now() -> _dt.datetime:
@@ -257,11 +260,28 @@ def loop_timed(document: Mapping[str, Any]) -> bool:
     return bool((document.get("loop_in_the_log") or {}).get("matched")) and bool((document.get("log") or {}).get("dps"))
 
 
+def counts_by_site(answered: list[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
+    """Every build of every pick list - the raid and open world ones and the WvW ones - counted once by its site:
+    how many, how many read (a rotation on the strip) - block 49, section 5."""
+    seen: dict[str, Mapping[str, Any]] = {}
+    for entry in answered:
+        for choice in list(entry.get("choices") or ()) + list(entry.get("choices_wvw") or ()):
+            seen.setdefault(choice["slug"], choice)
+    counts: dict[str, dict[str, int]] = {}
+    for choice in seen.values():
+        site = counts.setdefault(str(choice.get("site") or sites.SNOW_CROWS), {"builds": 0, "read": 0})
+        site["builds"] += 1
+        site["read"] += 1 if choice.get("ready") else 0
+    return counts
+
+
 def pick_list_counts(answered: list[Mapping[str, Any]], builds: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
-    """Every build of every pick list (the matched one with them), counted once: how many, how many read (a file),
-    how many Compass cannot read (a refusal written down) - block 43, section 3."""
-    slugs = {c["slug"] for entry in answered for c in entry.get("choices") or ()}
-    slugs |= {entry["matched"]["slug"] for entry in answered if entry.get("matched")}
+    """Every Snow Crows build of every pick list (the matched one with them), counted once: how many, how many read (a
+    file), how many Compass cannot read (a refusal written down) - block 43, section 3."""
+    slugs = {c["slug"] for entry in answered for c in list(entry.get("choices") or ()) + list(entry.get("choices_wvw") or ())
+             if c.get("site") in (None, sites.SNOW_CROWS)}
+    slugs |= {entry["matched"]["slug"] for entry in answered if entry.get("matched")
+              and entry["matched"].get("site") in (None, sites.SNOW_CROWS)}
     read = {s for s in slugs if (builds.get(s) or {}).get("file")}
     cannot = {s for s in slugs - read if (builds.get(s) or {}).get("cannot_read")}
     return {"builds": len(slugs), "read": len(read), "cannot be read": len(cannot),
@@ -395,6 +415,12 @@ class SnowCrowsRotationsSource(ReferenceSource):
                  and int((_read_json(reference / DIRNAME / b["file"]) or {}).get("made_by") or 0) < build_module.MADE_BY]
         if stale:
             return True, f"{counted(len(stale), 'build file')} to make again: {', '.join(sorted(stale))}"
+        # Another site's copy newer than the pick lists made from it (block 49, section 3): the lists made again, with
+        # no request for what is read already.
+        _, stamps = self._site_rows(reference)
+        moved = sorted(site for site, made in stamps.items() if (said.get("sites") or {}).get(site) != made)
+        if moved:
+            return True, f"the build sites' copies changed: {', '.join(moved)}"
         return False, f"nothing new: {counted(len(wanted), 'build')} read at game build {said.get('game_build')}"
 
     def _wanted(self, settings: Settings, live: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -409,13 +435,20 @@ class SnowCrowsRotationsSource(ReferenceSource):
         return self._to_pull(answered)
 
     def _to_pull(self, answered: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-        """Every build of every character's pick list (block 43, section 3; ``pull_every_choice``), the likeliest of
-        each list first; with ``pull_every_choice`` off, rotation 1's set as block 42 left it."""
+        """Every Snow Crows benchmark build of every character's pick list (block 43, section 3; ``pull_every_choice``),
+        the likeliest of each list first; with ``pull_every_choice`` off, rotation 1's set as block 42 left it.  The
+        other sites' builds and the AccessiBuilds are read by their own passes (block 49), never here."""
+        def benchmark(build: Mapping[str, Any]) -> bool:
+            return build.get("site") in (None, sites.SNOW_CROWS) and not str(build.get("slug") or "").startswith(
+                sites.SLUG_MARK[sites.SNOW_CROWS])
+
         wanted: dict[str, dict[str, Any]] = {}
         for entry in answered:
-            if entry.get("matched"):
+            if entry.get("matched") and benchmark(entry["matched"]):
                 wanted[entry["matched"]["slug"]] = dict(entry["matched"])
             for choice in entry.get("choices") or ():
+                if not benchmark(choice):
+                    continue
                 if self.pull_every_choice or choice["slug"] == entry.get("pick") or (
                         self.pull_the_choices and entry.get("specialisation") and not entry.get("matched")):
                     wanted.setdefault(choice["slug"], dict(choice))
@@ -457,7 +490,11 @@ class SnowCrowsRotationsSource(ReferenceSource):
             raise RefreshError("no characters record to match the builds against (the account record has not read "
                                "the characters yet)")
         ref = Reference(reference)
-        answered = match_module.match(characters, rows, ref, match_module.read_picks(self._addon()))
+        # Every build of the character's profession from the four sites (block 49, section 3): the benchmark builds,
+        # the AccessiBuilds of the list just read, and the other sites' builds of their copies in use.
+        site_rows, site_stamps = self._site_rows(reference)
+        answered = match_module.match(characters, rows, ref, match_module.read_picks(self._addon()),
+                                      others=self._accessi_rows(accessi_doc) + site_rows)
         wanted = self._to_pull(answered)
 
         # 3. the pulls, 4. the files - each into staging, put in place at adoption
@@ -567,14 +604,15 @@ class SnowCrowsRotationsSource(ReferenceSource):
             silent = 0
             builds[builds_entry["slug"]] = builds_entry
 
-        ready = {slug for slug, b in builds.items() if b.get("file")}
+        # Each entry of every pick list with its words (block 49, section 3; his 337): ready, why not, the site's own
+        # updated words, its APM - "<name> · <site> · <updated words> · <n> apm".
+        by_site = {b["slug"]: b for b in site_rows}
         for entry in answered:
-            for choice in entry.get("choices") or ():
-                choice["ready"] = choice["slug"] in ready
-                if not choice["ready"] and (builds.get(choice["slug"]) or {}).get("cannot_read"):
-                    choice["cannot_read"] = builds[choice["slug"]]["cannot_read"]
+            for choice in list(entry.get("choices") or ()) + list(entry.get("choices_wvw") or ()):
+                self._fill(choice, builds.get(choice["slug"]) or by_site.get(choice["slug"]) or {})
             if entry.get("matched"):
-                entry["matched"]["ready"] = entry["matched"]["slug"] in ready
+                self._fill(entry["matched"], builds.get(entry["matched"]["slug"]) or
+                           by_site.get(entry["matched"]["slug"]) or {})
         document = {"what": WHAT, "game_build": game_build, "made_at": now.isoformat(),
                     "characters_record": {"read_at": read_at, "file": Path(record_file).name if record_file else ""},
                     "list": {"url": BENCHMARKS_URL, "read_at": list_doc.get("read_at"), "rows": len(rows),
@@ -589,8 +627,12 @@ class SnowCrowsRotationsSource(ReferenceSource):
                                       "tried_at_game_build": game_build,
                                       **({"problem": accessi_doc["problem"]} if accessi_doc.get("problem") else {})},
                     # The pick lists' builds counted (block 43, section 3): the health page's refresh row says them -
-                    # "rotations: 154 builds, 131 read, 23 cannot be read".
+                    # "rotations: 154 builds, 131 read, 23 cannot be read" - the Snow Crows ones; and since block 49
+                    # every site's, "Snow Crows 154 builds (142 read), aw2.help 73 (61 read), ...".
                     "counts": pick_list_counts(answered, builds),
+                    "counts_by_site": counts_by_site(answered),
+                    # The other sites' copies the pick lists were made from: a newer one makes them again (``is_due``).
+                    "sites": site_stamps,
                     "characters": answered, "builds": builds, "simulator_flags": flags,
                     # A pass a test or a truth limited to some builds says so: the others were never asked for.
                     "limited_to": sorted(self.only) if self.only is not None else None,
@@ -615,6 +657,54 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 "updated": str(document.get("updated") or ""), "site": sites.SNOW_CROWS,
                 "mode": str(document.get("mode") or sites.RAID), "low_intensity": bool(document.get("low_intensity")),
                 **({} if loop_timed(document) else {"not_timed": LOOP_NOT_TIMED})}
+
+    def _site_rows(self, reference: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Every build of the three other sites' copies in use (block 49), and when each copy was made."""
+        from .site_source import SITE_SOURCES, site_index
+
+        rows: list[dict[str, Any]] = []
+        stamps: dict[str, Any] = {}
+        for cls in SITE_SOURCES:
+            index = site_index(reference, cls)
+            if not index:
+                continue
+            stamps[cls.site] = index.get("made_at")
+            rows.extend(dict(b) for b in (index.get("builds") or {}).values()
+                        if b.get("profession") and not b.get("not_read_in_this_pass"))
+        return rows, stamps
+
+    @staticmethod
+    def _accessi_rows(accessi_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The AccessiBuilds of the list as pick list rows (their words come with their pages)."""
+        return [{"slug": sites.slug_for(sites.SNOW_CROWS, r["slug"]), "site": sites.SNOW_CROWS, "accessibuild": True,
+                 "name": f"{r['name']} - {r['weapons']}" if r.get("weapons") else r["name"],
+                 "profession": r["profession"], "specialisation": r.get("specialisation"), "url": r["url"],
+                 "mode": accessibuilds.MODE, "low_intensity": True, "weapons": weapon_sets(r.get("weapons") or ""),
+                 "rank": index + 1} for index, r in enumerate(accessi_doc.get("rows") or ())]
+
+    @staticmethod
+    def _fill(choice: dict[str, Any], build: Mapping[str, Any]) -> None:
+        """A pick list entry's readiness, reason and words from the build as read (block 49, section 3)."""
+        from ..everywhere import choice_words
+
+        benchmark = choice.get("site") in (None, sites.SNOW_CROWS) and not build.get("accessibuild")
+        choice["ready"] = bool(build.get("file"))
+        if benchmark:
+            says = cannot_read_words(build) if not build.get("file") else (build.get("not_timed") or "")
+            if not choice["ready"] and build.get("cannot_read"):
+                choice["cannot_read"] = build["cannot_read"]
+        else:
+            says = str(build.get("says") or "")
+        if not choice["ready"] and not says:
+            says = ROTATION_NOT_READ_YET.format(build=choice.get("name"))
+        choice["says"] = says
+        choice["updated"] = str(build.get("updated") or choice.get("updated") or "")
+        choice["kind"] = str(build.get("kind") or ("loop" if benchmark else ""))
+        if build.get("file"):
+            choice["file"] = build["file"]
+        apm = build.get("apm_words") or choice.get("apm_words") or ""
+        choice["words"] = choice_words(str(choice.get("name") or ""), str(choice.get("site") or sites.SNOW_CROWS),
+                                       choice["updated"], apm or None, readable=choice["ready"])
 
     def _page_words(self, kept_dir: Path, row: Mapping[str, Any]) -> str:
         """A benchmark build's page words from its page kept here ("" when none is kept or it says none)."""
@@ -692,7 +782,7 @@ class SnowCrowsRotationsSource(ReferenceSource):
                             if row.get("weapons") else row["name"], mode=accessibuilds.MODE,
                             profession=row["profession"], specialisation=spec, updated="", low_intensity=True,
                             low_marks=["AccessiBuilds"], role=", ".join(row.get("roles") or ()),
-                            rank=int(row.get("rank") or 0))
+                            weapons=weapon_sets(row.get("weapons") or ""), rank=int(row.get("rank") or 0))
         build.update({"accessibuild": True, "game_build": game_build, "read_at": now.isoformat()})
         try:
             page = shapes.build_page(text, benchmark=False)

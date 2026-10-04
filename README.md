@@ -930,7 +930,14 @@ Crows' "Updated <date>, <section> - <month year> Balance" read from the pages ke
 and Snow Crows' AccessiBuilds (its low intensity builds: one list, and its page's own
 load-more call when the list says it has more rows) are read beside the benchmark
 builds, each a priority of its opener and its steps; three other sites are sources of
-their own (`metabattle-rotations`, `guildjen-rotations`, `aw2-rotations`).
+their own (`metabattle-rotations`, `guildjen-rotations`, `aw2-rotations`). A character's
+pick list offers every build of its profession from the four sites: the low intensity
+builds first, then the specialisations alphabetically (the core profession's last),
+within each Snow Crows, MetaBattle, GuildJen, aw2.help - the builds its bar matches
+first within their own; the WvW builds in a list of their own; each entry "<name> ·
+<site> · <the site's updated words> · <n> apm" (the apm where the site states it), and
+" · no rotation Compass can read" after a build with none. When another site's copy
+changes, the next pass makes the lists again, asking nothing it has read.
 
 ```
 python -m compass rotations status

@@ -112,7 +112,8 @@ class TheFeedsRotation(unittest.TestCase):
         self.assertIsNone(said["build"])
         self.assertEqual(PICK_A_BUILD, said["reason"])
         self.assertTrue(said["choices"])
-        self.assertFalse(any(c["ready"] for c in said["choices"]))
+        # Every build of his profession since block 49: the one read is the Antiquary build, no Deadeye one.
+        self.assertEqual([SLUG], [c["slug"] for c in said["choices"] if c["ready"]])
         # builds.json still says why no build is first on his list.
         entry = next(c for c in json.loads(builds_path(self.reference).read_text(encoding="utf-8"))["characters"]
                      if c["character"] == "El Chavo")

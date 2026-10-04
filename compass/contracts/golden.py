@@ -1553,18 +1553,28 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
     # of 2 October 22:05 and kept the older code's 11 builds - is said on its own row and counted here, never a refusal.
     if characters and not any(build.get("file") for build in builds.values()) and limited is None:
         return False, "the copy holds no build: not one build of the pick lists was read", ""
+    from ..rotations.match import place
+
     listed, unlisted, unordered, unsaid = 0, 0, 0, 0
     for character in characters:
-        matched = character.get("matched")
         choices = character.get("choices") or []
         if not choices and not str(character.get("sentence") or "").startswith("no benchmark build matches"):
             unlisted += 1
-        if matched is not None and (not choices or choices[0].get("slug") != matched.get("slug")):
-            unordered += 1
+        # The order of block 49, section 3 (his 337): the low intensity builds first, then the specialisations
+        # alphabetically (the core profession's last), within each the sites in their fixed order.
+        for listing in (choices, character.get("choices_wvw") or []):
+            places = [place(c, str(character.get("profession") or "")) for c in listing]
+            if places != sorted(places):
+                unordered += 1
         for choice in choices:
-            build = builds.get(choice.get("slug")) or {}
             if limited is not None and choice.get("slug") not in limited:
                 continue
+            if choice.get("site") not in (None, "Snow Crows") or str(choice.get("slug") or "").startswith("accessibuilds-"):
+                # Another site's build, or an AccessiBuild: read by its own pass; never silent - ready, or its reason.
+                if not choice.get("ready") and not choice.get("says"):
+                    unsaid += 1
+                continue
+            build = builds.get(choice.get("slug")) or {}
             if not build.get("file") and not build.get("cannot_read"):
                 unsaid += 1
         listed += 1 if choices else 0
@@ -1586,9 +1596,10 @@ def _every_character_has_its_build_or_its_sentence(ctx: Mapping[str, Any]) -> tu
         (unsaid, f"{counted(unsaid, 'build')} of the pick lists not read yet, said on its row"),
         (unreadable, f"{counted(unreadable, 'build file')} that does not read"),
         (unlisted, f"{counted(unlisted, 'character')} with neither a pick list nor the sentence that none exists"),
-        (unordered, f"{counted(unordered, 'pick list')} not led by the build its bar matches")) if count]
+        (unordered, f"{counted(unordered, 'pick list')} out of the order of the low intensity builds first, then "
+                    "the specialisations")) if count]
     return True, (f"yes: {counted(len(characters), 'character')} answered, {listed} with a pick list "
-                  f"({sum(1 for c in characters if c.get('matched'))} of them led by the build their bar matches), "
+                  f"({sum(1 for c in characters if c.get('matched'))} of them with a build their bar matches), "
                   f"{len(characters) - listed} with the sentence that none exists; {rotations_counts(counts)}; "
                   f"{counted(timed, 'build')} read, each loop timed by its own log, every other with its reason"
                   + "".join(f"; {note}" for note in notes)

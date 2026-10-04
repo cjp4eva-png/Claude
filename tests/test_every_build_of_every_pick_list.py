@@ -92,7 +92,8 @@ class EveryBuildOfEveryPickList(unittest.TestCase):
         self.a_legends_list()
         self.assertEqual("adopted", self.store(208039).refresh("snowcrows-rotations").action)
         said = self.builds()
-        self.assertEqual({"builds": 7, "read": 6, "cannot be read": 1, "not read yet": 0}, said["counts"])
+        # Every thief build since block 49 (section 3): the made core thief's build too.
+        self.assertEqual({"builds": 8, "read": 7, "cannot be read": 1, "not read yet": 0}, said["counts"])
         self.assertIsNone(said["limited_to"])
         every = {c["slug"] for entry in said["characters"] for c in entry["choices"]}
         self.assertEqual(every, set(said["builds"]), "every build of every list asked for")
@@ -100,8 +101,8 @@ class EveryBuildOfEveryPickList(unittest.TestCase):
         # the profession's manifest once; the two preset files of the one build the made manifest ties.
         asked = self.requests()
         # ...and Snow Crows' AccessiBuilds list once (block 49, section 1(a)): one request more.
-        self.assertEqual(1 + 7 + 6 + 1 + 2 + 1, len(asked))
-        self.assertEqual(1 + 7 + 6 + 1 + 2 + 1, said["this_pass"]["requests"])
+        self.assertEqual(1 + 8 + 7 + 1 + 2 + 1, len(asked))
+        self.assertEqual(1 + 8 + 7 + 1 + 2 + 1, said["this_pass"]["requests"])
         self.assertEqual({"snowcrows.com", "dps.report", "raw.githubusercontent.com"}, {line[1] for line in asked})
 
     def test_a_page_none_reads_says_so_on_its_row_in_its_own_words(self) -> None:
@@ -132,7 +133,7 @@ class EveryBuildOfEveryPickList(unittest.TestCase):
         part.files = type(part.files)()
         self.assertEqual("Compass cannot read this build's page: " + WHY, part.answer("El Chavo")["reason"])
         lines = list(status.lines(self.reference))
-        self.assertEqual("rotations: 7 builds, 6 read, 1 cannot be read", lines[0])
+        self.assertEqual("rotations: 8 builds, 7 read, 1 cannot be read", lines[0])
         self.assertTrue(any(line.endswith(": Compass cannot read this build's page: " + WHY) for line in lines), lines)
 
     def test_a_revenants_page_waits_for_the_legends_list_and_is_read_when_it_comes(self) -> None:
@@ -190,7 +191,7 @@ class OneBuildNotDownloadedTests(EveryBuildOfEveryPickList):
         self.assertTrue(said["builds"]["made-pq-deadeye-dd"]["said"].startswith("not read yet: could not download"))
         self.assertEqual(1, len(said["this_pass"]["not_downloaded"]))
         self.assertEqual("its page is not on the site any more (404)", said["builds"]["made-p-deadeye-rifle"]["cannot_read"])
-        self.assertEqual({"builds": 7, "read": 4, "cannot be read": 2, "not read yet": 1}, said["counts"])
+        self.assertEqual({"builds": 8, "read": 5, "cannot be read": 2, "not read yet": 1}, said["counts"])
         self.sites = EveryPage()
         store = self.store(208039)
         due, why = store.is_due("snowcrows-rotations")
@@ -198,7 +199,7 @@ class OneBuildNotDownloadedTests(EveryBuildOfEveryPickList):
         self.assertIn("made-pq-deadeye-dd", why)
         self.assertNotIn("made-p-deadeye-rifle", why, "a gone page waits for the next game build")
         store.refresh("snowcrows-rotations")
-        self.assertEqual({"builds": 7, "read": 5, "cannot be read": 2, "not read yet": 0}, self.builds()["counts"])
+        self.assertEqual({"builds": 8, "read": 6, "cannot be read": 2, "not read yet": 0}, self.builds()["counts"])
 
     def test_three_builds_in_a_row_not_answering_and_the_pass_gives_up(self) -> None:
         self.a_legends_list()
@@ -248,7 +249,7 @@ class ALogTheSiteDoesNotHoldTests(EveryBuildOfEveryPickList):
         self.assertEqual("its page is not on the site any more (404)",
                          said["builds"]["made-pq-deadeye-dd"]["cannot_read"])
         self.assertTrue(any(u.startswith(LOG_JSON_PREFIX) for u in self.sites.asked), "the log was asked, and gone")
-        self.assertEqual({"builds": 7, "read": 4, "cannot be read": 3, "not read yet": 0}, said["counts"])
+        self.assertEqual({"builds": 8, "read": 5, "cannot be read": 3, "not read yet": 0}, said["counts"])
         self.assertEqual("log", said["builds"]["made-p-deadeye-rifle"]["cannot_read_the"])
         self.assertNotIn("cannot_read_the", said["builds"]["made-pq-deadeye-dd"])
         lines = list(status.lines(self.reference))
