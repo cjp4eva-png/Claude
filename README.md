@@ -661,7 +661,10 @@ map's name, the way on two lines, "every waypoint here is yours", your position,
 (block 45) - so nothing scrolls and nothing is cut; the column grew for the box, the gauges keep their height, and a
 map with more timed rows grows the box for them. The health page's refresh job row names both datasets with their
 counts - "marker packs: 18 packs, 14,559 trails, 6,741 mount markers, read 3 Oct 03:13" and "routes: 406 maps, 10 MB,
-rebuilt 3 Oct 18:48" (10.4 MB with the hops; from 10 MB on the row says whole megabytes).
+rebuilt 3 Oct 18:48" (10.4 MB with the hops; from 10 MB on the row says whole megabytes). After a read that took packs
+out of Compass's copy, the packs line names them after its counts - "marker packs: 16 packs, 7,985 trails, 2,006 mount
+markers, read 3 Oct 21:53; taken out at the last read: LadyElyssa, LadyElyssaAP" (the archives' names without .taco;
+nothing when the last read took none out - block 48).
 
 The local copies go under `C:\Users\<you>\GW2Compass\reference\`.
 

@@ -545,6 +545,10 @@ def _rotations_words(settings: Settings) -> str:
 #: refresh job's row with their counts - "routes: 390 maps, 15 MB, rebuilt 2 Oct 21:00" (the design's words).
 PACKS_WORDS = "marker packs: {packs:,} packs, {trails:,} trails, {markers:,} mount markers, read {at}"
 PACKS_NOT_READ = "marker packs: not read yet"
+#: The packs the last read took out of the copy here - gone from his Blish folders - named after the line's counts
+#: (block 48, (b); the block-47 check's T9 and Finding 4: after a deletion the row showed only the new counts): the
+#: archives' names without .taco, as the window's list names them; nothing when the last read took none out.
+PACKS_TAKEN_OUT = "taken out at the last read: {names}"
 ROUTES_WORDS = "routes: {maps:,} maps, {size} MB, rebuilt {at}"
 ROUTES_NOT_BUILT = "routes: not built yet"
 
@@ -566,8 +570,17 @@ def _packs_words(settings: Settings) -> str:
     said, _ = _read_json(packs_folder(settings.reference.directory) / PACKS_FILENAME)
     if not isinstance(said, Mapping) or not said.get("read_at"):
         return PACKS_NOT_READ
-    return PACKS_WORDS.format(packs=len(said.get("packs") or ()), trails=len(said.get("trails") or ()),
-                              markers=len(said.get("markers") or ()), at=_day_month_clock(said.get("read_at")))
+    words = PACKS_WORDS.format(packs=len(said.get("packs") or ()), trails=len(said.get("trails") or ()),
+                               markers=len(said.get("markers") or ()), at=_day_month_clock(said.get("read_at")))
+    # The packs this read took out (packs.json's "taken out this time"; block 48, (b)).
+    gone = [_without_taco(name) for name in said.get("taken out this time") or () if str(name or "").strip()]
+    return f"{words}; {PACKS_TAKEN_OUT.format(names=', '.join(gone))}" if gone else words
+
+
+def _without_taco(name: Any) -> str:
+    """"LadyElyssa.taco" -> "LadyElyssa": a pack's archive name without .taco, as the window's list names it."""
+    text = str(name)
+    return text[:-len(".taco")] if text.lower().endswith(".taco") else text
 
 
 def _packs_held_words(settings: Settings) -> str:
