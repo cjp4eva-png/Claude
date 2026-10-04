@@ -137,6 +137,12 @@ class Validation:
     #: was refused, though his folders are the truth about his packs.  What the
     #: contract requires to be there at all is still asked.
     floors: bool = True
+    #: The counts whose floors alone do not judge this copy; every other floor
+    #: does.  Block 47, (a): a walked network built from exactly the packs his
+    #: Blish folders list, every one read whole - Lady Elyssa and Lady Elyssa AP
+    #: deleted together would take it to about 850,000 nodes against the routes'
+    #: floor of 1,000,000; its waypoints' floor still stands.
+    floors_set_aside: set[str] = field(default_factory=set)
 
     @property
     def ok(self) -> bool:
@@ -320,18 +326,27 @@ def count_changes(old: dict[str, int], new: dict[str, int]) -> list[str]:
 
 
 
-def contract_problems(dataset: str, counts: Mapping[str, int], *, floors: bool = True) -> list[str]:
+def contract_problems(dataset: str, counts: Mapping[str, int], *, floors: bool = True,
+                      set_aside: Iterable[str] = ()) -> list[str]:
     """What a dataset's contract says is missing, in the words a person reads.
 
     No contract means no opinion: a dataset without one is not refused, it is
     simply unguarded, and the test that every walked dataset has one is what
     keeps that from going unnoticed.  ``floors`` False: only what the contract
     requires to be there at all, never its floors (``Validation.floors``).
+    ``set_aside``: the counts whose floors alone are not asked - each is still
+    required to be there (``Validation.floors_set_aside``).
     """
+    from dataclasses import replace
+
     from .contracts import check, load_contracts
 
     contracts = load_contracts()
     contract = contracts.get(dataset)
+    aside = {str(name) for name in set_aside}
+    if contract is not None and aside:
+        contract = replace(contract, requires=tuple(replace(r, minimum=0) if r.name in aside else r
+                                                    for r in contract.requires))
     if contract is None:
         # A dataset may be named inside a group contract - every ArenaNet dataset
         # is one requirement of "api-datasets" - in which case only its own line
@@ -794,7 +809,8 @@ class ReferenceStore:
         # nothing to a previous copy - so a first load on a fresh machine gets the
         # same protection as the hundredth on this one.
         if self.settings.reference.check_contracts:
-            problems.extend(contract_problems(name, validation.counts, floors=validation.floors))
+            problems.extend(contract_problems(name, validation.counts, floors=validation.floors,
+                                              set_aside=validation.floors_set_aside))
         # Then the count-against-previous check, as a second net behind it.
         # It judges **record counts**: how many things the dataset holds.  A count
         # that is a note - rows nobody could account for, a disagreement between

@@ -17,8 +17,9 @@ the reference mirror (published_parts.REFERENCE_SKIPPED_DIRS): the NAS has them 
 reads them first in a pass: ``reads_first``), from the packs' ground trails and links, his own on-foot rows and the
 map's waypoints, his saved trails as pieces of their own and the mount markers; ``reference\\routes\\<map id>.bin``
 and ``routes.json`` (what was built, map by map).  REBUILT when the packs or his trails change, at a game update, and
-when the building code changes (``builder_version``).  It reaches the PC he plays on through the reference mirror,
-as every reference dataset does (2(d): no new road).
+when the building code changes (``builder_version``).  A network built from exactly the packs his Blish folders list,
+every one read whole, passes the routes' count floors as the packs read does (block 47, (a)).  It reaches the PC he
+plays on through the reference mirror, as every reference dataset does (2(d): no new road).
 """
 
 from __future__ import annotations
@@ -318,6 +319,20 @@ def take_out(settings: Settings, names: Iterable[str]) -> list[str]:
 
 # ---------------------------------------------------------------- blish-packs --
 
+def exactly_his_list(said: Any) -> list[str] | None:
+    """The packs his Blish folders list, when a read of the packs (packs.json) holds exactly those packs, every one
+    read whole (block 46, (a)): his folders are the truth about his packs.  None for any other read - a corrupt or a
+    half-read set, a list held back (block 46, (b)), a read from before any list."""
+    listed = said.get("his Blish folders list") if isinstance(said, Mapping) else None
+    if not listed:
+        return None
+    packs = said.get("packs") or []
+    if sorted(str(p.get("name")) for p in packs) != sorted(str(n) for n in listed) or any(p.get("problems")
+                                                                                          for p in packs):
+        return None
+    return sorted(str(n) for n in listed)
+
+
 def _build_or_code_moved(source: ReferenceSource, entry: Any, store: Any) -> str:
     """"game build changed 208039 -> 208040", or "builder changed" - the two reasons both sources share with every
     built dataset (block 44, section 2: rebuilt at a game update); "" when neither moved."""
@@ -418,9 +433,7 @@ class BlishPacksSource(ReferenceSource):
         result.counts = {"packs": len(packs), "trails": len(trails),
                          "trail_files": len({(t[0], t[1]) for t in trails}),
                          "maps": len({t[2] for t in trails}), "markers": len(said.get("markers") or [])}
-        listed = said.get("his Blish folders list")
-        if listed and sorted(str(p.get("name")) for p in packs) == sorted(str(n) for n in listed) \
-                and not any(p.get("problems") for p in packs):
+        if exactly_his_list(said) is not None:
             # Exactly the packs the joined lists of his Blish folders name, every one read whole (block 46, (a)):
             # his folders are the truth about his packs - never refused by a count floor (the contract's or the
             # fall against the copy in use).  Any other read - a corrupt or a half-read set - meets the floors.
@@ -599,12 +612,21 @@ def build_networks(settings: Settings, into: Path, *, only: Iterable[int] | None
                 use.setdefault((trail.pack, trail.file), []).append(trail)
     ground: dict[int, list] = {}
     links: dict[int, list] = {}
+    # Each pack the read named a trail of this network in, and whether it was read whole here: in the copy, opened,
+    # every trail file found (block 47, (a)).
+    not_whole: dict[str, str] = {}
+    found: set[str] = set()
     packs_seconds = time.monotonic()
     for path in packs_module.the_packs(packs_folder(reference)):
         names = {file for pack, file in use if pack == path.name}
         if not names:
             continue
-        _, files = packs_module.read_pack(path)
+        found.add(path.name)
+        pack, files = packs_module.read_pack(path)
+        lost = names - set(files)
+        if lost:
+            not_whole[path.name] = (f"{len(lost)} of its {len(names)} trail files not read"
+                                    + (f": {pack.problems[0]}" if pack.problems else ""))
         for file in sorted(names):                       # always the same order: the same network from the same packs
             if file not in files:
                 continue
@@ -616,6 +638,8 @@ def build_networks(settings: Settings, into: Path, *, only: Iterable[int] | None
                 ground.setdefault(map_id, []).extend(sections)
             for kind in sorted(kinds & set(packs_module.LINK_KINDS)):
                 links.setdefault(map_id, []).extend((kind, both, s) for s in sections)
+    for name in sorted({pack for pack, _ in use} - found):
+        not_whole[name] = "not in the copy here"
     packs_seconds = time.monotonic() - packs_seconds
     say(f"the packs' trails read in {packs_seconds:.1f} s")
     rows_seconds = time.monotonic()
@@ -652,7 +676,12 @@ def build_networks(settings: Settings, into: Path, *, only: Iterable[int] | None
         built[str(map_id)] = {"name": made.name, "bytes": size, "seconds": round(time.monotonic() - t0, 3),
                               **made.counts}
     build_seconds = time.monotonic() - build_seconds
-    return {"maps": built, "bytes": total_bytes, "seconds": {"packs": round(packs_seconds, 1),
+    listed = exactly_his_list(said)
+    # Built from exactly the packs his Blish folders list, every one read whole here too, with their ground in it (block
+    # 47, (a)); a network from his walks alone - no pack trail read, a corrupt copy - is never built from his packs.
+    from_his_list = listed if listed is not None and not not_whole and (ground or links) else None
+    return {"maps": built, "bytes": total_bytes, "built from exactly his Blish folders list": from_his_list,
+            "packs not read whole": not_whole, "seconds": {"packs": round(packs_seconds, 1),
                                                              "positions": round(rows_seconds, 1),
                                                              "maps": round(build_seconds, 1),
                                                              "all": round(time.monotonic() - started, 1)}}
@@ -747,6 +776,14 @@ class RoutesSource(ReferenceSource):
             # Built without the packs he deleted (block 45, section 1(k)): fewer maps and nodes is news, never a
             # collapse.
             result.notes = set(result.counts)
+        if said.get("built from exactly his Blish folders list"):
+            # Built from exactly the packs his Blish folders list, every one read whole (block 47, (a); the block-46
+            # check's Finding 3): his own deletions - Lady Elyssa with Lady Elyssa AP, or with Tekkit's All-in-One -
+            # take the network under the routes' count floors, and his folders are the truth about his packs.  Never
+            # refused by the floors of its maps and nodes, nor by their fall against the copy in use (its bytes fall
+            # with its nodes); the waypoints' floor and the golden questions stand.
+            result.floors_set_aside = {"maps", "nodes"}
+            result.notes |= {"maps", "nodes", "bytes"}
         if not maps:
             result.problems.append("no map has a network")
         nxt = path.parent / NEXT_DIRNAME
@@ -779,5 +816,5 @@ class RoutesSource(ReferenceSource):
 
 __all__ = ["BlishPacksSource", "RoutesSource", "blish_folders", "nas_marker_folders", "the_lists", "held_by_blish",
            "Following", "following", "note_the_lists", "NO_PACKS_LISTED", "MANY_LEFT_AT_ONCE", "LIST_STANDS_S",
-           "newest_packs", "packs_mark", "take_out", "copy_in", "his_rows", "his_saved_trails", "trails_mark",
-           "build_networks", "map_file"]
+           "newest_packs", "packs_mark", "take_out", "copy_in", "exactly_his_list", "his_rows", "his_saved_trails",
+           "trails_mark", "build_networks", "map_file"]
