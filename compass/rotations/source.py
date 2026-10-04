@@ -47,7 +47,8 @@ from ..everywhere import LOOP_NOT_TIMED
 from ..http import HttpClient, HttpError
 from ..words import counted
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
-from . import BUILDS_FILENAME, DIRNAME, REQUESTS_LOG, SOURCE_NAME, SOURCES_DIRNAME, build_path, sources_folder
+from . import (BUILDS_FILENAME, CANNOT_READ_THE, DIRNAME, REQUESTS_LOG, SOURCE_NAME, SOURCES_DIRNAME, build_path,
+               sources_folder)
 from . import build as build_module
 from . import match as match_module
 from . import shapes
@@ -174,6 +175,12 @@ class WaitsFor(shapes.ShapeChanged):
     def __init__(self, reason: str, dataset: str) -> None:
         super().__init__(reason)
         self.dataset = dataset
+
+
+class LogGone(shapes.ShapeChanged):
+    """A build whose benchmark log dps.report no longer holds (its "not found", block 46, (e)): refused like a page no
+    reader reads, and its row opens with the log - "Compass cannot read this build's log: its log is not on dps.report
+    (404)" (block 47, (b))."""
 
 
 def loop_timed(document: Mapping[str, Any]) -> bool:
@@ -409,7 +416,7 @@ class SnowCrowsRotationsSource(ReferenceSource):
                         raise
                     if str(getattr(exc, "url", "") or "").startswith(LOG_JSON_PREFIX):
                         # It is the build's benchmark log dps.report no longer holds, not its page (block 46, (e)).
-                        raise shapes.ShapeChanged(f"its log is not on dps.report ({exc.status})") from None
+                        raise LogGone(f"its log is not on dps.report ({exc.status})") from None
                     # The site answered that the page is gone: refused in plain words, like a page no reader reads.
                     raise shapes.ShapeChanged(f"its page is not on the site any more ({exc.status})") from None
             except HttpError as exc:
@@ -435,9 +442,12 @@ class SnowCrowsRotationsSource(ReferenceSource):
                     builds[slug] = self._index(row, old, f"kept: the new read was refused ({exc})")
                 else:
                     # Never silent (block 43, section 3): the reason, in the reader's own plain words, for the pick
-                    # list's row - "Compass cannot read this build's page: <reason>".
+                    # list's row - "Compass cannot read this build's page: <reason>", or "... this build's log:
+                    # <reason>" when the log is what is missing (block 47, (b)).
                     builds[slug] = {"slug": slug, "name": shapes.full_name(row), "profession": row["profession"],
                                     "file": None, "said": f"refused: {exc}", "cannot_read": str(exc)}
+                    if isinstance(exc, LogGone):
+                        builds[slug][CANNOT_READ_THE] = "log"
                 # Read again at the next game build, never at the next pass: a refusal is not "nothing read yet" -
                 # but a build held up only by a dataset not on this PC yet is read again as soon as it is there.
                 builds[slug]["refused_at_game_build"] = game_build
@@ -601,5 +611,5 @@ class SnowCrowsRotationsSource(ReferenceSource):
         shutil.rmtree(nxt, ignore_errors=True)
 
 
-__all__ = ["SnowCrowsRotationsSource", "Puller", "WaitsFor", "pick_list_counts", "BENCHMARKS_URL", "LOG_JSON_URL",
+__all__ = ["SnowCrowsRotationsSource", "Puller", "WaitsFor", "LogGone", "pick_list_counts", "BENCHMARKS_URL", "LOG_JSON_URL",
            "SIMULATOR_RAW", "SIMULATOR_MANIFEST", "HOSTS", "GAP_SECONDS", "USER_AGENT"]

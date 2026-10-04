@@ -268,6 +268,9 @@ ROTATION_NOT_READ_YET = "{build}: its rotation is not read yet"
 #: A build of his pick list whose page none of Compass's readers can read (block 43, section 3; his 241 and 256):
 #: never silent - the pick list row says so, with the reader's own reason in plain words.
 CANNOT_READ_THE_PAGE = "Compass cannot read this build's page: {reason}"
+#: ...and a build whose benchmark log dps.report no longer holds opens with its log, the reason after it unchanged
+#: ("its log is not on dps.report (404)"; block 47, (b) - the block-46 report's Finding 7); a page keeps "page".
+CANNOT_READ_THE_LOG = "Compass cannot read this build's log: {reason}"
 #: A build read whose loop the benchmark log does not time (block 44, section 1(h): "Condition Evoker Specialized
 #: Elements - Scepter & Focus" refused the whole copy of 2 October 22:05): kept, with these words on its own row -
 #: never a reason to refuse the copy.
@@ -1734,7 +1737,8 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NAS_HISTORY_UNREAD", "BOUNTIES_NOT_ON_RECORD", "NOT_READ_YET", "NO_WVW_MATCH", "NOT_ON_DISK",
            "NO_KILL_COUNTED_YET", "PICK_A_BUILD",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
-           "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "CANNOT_READ_THE_PAGE", "LOOP_NOT_TIMED", "NONE_HELD",
+           "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "CANNOT_READ_THE_PAGE", "CANNOT_READ_THE_LOG",
+           "LOOP_NOT_TIMED", "NONE_HELD",
            "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET", "NO_ROUTES_HERE", "no_routes_for",
            "TARGET_OFF_THE_KNOWN_GROUND", "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",

@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from gw2api.transport import Headers, HTTPResponse
 
-from compass.everywhere import CANNOT_READ_THE_PAGE
+from compass.everywhere import CANNOT_READ_THE_LOG, CANNOT_READ_THE_PAGE
 from compass.http import HttpClient
 from compass.pipeline import ReferenceStore
 from compass.rotations import builds_path, status
@@ -235,7 +235,8 @@ class LogGone(EveryPage):
 class ALogTheSiteDoesNotHoldTests(EveryBuildOfEveryPickList):
     """Block 46, (e) (the block-45 check's Finding 17): a 404 from dps.report for a build's benchmark log wrote "its page
     is not on the site any more (404)" - the words made for a build's page.  For a log the row reads "its log is not on
-    dps.report (404)"; the page's words stay for a page."""
+    dps.report (404)"; the page's words stay for a page.  Block 47, (b) (the block-46 report's Finding 7): and the row
+    opens "Compass cannot read this build's log" for a log - block 43's opening said "page" before the log's reason."""
 
     def test_the_logs_words_and_the_pages_words(self) -> None:
         self.a_legends_list()
@@ -247,9 +248,23 @@ class ALogTheSiteDoesNotHoldTests(EveryBuildOfEveryPickList):
                          said["builds"]["made-pq-deadeye-dd"]["cannot_read"])
         self.assertTrue(any(u.startswith(LOG_JSON_PREFIX) for u in self.sites.asked), "the log was asked, and gone")
         self.assertEqual({"builds": 7, "read": 4, "cannot be read": 3, "not read yet": 0}, said["counts"])
+        self.assertEqual("log", said["builds"]["made-p-deadeye-rifle"]["cannot_read_the"])
+        self.assertNotIn("cannot_read_the", said["builds"]["made-pq-deadeye-dd"])
         lines = list(status.lines(self.reference))
-        self.assertTrue(any(line.endswith(": " + CANNOT_READ_THE_PAGE.format(reason="its log is not on dps.report (404)"))
+        self.assertTrue(any(line.endswith(": Compass cannot read this build's log: its log is not on dps.report (404)")
                             for line in lines), lines)
+        self.assertTrue(any(line.endswith(": " + CANNOT_READ_THE_PAGE.format(
+            reason="its page is not on the site any more (404)")) for line in lines), lines)
+        self.assertFalse(any("this build's page: its log" in line for line in lines), lines)
+        feed = SimpleNamespace(state=SimpleNamespace(settings=self.settings, graph=None), icons=SimpleNamespace(fetch=None),
+                               log=None)
+        part = RotationPart(feed)
+        says = {c["slug"]: c.get("says") for entry in said["characters"]
+                for c in part.answer(entry["character"])["choices"]}
+        self.assertEqual(CANNOT_READ_THE_LOG.format(reason="its log is not on dps.report (404)"),
+                         says["made-p-deadeye-rifle"])
+        self.assertEqual("Compass cannot read this build's page: its page is not on the site any more (404)",
+                         says["made-pq-deadeye-dd"])
 
 
 class TheHealthPagesCountsTests(unittest.TestCase):

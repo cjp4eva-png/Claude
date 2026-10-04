@@ -33,9 +33,9 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..everywhere import (CANNOT_READ_THE_PAGE, HOLDINGS_NOT_READ, LOOP_NOT_TIMED, NONE_HELD, NO_ROTATIONS_YET,
-                          NOT_IN_THE_CHARACTERS_RECORD, PICK_A_BUILD, ROTATION_NOT_READ_YET)
-from . import build_path, builds_path
+from ..everywhere import (HOLDINGS_NOT_READ, LOOP_NOT_TIMED, NONE_HELD, NO_ROTATIONS_YET, NOT_IN_THE_CHARACTERS_RECORD,
+                          PICK_A_BUILD, ROTATION_NOT_READ_YET)
+from . import build_path, builds_path, cannot_read_words
 from .match import ADDON_SETTINGS, PICKS_KEY
 
 #: The skills' pictures, beside the items' (overlay-icons/skills/<skill id>.png): a skill's number and an item's
@@ -121,13 +121,13 @@ class RotationPart:
 
         def cannot(slug: Any) -> str:
             """"Compass cannot read this build's page: <reason>" for a build of the list no reader reads, never
-            silent (block 43, section 3); "its loop is not timed by its log" for a build read whose loop its log does
-            not time (block 44, section 1(h)); "" for every other."""
+            silent (block 43, section 3) - "... this build's log: <reason>" when its log is what is missing (block 47,
+            (b)); "its loop is not timed by its log" for a build read whose loop its log does not time (block 44,
+            section 1(h)); "" for every other."""
             found = index.get(slug) or {}
             if found.get("file"):
                 return LOOP_NOT_TIMED if found.get("not_timed") else ""
-            reason = str(found.get("cannot_read") or "")
-            return CANNOT_READ_THE_PAGE.format(reason=reason) if reason else ""
+            return cannot_read_words(found)
 
         # His pick list, always, in builds.json's order - the builds his bar matches first (block 42, section 2(b));
         # a build of it Compass cannot read says so on its own row (block 43, section 3).

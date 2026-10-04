@@ -10,9 +10,8 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
-from ..everywhere import CANNOT_READ_THE_PAGE
 from ..words import counted
-from . import REQUESTS_LOG, build_path, builds_path, folder
+from . import REQUESTS_LOG, build_path, builds_path, cannot_read_words, folder
 
 
 def _clock(stamp: Any) -> str:
@@ -52,9 +51,8 @@ def lines(reference_dir: str | Path) -> Iterable[str]:
            f"Snow Crows' list of {(said.get('list') or {}).get('rows')} builds read {_clock((said.get('list') or {}).get('read_at'))}")
     for slug, build in sorted(builds.items(), key=lambda kv: (kv[1].get("profession") or "", kv[0])):
         if not build.get("file"):
-            reason = build.get("cannot_read")
-            yield f"  {build.get('name')}: " + (CANNOT_READ_THE_PAGE.format(reason=reason) if reason
-                                                 else str(build.get("said")))
+            # "page", or "log" when its log is what is missing (block 47, (b)).
+            yield f"  {build.get('name')}: " + (cannot_read_words(build) or str(build.get("said")))
             continue
         made = {}
         try:

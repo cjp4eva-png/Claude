@@ -27,6 +27,7 @@ The overlay's feed reads a character's build here (:mod:`compass.rotations.feed`
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, Mapping
 
 #: The folder under the reference directory.
 DIRNAME = "rotations"
@@ -54,5 +55,22 @@ def sources_folder(reference_dir: str | Path) -> Path:
     return folder(reference_dir) / SOURCES_DIRNAME
 
 
+#: A build refused because its benchmark LOG is missing, not its page (dps.report's "not found"): builds.json's row
+#: says "log" under this key (block 47, (b)).
+CANNOT_READ_THE = "cannot_read_the"
+
+
+def cannot_read_words(build: Mapping[str, Any]) -> str:
+    """A build of the pick list no reader reads, as its row says it (block 43, section 3): "Compass cannot read this
+    build's page: <reason>" - or "Compass cannot read this build's log: <reason>" when it is the log that is missing
+    (block 47, (b)); "" for a build with no reason."""
+    from ..everywhere import CANNOT_READ_THE_LOG, CANNOT_READ_THE_PAGE
+
+    reason = str(build.get("cannot_read") or "")
+    if not reason:
+        return ""
+    return (CANNOT_READ_THE_LOG if build.get(CANNOT_READ_THE) == "log" else CANNOT_READ_THE_PAGE).format(reason=reason)
+
+
 __all__ = ["DIRNAME", "BUILDS_FILENAME", "REQUESTS_LOG", "SOURCES_DIRNAME", "SOURCE_NAME", "folder",
-           "builds_path", "build_path", "sources_folder"]
+           "builds_path", "build_path", "sources_folder", "CANNOT_READ_THE", "cannot_read_words"]
