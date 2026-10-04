@@ -1,0 +1,18 @@
+{
+  "dataset": "metabattle-rotations",
+  "what": "MetaBattle's raid, open world and WvW builds, read once at a game update: every build page on its four lists with its last updated words, its chat code and its rotation. A read that loses its lists or most of its builds would empty the pick lists of its builds.",
+  "unit": "field",
+  "measured_at": "2026-10-04",
+  "requires": [
+    {
+      "name": "lists",
+      "minimum": 4,
+      "note": "Raid_Builds, Open_World, WvW and WvW_Roaming (the samples of 4 October 2026)."
+    },
+    {
+      "name": "builds",
+      "minimum": 166,
+      "note": "333 distinct builds on the four lists of the samples of 4 October 2026 (122 raid, 62 open world, 48 and 101 WvW); half of them is the floor - a read under half the builds of the copy in use is refused as a collapse too."
+    }
+  ]
+}

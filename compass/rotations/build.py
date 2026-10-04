@@ -24,6 +24,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from ..everywhere import BEFORE_THE_LOG, NO_CAST_IN_THE_LOG
 from .shapes import SWAP, full_name, weapon_sets
+from .sites import PRIORITY, RAID, SNOW_CROWS, make_file, step as site_step
 from .skills import Reference
 
 #: Raise by one whenever how a build file is made changes: every file made by older code is made again from
@@ -31,7 +32,9 @@ from .skills import Reference
 #: "priority"), a revenant's two legends on its bar, the page layouts rotation 1 refused - and every page refused
 #: by older code read again from the page kept here.  5 (block 48, (d); list item 195): a step tied to the page's
 #: bar by the skill's name when its number and the flip miss (Sword of Justice 55027 -> the bar's 9168, utility2).
-MADE_BY = 5
+#: 6 (block 49; list items 197 and 198): the page's own words ("Updated <date>", "<section> - <month year> Balance"),
+#: the site, the mode, the low intensity mark and the strip's kind on every file - and Snow Crows' AccessiBuilds.
+MADE_BY = 6
 #: The longest the first repetition of the loop may stretch over the log, in ms: past it, a "match" is chance.
 LOOP_SPAN_MS = 120_000
 #: A weapon swap's name on a step (the game's own control is "Swap Weapons"; the pages write "Weapon Swap").
@@ -167,6 +170,27 @@ def order_from_the_preset(rotation: Sequence[Any], casts: Sequence[Mapping[str, 
     return rows, counts
 
 
+def sets_of_the_gear(gear: Sequence[Mapping[str, Any]], items: Mapping[int, Mapping[str, Any]], ref: Reference,
+                     row: Mapping[str, Any]) -> tuple[dict[str, tuple[str, ...]], list[dict[str, Any]]]:
+    """The page's weapon sets ("A", "B") from its gear, and each weapon with its sigils."""
+    sets: dict[str, tuple[str, ...]] = {}
+    weapons: list[dict[str, Any]] = []
+    for g in gear:
+        if "Weapon Set" not in g["section"]:
+            continue
+        name = "A" if g["section"].startswith("Primary") else "B"
+        kind = ref.weapon_type(items.get(g["item_id"]))
+        sets[name] = sets.get(name, ()) + ((kind,) if kind else ())
+        weapons.append({"set": name, "item_id": g["item_id"], "name": _name_of(items, g["item_id"]), "type": kind,
+                        "hand": g["label"].split(kind)[-1].strip() if kind and kind in g["label"] else "",
+                        "sigils": [{"item_id": u, "name": _name_of(items, u)} for u in g.get("upgrades") or ()]})
+    if not sets:
+        # The page's own words when the item list cannot say the weapon's type (the list's name of the build).
+        for index, hands in enumerate(weapon_sets(str(row.get("weapons") or ""))):
+            sets["AB"[index] if index < 2 else "B"] = hands
+    return sets, weapons
+
+
 def _name_of(items: Mapping[int, Mapping[str, Any]], item_id: int | None) -> str:
     return str((items.get(int(item_id)) or {}).get("name") or "") if item_id else ""
 
@@ -186,21 +210,7 @@ def make(row: Mapping[str, Any], page: Mapping[str, Any], log: Mapping[str, Any]
     gear = list(page.get("gear") or ())
     ids = {g["item_id"] for g in gear} | {u for g in gear for u in g.get("upgrades") or ()}
     items = ref.items(ids)
-    sets: dict[str, tuple[str, ...]] = {}
-    weapons: list[dict[str, Any]] = []
-    for g in gear:
-        if "Weapon Set" not in g["section"]:
-            continue
-        name = "A" if g["section"].startswith("Primary") else "B"
-        kind = ref.weapon_type(items.get(g["item_id"]))
-        sets[name] = sets.get(name, ()) + ((kind,) if kind else ())
-        weapons.append({"set": name, "item_id": g["item_id"], "name": _name_of(items, g["item_id"]), "type": kind,
-                        "hand": g["label"].split(kind)[-1].strip() if kind and kind in g["label"] else "",
-                        "sigils": [{"item_id": u, "name": _name_of(items, u)} for u in g.get("upgrades") or ()]})
-    if not sets:
-        # The page's own words when the item list cannot say the weapon's type (the list's name of the build).
-        for index, hands in enumerate(weapon_sets(str(row.get("weapons") or ""))):
-            sets["AB"[index] if index < 2 else "B"] = hands
+    sets, weapons = sets_of_the_gear(gear, items, ref, row)
     armour = [g for g in gear if g["section"] == "Armour and trinkets" and g.get("stat_id")]
     rune = next((u for g in armour for u in g.get("upgrades") or ()), None)
     relic = next((g for g in gear if g["label"].endswith("Relic")), None)
@@ -261,6 +271,11 @@ def make(row: Mapping[str, Any], page: Mapping[str, Any], log: Mapping[str, Any]
                  "from the benchmark log's own casts. Compass's own reference names every skill by its number."),
         "made_by": MADE_BY, "slug": row["slug"], "name": full_name(row), "profession": profession,
         "specialisation": row.get("specialisation"), "rank": row.get("rank"),
+        # The build's place among the four sites' (block 49): Snow Crows' benchmark builds are raid builds, the strip
+        # walks their loop ("kind" "loop" whatever the page's loop_kind - as rotation 1 drew it), and the page's own
+        # words say when it was updated and for which balance (his 336).
+        "site": SNOW_CROWS, "mode": RAID, "low_intensity": False, "kind": "loop", "apm": None,
+        "updated": str((page.get("words") or {}).get("words") or ""),
         "read_at": read_at, "game_build": game_build, "log_game_build": log.get("game_build"),
         "sources": dict(sources or {}),
         "log": {"permalink": page["log"], "dps": log.get("dps"), "elite_insights": log.get("elite_insights"),
@@ -319,4 +334,36 @@ def make(row: Mapping[str, Any], page: Mapping[str, Any], log: Mapping[str, Any]
     return document, order
 
 
-__all__ = ["make", "first_repetition", "order_from_the_preset", "MADE_BY", "LOOP_SPAN_MS"]
+def make_accessibuild(build: Mapping[str, Any], page: Mapping[str, Any], rotation: Mapping[str, Any], ref: Reference, *,
+                      read_at: str, game_build: int | None) -> dict[str, Any]:
+    """An AccessiBuild's file (block 49, section 2(c)): the four sites' shape (compass.rotations.sites.make_file) -
+    kind "priority", its opener and its steps tied to the page's bar - with the page's gear, food and utility as a
+    benchmark build's file has them."""
+    profession = str(build["profession"])
+    gear = list(page.get("gear") or ())
+    items = ref.items({g["item_id"] for g in gear} | {u for g in gear for u in g.get("upgrades") or ()})
+    sets, weapons = sets_of_the_gear(gear, items, ref, build)
+    bar = page["bar"]
+
+    def steps(ids: Sequence[int], part: str = "") -> list[dict[str, Any]]:
+        return [site_step(ref, s, profession=profession, bar=bar, sets=sets, part=part) for s in ids]
+
+    def consumable(item_id: int | None) -> dict[str, Any] | None:
+        return {"item_id": int(item_id), "name": _name_of(items, item_id),
+                "log_buff_id": None, "log_buff_name": None} if item_id else None
+
+    items.update(ref.items({i for i in (page.get("food"), page.get("utility")) if i}))
+    names = {s["id"]: ref.specializations.get(s["id"], {}).get("name") for s in page["specializations"]}
+    return make_file(build, kind=PRIORITY, opener=steps(rotation.get("opener") or (), "opener"),
+                     steps=steps(rotation.get("steps") or ()), read_at=read_at, game_build=game_build, sets=sets,
+                     extra={"made_by": MADE_BY, "food": consumable(page.get("food")),
+                            "utility": consumable(page.get("utility")),
+                            "gear": {"weapons": weapons,
+                                     "traits": [{"specialization": s["id"], "name": names.get(s["id"]),
+                                                 "traits": s["traits"]} for s in page["specializations"]],
+                                     "bar": {"heal": bar.get("heal"), "utilities": list(bar.get("utilities") or ()),
+                                             "elite": bar.get("elite")}}})
+
+
+__all__ = ["make", "make_accessibuild", "sets_of_the_gear", "first_repetition", "order_from_the_preset", "MADE_BY",
+           "LOOP_SPAN_MS"]

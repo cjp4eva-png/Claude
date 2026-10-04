@@ -49,9 +49,10 @@ from ..words import counted
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from . import (BUILDS_FILENAME, CANNOT_READ_THE, DIRNAME, REQUESTS_LOG, SOURCE_NAME, SOURCES_DIRNAME, build_path,
                sources_folder)
+from . import accessibuilds
 from . import build as build_module
 from . import match as match_module
-from . import shapes
+from . import shapes, sites
 from .skills import Reference
 
 BENCHMARKS_URL = "https://snowcrows.com/benchmarks"
@@ -91,28 +92,61 @@ class Puller:
 
     def __init__(self, log_path: Path, *, http: HttpClient | None = None, settings: Settings | None = None,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-                 now: Callable[[], _dt.datetime] = _now) -> None:
+                 now: Callable[[], _dt.datetime] = _now, hosts: tuple[str, ...] = HOSTS,
+                 session: Any = None) -> None:
         self.log_path = Path(log_path)
         if http is None and settings is not None:
             http = HttpClient.from_settings(settings, user_agent=USER_AGENT, throttle_seconds=GAP_SECONDS,
                                             max_attempts=2)
         self.http = http
+        #: The hosts this puller may ask - Snow Crows' three, or one build site's own (block 49).
+        self.hosts = tuple(hosts)
+        #: A page's own script call (Snow Crows' list loading more rows, block 49): the page's GET for its cookies
+        #: and token, then its POST - a session that keeps the cookies (``Session``), a test's own.
+        self.session = session
         self.sleep, self.clock, self.now = sleep, clock, now
         self._last = -1e9
         self.made = 0
         self.lock = threading.Lock()
 
+    def _gap(self) -> None:
+        gap = GAP_SECONDS - (self.clock() - self._last)
+        if gap > 0:
+            self.sleep(gap)
+        self._last = self.clock()
+
+    def session_call(self, method: str, url: str, *, body: bytes | None = None,
+                     headers: Mapping[str, str] | None = None) -> bytes:
+        """One request of a page's own script call, through a session that keeps the cookies the page's GET set (block
+        49: Snow Crows' list loads its rows beyond 20 by a POST to /livewire/update) - one a second, written in
+        requests.log like every other."""
+        host = urlparse(url).netloc.lower()
+        if host not in self.hosts:
+            raise RefreshError(f"{host} is not one of the rotation puller's hosts ({', '.join(self.hosts)})")
+        if self.session is None:
+            self.session = Session()
+        with self.lock:
+            self._gap()
+            self.made += 1
+            try:
+                status, data = self.session.request(method, url, body=body,
+                                                    headers={"User-Agent": USER_AGENT, **dict(headers or {})})
+            except Exception as exc:  # noqa: BLE001 - written down, then raised as it came
+                self._write(host, f"{url} ({method})", int(getattr(exc, "code", 0) or 0), 0, None, str(exc))
+                raise
+            self._write(host, url + ("" if method == "GET" else f" ({method})"), status, len(data), None, "")
+            if status >= 400:
+                raise HttpError(f"could not download {url}: HTTP {status}", url=url, status=status)
+            return data
+
     def get(self, url: str) -> bytes:
         host = urlparse(url).netloc.lower()
-        if host not in HOSTS:
-            raise RefreshError(f"{host} is not one of the rotation puller's hosts ({', '.join(HOSTS)})")
+        if host not in self.hosts:
+            raise RefreshError(f"{host} is not one of the rotation puller's hosts ({', '.join(self.hosts)})")
         if self.http is None:
             raise RefreshError("no web client for the rotation puller")
         with self.lock:
-            gap = GAP_SECONDS - (self.clock() - self._last)
-            if gap > 0:
-                self.sleep(gap)
-            self._last = self.clock()
+            self._gap()
             tried = [0]
 
             def attempt(status: int | None, size: int, headers: Any, problem: str) -> None:
@@ -142,6 +176,40 @@ class Puller:
             if new:
                 handle.write("time\thost\tpath\tstatus\tbytes\twire bytes\tproblem\n")
             handle.write(line + "\n")
+
+
+class Session:
+    """A page's own script call: GET and POST through one cookie jar (block 49) - the standard library's, nothing
+    else; the proxy settings of this PC's environment apply as to every request of Compass."""
+
+    def __init__(self, timeout: float = 60.0) -> None:
+        import http.cookiejar
+        import urllib.request
+
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.timeout = timeout
+
+    def request(self, method: str, url: str, *, body: bytes | None = None,
+                headers: Mapping[str, str] | None = None) -> tuple[int, bytes]:
+        import urllib.error
+        import urllib.request
+
+        request = urllib.request.Request(url, data=body, method=method.upper())
+        for key, value in (headers or {}).items():
+            request.add_header(key, value)
+        request.add_header("Accept-Encoding", "gzip")
+        try:
+            with self.opener.open(request, timeout=self.timeout) as answer:
+                raw = answer.read()
+                if (answer.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                return int(answer.status), raw
+        except urllib.error.HTTPError as exc:
+            return int(exc.code), b""
+
+    def cookie(self, name: str) -> str:
+        return next((c.value for c in self.jar if c.name == name), "")
 
 
 def _read_json(path: Path) -> Any:
@@ -317,6 +385,16 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 older.append(slug)
         if older:
             return True, f"{counted(len(older), 'build file')} to make again: {', '.join(sorted(older))}"
+        # Snow Crows' AccessiBuilds - its low intensity builds (block 49, section 1(a)): their list read at this game
+        # build, and every one of its builds' files made by this code.
+        accessi = said.get("accessibuilds")
+        if not isinstance(accessi, Mapping) or self.game_build not in (accessi.get("game_build"),
+                                                                       accessi.get("tried_at_game_build")):
+            return True, f"the AccessiBuilds list is not read at game build {self.game_build}"
+        stale = [slug for slug, b in (said.get("builds") or {}).items() if b.get("accessibuild") and b.get("file")
+                 and int((_read_json(reference / DIRNAME / b["file"]) or {}).get("made_by") or 0) < build_module.MADE_BY]
+        if stale:
+            return True, f"{counted(len(stale), 'build file')} to make again: {', '.join(sorted(stale))}"
         return False, f"nothing new: {counted(len(wanted), 'build')} read at game build {said.get('game_build')}"
 
     def _wanted(self, settings: Settings, live: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -369,6 +447,9 @@ class SnowCrowsRotationsSource(ReferenceSource):
             write_json_atomically(kept_dir / "benchmarks.json", list_doc)
         rows = list(list_doc["rows"])
         by_slug = {r["slug"]: r for r in rows}
+
+        # 1b. the AccessiBuilds list - Snow Crows' low intensity builds - once per game build (block 49, section 1(a))
+        accessi_doc = self._accessibuilds_list(puller, kept_dir, now, game_build, live)
 
         # 2. the match
         characters, read_at, record_file = self._characters(settings)
@@ -440,12 +521,16 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 said["refused"].append(f"{slug}: {exc}")
                 if old is not None:
                     builds[slug] = self._index(row, old, f"kept: the new read was refused ({exc})")
+                    builds[slug]["updated"] = builds[slug].get("updated") or self._page_words(kept_dir, row)
                 else:
                     # Never silent (block 43, section 3): the reason, in the reader's own plain words, for the pick
                     # list's row - "Compass cannot read this build's page: <reason>", or "... this build's log:
                     # <reason>" when the log is what is missing (block 47, (b)).
                     builds[slug] = {"slug": slug, "name": shapes.full_name(row), "profession": row["profession"],
-                                    "file": None, "said": f"refused: {exc}", "cannot_read": str(exc)}
+                                    "file": None, "said": f"refused: {exc}", "cannot_read": str(exc),
+                                    # A page no reader reads still says when it was updated (block 49, 1(a)).
+                                    "updated": self._page_words(kept_dir, row), "site": sites.SNOW_CROWS,
+                                    "mode": sites.RAID, "low_intensity": False}
                     if isinstance(exc, LogGone):
                         builds[slug][CANNOT_READ_THE] = "log"
                 # Read again at the next game build, never at the next pass: a refusal is not "nothing read yet" -
@@ -464,6 +549,24 @@ class SnowCrowsRotationsSource(ReferenceSource):
             builds[slug] = self._index(row, document, "read now")
             flags[slug] = (document.get("simulator") or {}).get("up_to_date")
 
+        # 3b. the AccessiBuilds' pages - every one, at a game update (block 49, sections 1(a) and 2(c)): each kept here
+        # as it came, its file made beside the benchmark builds' with the slug "accessibuilds-<its own>".
+        for row in accessi_doc.get("rows") or ():
+            if self.only is not None and sites.slug_for(sites.SNOW_CROWS, row["slug"]) not in self.only:
+                continue
+            try:
+                builds_entry = self._accessibuild(row, ref, puller, kept_dir, nxt, now, game_build, live, said)
+            except HttpError as exc:
+                silent += 1
+                said["not_downloaded"].append(f"{row['slug']}: {exc}")
+                if silent >= SILENT_BUILDS_GIVE_UP:
+                    raise RefreshError(f"{counted(silent, 'build')} in a row could not be downloaded: gave up after "
+                                       f"three in a row; tried again at the next game update (the last: {exc})") \
+                        from None
+                continue
+            silent = 0
+            builds[builds_entry["slug"]] = builds_entry
+
         ready = {slug for slug, b in builds.items() if b.get("file")}
         for entry in answered:
             for choice in entry.get("choices") or ():
@@ -476,6 +579,15 @@ class SnowCrowsRotationsSource(ReferenceSource):
                     "characters_record": {"read_at": read_at, "file": Path(record_file).name if record_file else ""},
                     "list": {"url": BENCHMARKS_URL, "read_at": list_doc.get("read_at"), "rows": len(rows),
                              "game_build": list_doc.get("game_build")},
+                    # Snow Crows' AccessiBuilds list - its low intensity builds (block 49, section 1(a)).
+                    "accessibuilds": {"url": accessibuilds.LIST_URL, "read_at": accessi_doc.get("read_at"),
+                                      "rows": len(accessi_doc.get("rows") or ()),
+                                      "game_build": accessi_doc.get("game_build"),
+                                      "loaded more": accessi_doc.get("loaded more", 0),
+                                      # Tried at this game build: a list that could not be read is asked for again
+                                      # at the next game update, never at the next pass.
+                                      "tried_at_game_build": game_build,
+                                      **({"problem": accessi_doc["problem"]} if accessi_doc.get("problem") else {})},
                     # The pick lists' builds counted (block 43, section 3): the health page's refresh row says them -
                     # "rotations: 154 builds, 131 read, 23 cannot be read".
                     "counts": pick_list_counts(answered, builds),
@@ -498,7 +610,115 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 "profession": row["profession"], "file": f"{row['profession']}/{row['slug']}.json",
                 "game_build": document.get("game_build"), "read_at": document.get("read_at"),
                 "dps": (document.get("log") or {}).get("dps"), "said": said,
+                # The page's own words (block 49, section 1(a); his 336): "Updated <date>, <section> - <month year>
+                # Balance" - and the build's place among the four sites'.
+                "updated": str(document.get("updated") or ""), "site": sites.SNOW_CROWS,
+                "mode": str(document.get("mode") or sites.RAID), "low_intensity": bool(document.get("low_intensity")),
                 **({} if loop_timed(document) else {"not_timed": LOOP_NOT_TIMED})}
+
+    def _page_words(self, kept_dir: Path, row: Mapping[str, Any]) -> str:
+        """A benchmark build's page words from its page kept here ("" when none is kept or it says none)."""
+        data = _kept(kept_dir / row["profession"] / row["slug"] / "page.html.gz", packed=True)
+        return accessibuilds.page_words(data.decode("utf-8", "replace"))["words"] if data else ""
+
+    # -- the AccessiBuilds (block 49, sections 1(a) and 2(c)) -------------------------------
+
+    def _accessibuilds_list(self, puller: Puller, kept_dir: Path, now: _dt.datetime, game_build: int | None,
+                            live: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Snow Crows' AccessiBuilds list, once per game build (kept as ``accessibuilds.json``): one request - and,
+        when the list's component says it has more rows, the page's own loadMore call (a GET of the page for its
+        cookies and token, then the POST), as many times as it says there is more."""
+        kept = _read_json(kept_dir / "accessibuilds.json")
+        if isinstance(kept, Mapping) and kept.get("game_build") == game_build and kept.get("rows"):
+            return dict(kept)
+        tried = ((live or {}).get("accessibuilds") or {}) if isinstance(live, Mapping) else {}
+        if game_build is not None and tried.get("tried_at_game_build") == game_build and tried.get("problem"):
+            # Tried at this game build and not read: asked for again at the next game update, never at the next pass.
+            said = dict(kept) if isinstance(kept, Mapping) else {"rows": [], "game_build": None, "read_at": None}
+            said["problem"] = str(tried["problem"])
+            return said
+        try:
+            return self._read_accessibuilds_list(puller, kept_dir, now, game_build)
+        except (HttpError, shapes.ShapeChanged, RefreshError) as exc:
+            # A list that cannot be read now leaves the one read before in use (the contracts' way), said on the pass;
+            # with none read before, the contract's floor judges the copy.
+            said = dict(kept) if isinstance(kept, Mapping) else {"rows": [], "game_build": None, "read_at": None}
+            said["problem"] = f"the AccessiBuilds list could not be read now: {exc}"
+            return said
+
+    def _read_accessibuilds_list(self, puller: Puller, kept_dir: Path, now: _dt.datetime,
+                                 game_build: int | None) -> dict[str, Any]:
+        body = puller.get(accessibuilds.LIST_URL)
+        _keep(kept_dir / "accessibuilds.html.gz", body, packed=True)
+        page = body.decode("utf-8", "replace")
+        rows = accessibuilds.build_list(page)
+        token, snapshot, more = accessibuilds.list_component(page)
+        loaded = 0
+        if more and snapshot:
+            # What the page's own script does: its GET for the cookies and the token, then loadMore until no more.
+            page = puller.session_call("GET", accessibuilds.LIST_URL).decode("utf-8", "replace")
+            token, snapshot, more = accessibuilds.list_component(page)
+            while more and snapshot and loaded < accessibuilds.MOST_LOAD_MORE:
+                answer = puller.session_call(
+                    "POST", accessibuilds.LIVEWIRE_URL, body=accessibuilds.load_more_call(token, snapshot),
+                    headers={"Content-Type": "application/json", "X-Livewire": "true", "Accept": "*/*",
+                             "Origin": "https://snowcrows.com", "Referer": accessibuilds.LIST_URL,
+                             "X-XSRF-TOKEN": (puller.session.cookie("XSRF-TOKEN") if puller.session else "")})
+                loaded += 1
+                html, snapshot, more = accessibuilds.load_more_answer(answer)
+                rows = accessibuilds.build_list(html) or rows
+        doc = {"read_at": now.isoformat(), "game_build": game_build, "url": accessibuilds.LIST_URL,
+               "rows": accessibuilds.checked(rows), "loaded more": loaded}
+        write_json_atomically(kept_dir / "accessibuilds.json", doc)
+        return doc
+
+    def _accessibuild(self, row: Mapping[str, Any], ref: Reference, puller: Puller, kept_dir: Path, nxt: Path,
+                      now: _dt.datetime, game_build: int | None, live: Mapping[str, Any],
+                      said: dict[str, Any]) -> dict[str, Any]:
+        """One AccessiBuild read into its file (kind "priority") - or kept with the reader's own words."""
+        from ..everywhere import CANNOT_READ_THE_PAGE
+
+        slug = sites.slug_for(sites.SNOW_CROWS, row["slug"])
+        here = kept_dir / "accessibuilds" / row["profession"] / row["slug"]
+        old = (live.get("builds") or {}).get(slug) or {}
+        offline = old.get("game_build") == game_build and game_build is not None
+        page_bytes = _kept(here / "page.html.gz", packed=True) if offline else None
+        if page_bytes is None:
+            page_bytes = puller.get(row["url"])
+            _keep(here / "page.html.gz", page_bytes, packed=True)
+        text = page_bytes.decode("utf-8", "replace")
+        spec = str(row.get("specialisation") or "")
+        build = sites.entry(site=sites.SNOW_CROWS, slug=slug, url=row["url"], name=f"{row['name']} - {row['weapons']}"
+                            if row.get("weapons") else row["name"], mode=accessibuilds.MODE,
+                            profession=row["profession"], specialisation=spec, updated="", low_intensity=True,
+                            low_marks=["AccessiBuilds"], role=", ".join(row.get("roles") or ()),
+                            rank=int(row.get("rank") or 0))
+        build.update({"accessibuild": True, "game_build": game_build, "read_at": now.isoformat()})
+        try:
+            page = shapes.build_page(text, benchmark=False)
+            if "heal" not in page["bar"]:
+                raise shapes.ShapeChanged("the page has no bar of five Compass reads")
+            rotation = accessibuilds.rotation(text)
+        except shapes.ShapeChanged as exc:
+            build.update({"says": CANNOT_READ_THE_PAGE.format(reason=exc), "cannot_read": str(exc), "file": None})
+            said["refused"].append(f"{slug}: {exc}")
+            return build
+        build["updated"] = page["words"]["words"]
+        build["chat_code"] = ""
+        build["bar"] = dict(page["bar"])
+        build["rotation_form"] = rotation.get("form") or ""
+        if rotation.get("kind") != sites.PRIORITY or len(rotation.get("steps") or ()) < sites.FEWEST_STEPS:
+            build["says"] = f"{sites.NO_ROTATION}: {rotation.get('why') or 'fewer than two steps of it name a skill'}"
+            return build
+        document = build_module.make_accessibuild(build, page, rotation, ref, read_at=now.isoformat(),
+                                                  game_build=game_build)
+        out = nxt / row["profession"] / f"{slug}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(document, indent=1, ensure_ascii=False), encoding="utf-8")
+        said["made"] += 1
+        build.update({"kind": sites.PRIORITY, "steps": len(rotation["steps"]),
+                      "file": f"{row['profession']}/{slug}.json", "said": "read now"})
+        return build
 
     def _one(self, row: Mapping[str, Any], ref: Reference, puller: Puller, manifests: dict[str, Any],
              kept_dir: Path, now: _dt.datetime, game_build: int | None, *, offline: bool) -> tuple[dict, dict]:
@@ -576,6 +796,8 @@ class SnowCrowsRotationsSource(ReferenceSource):
                          "matched": sum(1 for c in characters if c.get("matched")),
                          "builds": sum(1 for b in builds.values() if b.get("file")),
                          "benchmark_list": int((said.get("list") or {}).get("rows") or 0),
+                         # Snow Crows' AccessiBuilds list - its low intensity builds (block 49, section 1(a)).
+                         "accessibuilds": int((said.get("accessibuilds") or {}).get("rows") or 0),
                          "refused": len((said.get("this_pass") or {}).get("refused") or ())}
         result.notes = {"matched", "builds", "refused"}
         if not characters:

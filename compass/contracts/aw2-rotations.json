@@ -1,0 +1,18 @@
+{
+  "dataset": "aw2-rotations",
+  "what": "aw2.help's builds - its low intensity builds - read once at a game update: every build of its tags list with its date, its Balance words, its low intensity tags and APM, and its rotation from the site's feed. A read that loses its lists or most of its builds would empty the pick lists' low intensity group.",
+  "unit": "field",
+  "measured_at": "2026-10-04",
+  "requires": [
+    {
+      "name": "lists",
+      "minimum": 3,
+      "note": "the tags list, the categories list and the feed: three requests a game update (the samples of 4 October 2026)."
+    },
+    {
+      "name": "builds",
+      "minimum": 36,
+      "note": "73 builds on the tags list of the samples of 4 October 2026; half of them is the floor - a read under half the builds of the copy in use is refused as a collapse too."
+    }
+  ]
+}

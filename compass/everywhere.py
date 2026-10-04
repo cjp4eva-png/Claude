@@ -284,6 +284,40 @@ NO_ROTATIONS_YET = "no rotations are read yet: Compass's refresh job reads them 
 #: A character he has picked no build for: his pick decides the build, never the match - no pick, no strip (block 42,
 #: section 2(b); his 167).  The add-on's two approved words of rotation 1 (his 168), joined.
 PICK_A_BUILD = "no rotation from Compass yet: pick a build"
+#: THE FOUR BUILD SITES (block 49; THE list items 197 and 198).  A build of a site whose rotation none of Compass's
+#: readers reads into skills (GuildJen's prose that names no skill of the page's bars, a page with no rotation part):
+#: listed and offered, never drawn on the strip - its pick list entry says so after its words, and its row the reason.
+NO_ROTATION_COMPASS_CAN_READ = "no rotation Compass can read"
+#: A build of kind "priority" (aw2.help's, Snow Crows' AccessiBuilds, a priority list): the strip's row of its skills
+#: in order, its words (his 335 - "works for me for those low intensity builds").
+USE_OFF_COOLDOWN = "use these off cooldown, in this order"
+#: A pick list entry's words (his 337: "name, site, updated words, apm if there is any which stands for actions per
+#: minute"): "<name> · <site> · <the site's updated words> · <n> apm" - the apm part only where the site states it, the
+#: site's own words as it writes them (his 336); a build with no readable rotation " · no rotation Compass can read"
+#: after them.
+CHOICE_SEPARATOR = " · "
+CHOICE_APM = "{apm} apm"
+
+
+def choice_words(name: str, site: str, updated: str = "", apm: str | int | None = None, readable: bool = True) -> str:
+    """"<name> · MetaBattle · last updated on <date> and is up to date for the <date> patch · 30 apm" -
+    an entry of the pick list in his words (block 49, section 3); a part the site does not state is left out."""
+    parts = [str(name or "").strip(), str(site or "").strip()]
+    if str(updated or "").strip():
+        parts.append(str(updated).strip())
+    if apm not in (None, ""):
+        parts.append(CHOICE_APM.format(apm=apm))
+    if not readable:
+        parts.append(NO_ROTATION_COMPASS_CAN_READ)
+    return CHOICE_SEPARATOR.join(p for p in parts if p)
+
+
+#: The health page's refresh row, for the four sites at once (block 49, section 5): "<site> <n> builds (<n> read)" for
+#: the first, "<site> <n> (<n> read)" for the others, then the Peu way.
+SITE_COUNTS_FIRST = "{site} {builds:,} builds ({read:,} read)"
+SITE_COUNTS = "{site} {builds:,} ({read:,} read)"
+#: A site not read on this PC yet, in the same line.
+SITE_NOT_READ_YET = "{site} not read yet"
 #: The way to the needle's target (block 44, section 4): its map has no walked network - no pack of his has a ground
 #: trail there and he has not walked it - so there is no way, and the overlay draws its straight line.  The sentence
 #: names the TARGET's map (block 45, section 1(d); his 286): under "Lowland Shore · where you are now" it read as if
@@ -1739,7 +1773,9 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
            "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "CANNOT_READ_THE_PAGE", "CANNOT_READ_THE_LOG",
            "LOOP_NOT_TIMED", "NONE_HELD",
-           "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET", "NO_ROUTES_HERE", "no_routes_for",
+           "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET", "NO_ROTATION_COMPASS_CAN_READ", "USE_OFF_COOLDOWN",
+           "CHOICE_SEPARATOR", "CHOICE_APM", "choice_words", "SITE_COUNTS_FIRST", "SITE_COUNTS", "SITE_NOT_READ_YET",
+           "NO_ROUTES_HERE", "no_routes_for",
            "TARGET_OFF_THE_KNOWN_GROUND", "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

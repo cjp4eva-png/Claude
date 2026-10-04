@@ -99,8 +99,9 @@ class EveryBuildOfEveryPickList(unittest.TestCase):
         # The requests of a full pass: the list; a page a build; a log each build read (the refused page asks none);
         # the profession's manifest once; the two preset files of the one build the made manifest ties.
         asked = self.requests()
-        self.assertEqual(1 + 7 + 6 + 1 + 2, len(asked))
-        self.assertEqual(1 + 7 + 6 + 1 + 2, said["this_pass"]["requests"])
+        # ...and Snow Crows' AccessiBuilds list once (block 49, section 1(a)): one request more.
+        self.assertEqual(1 + 7 + 6 + 1 + 2 + 1, len(asked))
+        self.assertEqual(1 + 7 + 6 + 1 + 2 + 1, said["this_pass"]["requests"])
         self.assertEqual({"snowcrows.com", "dps.report", "raw.githubusercontent.com"}, {line[1] for line in asked})
 
     def test_a_page_none_reads_says_so_on_its_row_in_its_own_words(self) -> None:
@@ -207,7 +208,7 @@ class OneBuildNotDownloadedTests(EveryBuildOfEveryPickList):
         self.assertEqual("failed", outcome.action)
         self.assertIn("3 builds in a row could not be downloaded: gave up after three in a row; tried again at the "
                       "next game update", outcome.message)
-        pages = [u for u in self.sites.asked if "/builds/" in u]
+        pages = [u for u in self.sites.asked if "/builds/" in u and not u.endswith("/builds/accessibuilds")]
         self.assertEqual(3, len(pages), "the fourth build is never asked")
         self.assertFalse(builds_path(self.reference).is_file(), "nothing adopted out of a pass that gave up")
 

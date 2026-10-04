@@ -114,6 +114,8 @@ KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "peu-research",
     "map-icons", "maps-without-tiles", "snowcrows-rotations",
+    # The three other build sites, read once at a game update (block 49): their builds offered beside Snow Crows'.
+    "metabattle-rotations", "guildjen-rotations", "aw2-rotations",
     # The route over known ground (block 44, section 2): his own marker packs, read from Blish's folders, and the
     # walked network built from them - local files, never a download.
     "blish-packs", "routes",
@@ -134,6 +136,7 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "peu-research", "map-icons", "maps-without-tiles",
+    "metabattle-rotations", "guildjen-rotations", "aw2-rotations",
     "snowcrows-rotations",
 )
 #: Black Box's combined drop archive, as it is published to the NAS.  Compass

@@ -27,6 +27,7 @@ from compass.pipeline import ReferenceStore
 from compass.rotations import build as build_module
 from compass.rotations import builds_path, build_path, match, shapes
 from compass.rotations.skills import Reference
+from compass.rotations.accessibuilds import LIST_URL as ACCESSIBUILDS_URL
 from compass.rotations.source import (BENCHMARKS_URL, Puller, SIMULATOR_MANIFEST, SIMULATOR_RAW,
                                       SnowCrowsRotationsSource)
 
@@ -306,10 +307,12 @@ class ThePass(unittest.TestCase):
         outcome = store.refresh("snowcrows-rotations")
         self.assertEqual("adopted", outcome.action, outcome.message)
         first = list(self.sites.asked)
-        self.assertEqual([BENCHMARKS_URL, PAGE_URL, f"https://dps.report/getJson?permalink={PERMALINK}",
+        # Snow Crows' AccessiBuilds list after the benchmarks list (block 49, section 1(a)); these made sites have
+        # none, so the pass goes on without it.
+        self.assertEqual([BENCHMARKS_URL, ACCESSIBUILDS_URL, PAGE_URL, f"https://dps.report/getJson?permalink={PERMALINK}",
                           SIMULATOR_MANIFEST.format(profession="thief"), SIMULATOR_RAW + "data/gw2/builds/thief/b-made.json",
                           SIMULATOR_RAW + "data/gw2/rotations/thief/r-made.json"], first)
-        self.assertEqual(6, len(self.logged()))
+        self.assertEqual(7, len(self.logged()))
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         self.assertEqual(207970, said["game_build"])
         made = json.loads(build_path(self.reference, "thief", SLUG).read_text(encoding="utf-8"))
@@ -322,14 +325,14 @@ class ThePass(unittest.TestCase):
         self.assertFalse(store.is_due("snowcrows-rotations")[0])
         self.assertEqual("not_due", store.refresh("snowcrows-rotations").action)
         self.assertEqual(first, self.sites.asked)
-        self.assertEqual(6, len(self.logged()))
+        self.assertEqual(7, len(self.logged()))
 
         # A new game build: the list once, and the build read once again.
         store, _ = self.store(207971, only={SLUG})
         self.assertEqual("adopted", store.refresh("snowcrows-rotations").action)
         again = self.sites.asked[len(first):]
         self.assertEqual(first, again)
-        self.assertEqual(12, len(self.logged()))
+        self.assertEqual(14, len(self.logged()))
 
     def test_a_page_that_changed_shape_keeps_the_old_file(self) -> None:
         store, _ = self.store(207970, only={SLUG})
@@ -393,7 +396,7 @@ class ThePass(unittest.TestCase):
     def test_every_request_is_written_down_with_its_host_path_and_bytes(self) -> None:
         store, _ = self.store(207970, only={SLUG})
         store.refresh("snowcrows-rotations")
-        cells = self.logged()[2].split("\t")
+        cells = self.logged()[3].split("\t")
         self.assertEqual(("dps.report", f"/getJson?permalink={PERMALINK}", "200", str(len(LOG))), tuple(cells[1:5]))
 
     def test_a_host_not_on_the_list_is_never_asked(self) -> None:

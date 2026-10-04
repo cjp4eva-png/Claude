@@ -1,0 +1,18 @@
+{
+  "dataset": "guildjen-rotations",
+  "what": "GuildJen's raid, open world and WvW builds, read once at a game update: every build page on its three lists with its Updated words, its chat code, its own skill bars and its rotation's prose. A read that loses its lists or most of its builds would empty the pick lists of its builds.",
+  "unit": "field",
+  "measured_at": "2026-10-04",
+  "requires": [
+    {
+      "name": "lists",
+      "minimum": 3,
+      "note": "the raid, open world and WvW lists (the samples of 4 October 2026)."
+    },
+    {
+      "name": "builds",
+      "minimum": 138,
+      "note": "276 distinct builds on the three lists of the samples of 4 October 2026 (67 raid, 85 open world, 128 WvW; 4 on two lists); half of them is the floor - a read under half the builds of the copy in use is refused as a collapse too."
+    }
+  ]
+}

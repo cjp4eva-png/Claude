@@ -42,6 +42,7 @@ from .wiki_spots import WikiSpotsSource
 from .wiki_promotions import WikiPromotionsSource
 from .wiki_requirements import WikiRequirementsSource
 from ..rotations.source import SnowCrowsRotationsSource
+from ..rotations.site_source import Aw2RotationsSource, GuildJenRotationsSource, MetaBattleRotationsSource
 from ..routes.source import BlishPacksSource, RoutesSource
 
 WEB_SOURCE_CLASSES = (
@@ -56,6 +57,9 @@ WEB_SOURCE_CLASSES = (
     # gw2efficiency's commerce blacklist is retired (block 43, section 5): its copy of 10 September is read where it
     # is (graph.loaders), never downloaded again - its package and repository are gone.
     PeuResearchSource, MapIconsSource, MapsWithoutTilesSource,
+    # The three other build sites, read once at a game update (block 49) - before Snow Crows', whose pass offers
+    # every site's builds in each character's pick list.
+    MetaBattleRotationsSource, GuildJenRotationsSource, Aw2RotationsSource,
     # The rotations of the benchmark builds his bars match, read once per game build (rotation 1).
     SnowCrowsRotationsSource,
 )
@@ -113,4 +117,5 @@ __all__ = [
            "WikiAchievementPartsSource", "WikiSpotsSource", "LegendariesSource", "GemStoreSource", "DisclosureOfOddsSource",
     "GemStoreCatalogueSource", "WikiGemStoreHistorySource",
     "MapIconsSource", "MapsWithoutTilesSource", "SnowCrowsRotationsSource", "BlishPacksSource", "RoutesSource",
+    "MetaBattleRotationsSource", "GuildJenRotationsSource", "Aw2RotationsSource",
 ]

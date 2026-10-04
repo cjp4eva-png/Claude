@@ -13,6 +13,11 @@
       "name": "benchmark_list",
       "minimum": 50,
       "note": "188 rows on Snow Crows' benchmarks list on 2026-09-29 (the survey); the list reader refuses fewer than 50 itself."
+    },
+    {
+      "name": "accessibuilds",
+      "minimum": 10,
+      "note": "20 AccessiBuilds - Snow Crows' low intensity builds - on its list of 4 October 2026 (the samples); half of them is the floor (block 49)."
     }
   ]
 }

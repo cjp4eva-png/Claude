@@ -114,7 +114,9 @@ def weapon_sets(words: str) -> list[tuple[str, ...]]:
 # ---------------------------------------------------------------- the build page --
 
 _SKILLS_EMBED = re.compile(r'data-armory-embed="skills" data-armory-ids="([0-9,]+)"')
-_SPEC_EMBED = re.compile(r'data-armory-embed="specializations" data-armory-ids="(\d+)" data-armory-\1-traits="([0-9,]*)"')
+#: A trait line's embed; its traits may be written with spaces after the commas ("1914, 1923, 526" - an AccessiBuild's
+#: page, block 49).
+_SPEC_EMBED = re.compile(r'data-armory-embed="specializations" data-armory-ids="(\d+)" data-armory-\1-traits="([0-9, ]*)"')
 _ITEM_EMBED = re.compile(r'<div data-armory-embed="items"([^>]*)>')
 _IDS = re.compile(r'data-armory-ids="(\d+)"')
 _TABLE_HEAD = re.compile(r'<th colspan="2">([^<]+)</th>')
@@ -166,16 +168,22 @@ def _region(page: str, start_markers: tuple[str, ...], end_markers: tuple[str, .
     return start, (min(ends) if ends else len(page))
 
 
-def build_page(page: str) -> dict[str, Any]:
-    """Snow Crows' build page by number: the log, the bar, the traits, the gear, the precast, the loop."""
+def build_page(page: str, *, benchmark: bool = True) -> dict[str, Any]:
+    """Snow Crows' build page by number: the log, the bar, the traits, the gear, the precast, the loop - and its own
+    words, "Updated <date>" and the balance it was written for (block 49, section 1(a)).  ``benchmark`` False: an
+    AccessiBuild's page (block 49), which has no benchmark log and no loop - its bar, traits, gear and words only
+    (its rotation: :func:`compass.rotations.accessibuilds.rotation`)."""
+    from .accessibuilds import page_words
+
     page = _no_blocks(page)
     said: dict[str, Any] = {}
     title = re.search(r"<title>(.*?)</title>", page, re.S)
     said["title"] = _text(title.group(1)) if title else ""
+    said["words"] = page_words(page)
     log = _LOG.search(page)
-    if log is None:
+    if log is None and benchmark:
         raise ShapeChanged("the build page links no benchmark log on dps.report")
-    said["log"] = log.group(1)
+    said["log"] = log.group(1) if log else None
     bar = next((ids for ids in (_skill_ids(m.group(0)) for m in _SKILLS_EMBED.finditer(page)) if len(ids) == 5), None)
     if bar is not None:
         said["bar"] = {"heal": bar[0], "utilities": bar[1:4], "elite": bar[4]}
@@ -190,7 +198,7 @@ def build_page(page: str) -> dict[str, Any]:
             raise ShapeChanged("the build page has no skill bar of five (heal, three utilities, elite), and no two "
                                "legends either")
         said["bar"] = {"legends": legends}
-    lines = [{"id": int(m.group(1)), "traits": [int(x) for x in m.group(2).split(",") if x]}
+    lines = [{"id": int(m.group(1)), "traits": [int(x) for x in m.group(2).replace(" ", "").split(",") if x]}
              for m in _SPEC_EMBED.finditer(page)]
     if len(lines) != 3:
         raise ShapeChanged(f"the build page has {len(lines)} trait lines, not 3")
@@ -219,6 +227,8 @@ def build_page(page: str) -> dict[str, Any]:
     said["gear"] = gear
     said["food"] = next((r["item_id"] for r in gear if r["label"] == "Food"), None)
     said["utility"] = next((r["item_id"] for r in gear if r["label"] == "Utility"), None)
+    if not benchmark:
+        return said
 
     # The opener: the "Precast" paragraph's skills, then the first list's steps in order.
     start, end = _region(page, ('id="opener"',), ("Rotation Concept", 'id="rotation', "Rotation Notes",
