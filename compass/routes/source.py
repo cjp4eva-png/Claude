@@ -118,8 +118,10 @@ def _stat(folder: Path) -> list[tuple[str, int, int, Path]]:
 #: block-45 check's Finding 12): an emptied Blish folder is far more likely a reinstall of Blish HUD than his wish.
 NO_PACKS_LISTED = "Blish's folders list no packs: nothing taken out; the packs read before stay"
 MANY_LEFT_AT_ONCE = "{n} packs left his Blish folders at once: nothing taken out until the list has stood a day"
-#: A list that loses more than half of the packs at once is followed only once it has stood this long, by its own
+#: A list that loses half or more of the packs at once is followed only once it has stood this long, by its own
 #: stamp (the window looks every pass and writes the list when it changes, so its stamp is when it last changed).
+#: Half too (block 47, (c); the block-46 check's Finding 12): a Blish reinstall caught half way would otherwise take
+#: the other half out for about two hours.
 LIST_STANDS_S = 24 * 3600.0
 
 
@@ -192,7 +194,7 @@ class Following:
     #: Whether the read follows the lists - a pack in no list left out, and taken out of the copy here once the read
     #: is accepted.  False before any list, and while a list is held back (``words``).
     follows: bool = False
-    #: The health row's words for a list held back: none listed, or more than half gone at once and not a day old.
+    #: The health row's words for a list held back: none listed, or half or more gone at once and not a day old.
     words: str = ""
     #: The copy's packs no list names.
     gone: list[str] = field(default_factory=list)
@@ -205,8 +207,9 @@ def following(settings: Settings, *, now: float | None = None) -> Following:
     whether the next read follows the joined lists of his Blish folders.  Once a PC he plays on has listed them, a pack
     in no list is in none of his Blish folders any more: it is left out of the next read, and leaves Compass's copy
     once that read is accepted, so the network (block 45, section 1(k); block 46, (a)).  But a list of no pack takes
-    nothing out, ever, and a list that loses more than half of the copy's packs at once takes nothing out until it
-    has stood a day by its own stamp (block 46, (b)): then every pack of the folders is read, as before any list."""
+    nothing out, ever, and a list that loses half or more of the copy's packs at once takes nothing out until it has
+    stood a day by its own stamp (block 46, (b); half too since block 47, (c)): then every pack of the folders is read,
+    as before any list; fewer than half are followed at once."""
     here = packs_folder(settings.reference.directory)
     held_here = _stat(here)
     nas_folders = nas_marker_folders(settings)
@@ -223,7 +226,7 @@ def following(settings: Settings, *, now: float | None = None) -> Following:
         return Following(newest, listed, False, NO_PACKS_LISTED, [], stamp)
     gone = sorted(name for name, _, _, _ in held_here if name not in listed)
     now = time.time() if now is None else now
-    if len(gone) * 2 > len(held_here) and (stamp is None or now - stamp < LIST_STANDS_S):
+    if gone and len(gone) * 2 >= len(held_here) and (stamp is None or now - stamp < LIST_STANDS_S):
         return Following(newest, listed, False, MANY_LEFT_AT_ONCE.format(n=len(gone)), gone, stamp)
     return Following({name: found for name, found in newest.items() if name in listed}, listed, True, "", gone, stamp)
 

@@ -112,7 +112,8 @@ class ThePipelineSaysWhenAReadIsAcceptedTests(unittest.TestCase):
 
 class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
     """The packs source with the contract's floors on (made packs sit far under every floor: 8 packs, 7,000 trails,
-    5,000 trail files, 3,000 markers), the way the refresh job runs it."""
+    5,000 trail files, 3,000 markers), the way the refresh job runs it.  A third pack, Kept.taco, is in every list: one
+    pack deleted of three is fewer than half (block 47, (c): half or more at once waits a day)."""
 
     def setUp(self) -> None:
         self.root = temp_root()
@@ -122,6 +123,7 @@ class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
         self.packs.mkdir(parents=True)
         a_pack(self.packs / "Made.taco", mtime=time.time() - 3600)
         a_pack(self.packs / "Gone.taco", map_id=1551, mtime=time.time() - 3600)
+        a_pack(self.packs / "Kept.taco", map_id=1552, mtime=time.time() - 3600)
         self.lists = Path(self.settings.storage.published_directory) / "peers" / "CHINO-DESKTOP" / "markers"
         self.lists.mkdir(parents=True)
         self.refuse: list[str] = []
@@ -130,7 +132,7 @@ class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
     def listed(self, *names: str) -> None:
         (self.lists / "packs-in-blish.json").write_text(
             json.dumps({"machine": "CHINO-DESKTOP", "written_at": "2026-10-03T12:00:00+00:00",
-                        "packs": {name: [1, 1] for name in names}}), encoding="utf-8")
+                        "packs": {name: [1, 1] for name in names + ("Kept.taco",)}}), encoding="utf-8")
 
     def store(self) -> ReferenceStore:
         from compass.routes.source import BlishPacksSource
@@ -150,7 +152,7 @@ class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
         self.listed("Made.taco", "Gone.taco")
         outcome = self.store().refresh("blish-packs")
         self.assertEqual("adopted", outcome.action, outcome.message)
-        self.assertEqual({"packs": 2, "trails": 18, "trail_files": 18, "maps": 2, "markers": 4}, outcome.counts)
+        self.assertEqual({"packs": 3, "trails": 27, "trail_files": 27, "maps": 3, "markers": 6}, outcome.counts)
 
     def test_the_gone_pack_leaves_the_copy_only_after_the_read_is_accepted(self) -> None:
         self.listed("Made.taco", "Gone.taco")
@@ -161,10 +163,10 @@ class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
         self.assertEqual("adopted", outcome.action, outcome.message)
         self.assertEqual([True], self.seen, "still in the copy while the read was judged")
         self.assertFalse((self.packs / "Gone.taco").exists(), "taken out once the read was accepted")
-        self.assertEqual(["Made.taco"], self.in_use())
+        self.assertEqual(["Kept.taco", "Made.taco"], self.in_use())
         said = json.loads((self.packs / "packs.json").read_text(encoding="utf-8"))
         self.assertEqual(["Gone.taco"], said["taken out this time"])
-        self.assertEqual(["Made.taco"], said["his Blish folders list"])
+        self.assertEqual(["Kept.taco", "Made.taco"], said["his Blish folders list"])
 
     def test_a_half_read_set_meets_the_floors_and_a_refused_read_leaves_the_copy_whole(self) -> None:
         self.listed("Made.taco", "Gone.taco")
@@ -175,7 +177,7 @@ class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
         self.assertEqual("rejected", outcome.action)
         self.assertIn("below the contract's floor", outcome.message)
         self.assertTrue((self.packs / "Gone.taco").is_file(), "a refused read leaves the copy whole")
-        self.assertEqual(["Gone.taco", "Made.taco"], sorted(self.in_use()), "the copy in use as it was")
+        self.assertEqual(["Gone.taco", "Kept.taco", "Made.taco"], sorted(self.in_use()), "the copy in use as it was")
 
     def test_a_corrupt_pack_meets_the_floors(self) -> None:
         self.listed("Made.taco", "Gone.taco")
@@ -194,7 +196,7 @@ class TheCopyFollowsAnAcceptedReadTests(unittest.TestCase):
         outcome = self.store().refresh("blish-packs")
         self.assertEqual("rejected", outcome.action)
         self.assertTrue((self.packs / "Gone.taco").is_file(), "never taken out: the read was not accepted")
-        self.assertEqual(["Gone.taco", "Made.taco"], sorted(self.in_use()), "the copy in use put back")
+        self.assertEqual(["Gone.taco", "Kept.taco", "Made.taco"], sorted(self.in_use()), "the copy in use put back")
 
     def test_a_pack_left_behind_goes_at_the_next_accepted_read(self) -> None:
         self.listed("Made.taco")

@@ -6,7 +6,9 @@ likely a reinstall of Blish HUD than his wish.  Now a list of no pack takes noth
 row says "Blish's folders list no packs: nothing taken out; the packs read before stay" - and a list that loses MORE
 THAN HALF of the copy's packs at once takes nothing out until the same list has stood a day by its own stamp ("<n>
 packs left his Blish folders at once: nothing taken out until the list has stood a day"); after the day they leave by
-(a)'s way, once the read without them is accepted.  On made packs (never his).
+(a)'s way, once the read without them is accepted.  Block 47, (c) (the block-46 check's Finding 12): HALF OR MORE - exactly
+half was followed at once, so a Blish reinstall caught half way took the other half out for about two hours; fewer
+than half are followed at once.  On made packs (never his).
 """
 
 from __future__ import annotations
@@ -112,13 +114,31 @@ class AHeldBackListTests(unittest.TestCase):
         self.assertEqual(["B.taco", "C.taco"], self.in_use()["taken out this time"])
         self.assertNotIn(words, the_row(self.settings)["notes"], "followed again: no word")
 
-    def test_half_or_fewer_leave_at_the_next_accepted_read(self) -> None:
+    def test_fewer_than_half_leave_at_the_next_accepted_read(self) -> None:
         self.made("A.taco", "B.taco", "C.taco", "D.taco")
         self.store().refresh("blish-packs")
-        self.listed("A.taco", "B.taco")                         # 2 of 4: not more than half
+        self.listed("A.taco", "B.taco", "C.taco")               # 1 of 4: fewer than half
+        self.assertTrue(self.store().is_due("blish-packs")[0])
+        self.assertEqual("adopted", self.store().refresh("blish-packs").action)
+        self.assertEqual(["A.taco", "B.taco", "C.taco"], self.archives())
+
+    def test_exactly_half_waits_a_day_too(self) -> None:
+        self.made("A.taco", "B.taco", "C.taco", "D.taco")
+        self.store().refresh("blish-packs")
+        self.listed("A.taco", "B.taco")                         # 2 of 4: half
+        words = "2 packs left his Blish folders at once: nothing taken out until the list has stood a day"
+        self.assertEqual((False, words), self.store().is_due("blish-packs"))
+        self.assertEqual("unchanged", self.store().refresh("blish-packs", force=True).action)
+        self.assertEqual(["A.taco", "B.taco", "C.taco", "D.taco"], self.archives(), "nothing taken out")
+        self.listed("A.taco", "B.taco", hours_old=24.02)        # the same list, a day older
         self.assertTrue(self.store().is_due("blish-packs")[0])
         self.assertEqual("adopted", self.store().refresh("blish-packs").action)
         self.assertEqual(["A.taco", "B.taco"], self.archives())
+
+    def test_a_list_naming_packs_the_copy_does_not_hold_yet_loses_none(self) -> None:
+        self.listed("A.taco")                                   # nothing here yet: no pack left at all
+        held = following(self.settings)
+        self.assertEqual(([], "", True), (held.gone, held.words, held.follows))
 
     def test_the_lists_newest_own_stamp(self) -> None:
         self.made("A.taco")

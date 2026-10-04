@@ -369,7 +369,9 @@ class TheSourcesTests(unittest.TestCase):
 
     def test_a_pack_gone_from_his_blish_folders_leaves_the_copy_and_the_network(self) -> None:
         # Block 45, 1(k) (his 292's 11): the copy here follows the lists the PCs he plays on write beside their packs.
+        # Three packs, one deleted: fewer than half (block 47, (c): half or more at once waits a day).
         a_pack(self.packs / "Gone.taco", map_id=1551, mtime=time.time() - 3600)
+        a_pack(self.packs / "Kept.taco", map_id=1552, mtime=time.time() - 3600)
         store = self.store()
         store.refresh("blish-packs")
         store.refresh("routes")
@@ -378,16 +380,17 @@ class TheSourcesTests(unittest.TestCase):
         self.assertFalse(self.store().is_due("blish-packs")[0], "no PC has listed its packs yet: nothing leaves")
         folder = Path(self.settings.storage.published_directory) / "peers" / "CHINO-DESKTOP" / "markers"
         folder.mkdir(parents=True)
-        (folder / "packs-in-blish.json").write_text(json.dumps({"packs": {"Made.taco": [1, 1]}}), encoding="utf-8")
+        (folder / "packs-in-blish.json").write_text(json.dumps({"packs": {"Made.taco": [1, 1], "Kept.taco": [1, 1]}}),
+                                                     encoding="utf-8")
         due, why = self.store().is_due("blish-packs")
         self.assertTrue(due)
-        self.assertTrue(why.startswith("a pack left his Blish folders: 2 packs"), why)
+        self.assertTrue(why.startswith("a pack left his Blish folders: 3 packs"), why)
         self.assertEqual("adopted", self.store().refresh("blish-packs").action)
         self.assertFalse((self.packs / "Gone.taco").exists(), "taken out of the copy here")
         self.assertTrue((self.packs / "Made.taco").is_file(), "listed, not carried yet: the copy here stands")
         said = json.loads((self.packs / "packs.json").read_text(encoding="utf-8"))
         self.assertEqual(["Gone.taco"], said["taken out this time"])
-        self.assertEqual(["Made.taco"], [p["name"] for p in said["packs"]])
+        self.assertEqual(["Kept.taco", "Made.taco"], [p["name"] for p in said["packs"]])
         self.assertEqual((True, "the packs were read again"), self.store().is_due("routes"))
         self.assertEqual("adopted", self.store().refresh("routes").action)
         self.assertFalse((routes / "1551.bin").exists(), "the map of its trails built no more")

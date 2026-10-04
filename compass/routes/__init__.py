@@ -51,7 +51,7 @@ PACK_SUFFIXES = (".taco", ".zip")
 PACKS_LIST_FILENAME = "packs-in-blish.json"
 #: What the copy here did with those lists at the packs source's last look, beside the packs on the PC that builds the
 #: network (never published): the health page's refresh row says its words when the lists were not followed - an
-#: emptied Blish folder, or one that lost more than half of the packs at once (block 46, (b)).
+#: emptied Blish folder, or one that lost half or more of the packs at once (block 46, (b); block 47, (c)).
 PACKS_FOLLOWING_FILENAME = "following.json"
 
 
