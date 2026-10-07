@@ -223,6 +223,8 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
         "icon": line.icon, "rarity": line.rarity, "currency_id": line.currency_id,
         "need": line.need, "have": line.have, "short": line.short,
         "get": get, "get_hover": get_hover, "time": line.time, "how": line.how,
+        # The plan line's own words, whole, for a reader with no hover: the phone's answers (block 51, section 1).
+        "get_whole": line.get,
         "start_now": line.start_now_days, "start_now_at": line.start_now_at,
         "start_now_because": line.start_now_because,
         "unblock": line.unblock, "chain_days": line.chain_days, "chain_from": line.chain_from,

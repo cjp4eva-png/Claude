@@ -1324,7 +1324,10 @@ def _choice(match: Mapping[str, Any]) -> str:
 
 def _plan_row(line: Mapping[str, Any]) -> dict[str, Any]:
     return {"section": "plan", "state": line.get("state"), "kind": line.get("kind"), "step": line.get("step"),
-            "need": line.get("need"), "have": line.get("have"), "to_get_the_rest": line.get("get"),
+            "need": line.get("need"), "have": line.get("have"),
+            # The whole sentence: the screen's cell says "not priced" and keeps the reason on its hover, which a
+            # spoken answer has not got (block 51, section 1).
+            "to_get_the_rest": line.get("get_whole") or line.get("get"),
             "time": line.get("time"), "how_where_who": line.get("how"), "marked_done_by": line.get("marked"),
             "waypoints": line.get("waypoints") or [], "unblock": line.get("unblock") or "",
             "item_id": line.get("item_id")}

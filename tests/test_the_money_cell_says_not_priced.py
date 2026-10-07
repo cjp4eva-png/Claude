@@ -69,6 +69,36 @@ class TheMoneyCellTests(unittest.TestCase):
         self.assertEqual(NOT_PRICED, line.get, "the plan's line is not rewritten; only the table's cell")
 
 
+class ThePhoneKeepsTheWholeSentenceTests(unittest.TestCase):
+    """The phone's plan answers read the screen's rows and have no hover: they say the plan's whole words."""
+
+    def test_the_rows_carry_the_plans_own_words(self) -> None:
+        self.assertEqual(NOT_PRICED, _line_row(_line(NOT_PRICED))["get_whole"])
+        self.assertEqual("80c", _line_row(_line("80c", copper=80, step="Astralaria Vol. 4"))["get_whole"])
+
+    def test_the_plan_answer_says_the_whole_sentence(self) -> None:
+        from compass.mcp.tools import _plan_row
+
+        self.assertEqual(NOT_PRICED, _plan_row(_line_row(_line(NOT_PRICED)))["to_get_the_rest"])
+        self.assertEqual("5,841g 20s 53c", _plan_row(_line_row(_line("5,841g 20s 53c", copper=58_412_053,
+                                                                     step="Mystic Clover")))["to_get_the_rest"])
+
+    def test_the_unlock_answer_says_the_whole_sentence(self) -> None:
+        from types import SimpleNamespace
+
+        from compass.mcp.unlocks import Unlocks
+
+        goal = _line(NOT_PRICED)
+        plan = Plan(project=Project(name="Obsidian Light Pants", item_id=101501), lines=[goal])
+        view = SimpleNamespace(lines=[_line_row(goal)])
+        questions = SimpleNamespace(_not_loaded=lambda: None, _account_age=lambda now: "",
+                                    plan_of=lambda thing: {"answer": None, "name": "Obsidian Light Pants",
+                                                           "plan": plan, "view": view, "prices": ""})
+        said = Unlocks(questions, look=None, stories=None).planned("Obsidian Light Pants")
+        [row] = [r for r in said["rows"] if r.get("section") == "step"]
+        self.assertEqual(NOT_PRICED, row["to_get_the_rest"])
+
+
 class TheLeftToSpendBoxTests(unittest.TestCase):
     def test_the_box_keeps_the_whole_sentence(self) -> None:
         goal = Line(state="WAITING", kind="craft", step="Obsidian Light Pants", need=1, have=0,

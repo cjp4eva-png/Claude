@@ -143,7 +143,8 @@ class Unlocks:
             gate = time_gate(line, now)
             row = {"section": "step", "number": number, "state": line.get("state"), "kind": line.get("kind"),
                    "step": line.get("step"), "need": line.get("need"), "have": line.get("have"),
-                   "to_get_the_rest": line.get("get"), "time": line.get("time"),
+                   # The whole sentence, as the plan says it: no hover here (block 51, section 1).
+                   "to_get_the_rest": line.get("get_whole") or line.get("get"), "time": line.get("time"),
                    "how_where_who": words.plain(str(line.get("how") or "")), "time_gated": gate,
                    "blocked_by": line.get("unblock") or "", "group": line.get("group") or "",
                    "item_id": line.get("item_id")}
