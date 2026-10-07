@@ -4586,10 +4586,7 @@ class PlanBuilder:
                 summary.not_known_first += f" and {len(unknown) - 1:,} more"
 
         if summary.left_to_spend_unknown:
-            plan.notes.append(
-                f"{summary.left_to_spend_unknown:,} step"
-                f"{'' if summary.left_to_spend_unknown == 1 else 's'} could not be priced, so "
-                f"'left to spend' is what the priced ones come to and no more")
+            plan.notes.append(_unpriced_note(spends, bool(priced)))
         if summary.play_unmeasured:
             plan.notes.append(
                 f"{summary.play_unmeasured:,} step"
@@ -4610,6 +4607,30 @@ def _how_many_runs(how: str, rounds: int, hours: float) -> str:
     what = "the track" if "reward track" in (how or "").lower() else "it"
     each = _hours(int(max(0.0, float(hours or 0)) * 3600))
     return f"run {what} {rounds:,} more times, about {each} each"
+
+
+def _unpriced_note(spends: Sequence[Line], priced: bool) -> str:
+    """The note under the plan's table for the steps "left to spend" has no gold figure for (block 51, section 2).
+
+    Two kinds, counted apart: a step PAID IN SOMETHING OTHER THAN GOLD - its get
+    words name a currency, lanterns or an item (Pouch of Stardust's "1 now: 250
+    Pinch of Stardust") - is priced, in that; a step NOTHING PRICES says "not
+    priced: <why>".  The note used to call both "could not be priced" and to say
+    "what the priced ones come to" also when nothing was priced (his Obsidian
+    Light Pants on 7 October: four steps paid in Pinch of Stardust, lanterns lit
+    and Research Note, none in gold).
+    """
+    unpriced = [l for l in spends if l.get_copper is None and l.get != "nothing"]
+    nothing_prices = sum(1 for l in unpriced if is_a_reason(l.get))
+    other = len(unpriced) - nothing_prices
+    parts = []
+    if other:
+        parts.append(f"{other:,} step{'' if other == 1 else 's'} {'is' if other == 1 else 'are'} "
+                     f"paid in something other than gold")
+    if nothing_prices:
+        parts.append(f"{nothing_prices:,} step{'' if nothing_prices == 1 else 's'} could not be priced")
+    return " and ".join(parts) + (", so 'left to spend' counts gold only and is what the priced ones come to"
+                                  if priced else ", so 'left to spend' has no gold figure")
 
 
 def _names_in_this_plan(names: Sequence[str]) -> str:
