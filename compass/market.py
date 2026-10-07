@@ -58,6 +58,7 @@ from .moves import MovesFolder, MovesStore
 from .series import SeriesStore
 from .transactions import TRANSACTION_FEATURES, current_fingerprint, fetch_transactions, prune_known
 from .manifest import parse_time
+from .version import running_commit
 from .wholefile import UNREADABLE
 
 
@@ -1756,6 +1757,8 @@ class MarketRecorder:
             "checked_at": now.isoformat(),
             "doing": self.doing,
             "machine": self.machine,
+            # The commit it runs, read once at its start (block 51, section 3).
+            "commit": running_commit(),
             "cycles": self.cycles,
             "requests_made": self.client.requests_made,
             "rate_limit": self.client.limiter.snapshot(),

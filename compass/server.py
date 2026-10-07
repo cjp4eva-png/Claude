@@ -6859,9 +6859,13 @@ class AppState:
             except (OSError, ValueError):
                 pass
             path.parent.mkdir(parents=True, exist_ok=True)
+            from .version import read_at, running_commit
+
             said = {"written_at": utc_now().isoformat(), "machine": machine_name().upper(),
                     "loaded_at": _utc(self.loaded_at),
-                    "read_mirror_at": read or previous.get("read_mirror_at")}
+                    "read_mirror_at": read or previous.get("read_mirror_at"),
+                    # The commit this window runs, read once at its start, and that start (block 51, section 3).
+                    "commit": running_commit(), "started_at": read_at()}
             # This window's own DRF listener, where it has one (block 17, 4e).
             status = self.drf_status()
             if status is not None:

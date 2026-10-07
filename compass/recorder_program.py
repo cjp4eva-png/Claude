@@ -657,9 +657,12 @@ class RecorderProgram:
 
     def write_health(self) -> None:
         from .processes import machine_name
+        from .version import running_commit
 
         said = {"written_at": self.now().isoformat(), "machine": machine_name().upper(), "pid": os.getpid(),
                 "port": self.port, "started_at": self.started_at.isoformat(),
+                # The commit it runs, read once at its start (block 51, section 3).
+                "commit": running_commit(),
                 "recording": stopped(self.settings) is None, "stopped": stopped(self.settings),
                 "events": list(self.events)}
         path = self.folder / HEALTH_FILENAME

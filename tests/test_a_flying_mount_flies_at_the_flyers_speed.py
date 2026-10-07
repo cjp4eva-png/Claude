@@ -124,7 +124,10 @@ class TheHealthPageTests(unittest.TestCase):
             rows = health._peer_rows(self.settings, now)
         self.assertEqual(1, len(rows))
         self.assertEqual("CHINO-DESKTOP window", rows[0].name)
-        self.assertEqual(["its window: open", health.SPEEDS_LEAD] + TABLE, rows[0].notes)
+        # ...and, last, its window's start and the commit it runs (block 51, section 3): this file names neither, as
+        # one older code wrote would not.
+        self.assertEqual(["its window: open", health.SPEEDS_LEAD] + TABLE + ["Alive · commit not written"],
+                         rows[0].notes)
 
 
 class TheWindowWritesItBesideItsRowTests(unittest.TestCase):

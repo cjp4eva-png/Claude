@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import shutil
 import threading
 import time
@@ -429,7 +430,13 @@ class TheHeartbeatSaysItTests(unittest.TestCase):
                 time.sleep(0.05)
             self.assertEqual("warming the drops record: 4 of 23 days", door_module.read_health(state)["doing"])
             row = health._door_row(settings, _dt.datetime.now(tz=_dt.timezone.utc))
-            self.assertEqual(["warming the drops record: 4 of 23 days"], row.notes)
+            # ...and, last, its start and the commit it runs (block 51, section 3): the door runs in this process.
+            from compass.processes import look_at
+            from compass.version import running_commit
+
+            began = look_at(os.getpid()).started_at.astimezone()
+            self.assertEqual(["warming the drops record: 4 of 23 days",
+                              f"Alive since {began:%H:%M} · {running_commit()}"], row.notes)
             fake.warming_said.return_value = ""
             while time.monotonic() < deadline and door_module.read_health(state).get("doing") != \
                     "answering questions":

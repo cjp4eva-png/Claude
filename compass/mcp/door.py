@@ -277,9 +277,13 @@ def write_health(state_directory: str | os.PathLike[str], *, port: int, doing: s
     last = questions.last() if questions is not None else None
     import platform
 
+    from ..version import running_commit
+
     return write_json_atomically(folder / "health.json", {
         "what": "The door's heartbeat: alive, what it is doing, and the last question it answered.",
         "alive": bool(alive), "pid": os.getpid(), "machine": platform.node(), "port": int(port),
+        # The commit it runs, read once at its start (block 51, section 3).
+        "commit": running_commit(),
         "written_at": _utcnow().isoformat(), "doing": doing, "last_question": last})
 
 

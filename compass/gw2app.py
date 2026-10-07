@@ -47,6 +47,7 @@ from gw2api.storage import TROUBLES, write_json_atomically, replace_patiently
 
 from . import shared
 from .http import HttpClient, HttpError
+from .version import running_commit
 
 BASE_URL = "https://gw2.app/api/v1"
 #: The small feeds: name -> (path, cadence in days).  None since block 40 (section 5; THE list item 178, his "we
@@ -874,6 +875,8 @@ class Gw2AppPuller:
         return {
             "written_at": self.clock.now().isoformat(),
             "started_at": self.progress.started_at,
+            # The commit it runs, read once at its start (block 51, section 3).
+            "commit": running_commit(),
             "requests": self.progress.requests,
             "errors": self.progress.errors,
             "last_error": self.progress.last_error,

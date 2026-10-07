@@ -178,8 +178,10 @@ class TheWordsForWhatIsBehind(unittest.TestCase):
             row = health._refresh_row(self.settings, self.now).to_dict()
         self.assertIn(f"wizardsvault: the API answered 500 at {self.clock_words}; "
                       "still from before the update", row["notes"])
-        self.assertEqual(behind_sentences(self.settings, ["api-wizardsvault"])[0], row["notes"][-1],
+        # The behind sentence, then the row's last line: its start and the commit it runs (block 51, section 3).
+        self.assertEqual(behind_sentences(self.settings, ["api-wizardsvault"])[0], row["notes"][-2],
                          "one function, both screens")
+        self.assertEqual(f"Alive since {self.now.astimezone():%H:%M} · commit not written", row["notes"][-1])
 
 
 class TheFirstChangeStaysOnRecord(unittest.TestCase):

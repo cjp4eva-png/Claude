@@ -311,6 +311,13 @@ def cmd_status(args: argparse.Namespace) -> int:
     # "current" because nobody has asked in a week is not the same thing.
     print_refresh_section(settings)
     print()
+    # Which commit each program runs, as its own health file says it (block 51, section 3).
+    from .health import program_commits
+
+    print("Programs, and the commit each runs")
+    for name, commit in program_commits(settings):
+        print(f"  {name:<22} {commit}")
+    print()
     attention += _print_logs(settings)
     if attention == 0:
         print(f"{OK} All {len(rows)} reference sources are loaded and current.")
@@ -3367,6 +3374,11 @@ def main(argv: Sequence[str] | None = None, *, from_launcher: bool = False) -> i
     if refusal:
         print(f"{BAD} {refusal}.")
         return 1
+    # The commit this program runs, read ONCE now, at its start (block 51, section 3): every health file it writes
+    # says this one, whatever the folder holds later.
+    from .version import running_commit
+
+    running_commit()
     try:
         return int(args.func(args) or 0)
     except KeyboardInterrupt:

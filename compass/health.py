@@ -37,6 +37,7 @@ from gw2api.settings import Settings
 from . import shared
 from .manifest import MANIFEST_FILENAME, Manifest, parse_time
 from .processes import look_at, machine_name, pid_in
+from .version import KEY as COMMIT_KEY, alive_since, said_by
 
 #: All three write a heartbeat every minute; three missed ones is a fault, not a
 #: slow minute.  The recorder's wait is capped at sixty seconds for exactly this.
@@ -330,7 +331,7 @@ def _stopped_row(key: str, name: str, last_heard: Any, restart: str, trailing: s
 
 
 def _frozen_row(key: str, name: str, last_heard: Any, running: Any, trailing: str,
-                now: _dt.datetime) -> Row:
+                now: _dt.datetime, health: Mapping[str, Any] | None = None) -> Row:
     """A program that is alive and has stopped speaking.
 
     Different from gone, and the difference is the whole point: a hung process
@@ -341,8 +342,8 @@ def _frozen_row(key: str, name: str, last_heard: Any, running: Any, trailing: st
     """
     parsed = parse_time(str(last_heard)) if last_heard else None
     minutes = max(0, int((now - parsed).total_seconds() // 60)) if parsed is not None else 0
-    since = (f"Alive since {running.started_at.astimezone():%H:%M}"
-             if getattr(running, "started_at", None) is not None else "Alive")
+    # "Alive since 16:16 · 95a1e3f": its start and the commit it runs (block 51, section 3).
+    since = alive_since(getattr(running, "started_at", None), health)
     saying = (f"{since}, but nothing heard since {when(last_heard)}, {minutes} minutes ago"
               if parsed is not None else f"{since}, but it has never written a health file")
     notes = [(FROZEN_REFRESH_NOTE if key == "refresh" else FROZEN_NOTE).format(pid=getattr(running, "pid", "?"))]
@@ -416,13 +417,15 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
         # the same thing done about it.
         if running is not None:
             return _frozen_row("recorder", "Market recorder", health.get("checked_at"),
-                               running, trailing, now)
+                               running, trailing, now, health)
         row = _stopped_row("recorder", "Market recorder", health.get("checked_at"),
                            "Its task restarts it within 5 minutes. If this line is still red at "
                            "{by}, something else is wrong.", trailing, now)
         if _ended(health):
             row.notes.insert(0, _ended(health))
         return row
+    # Its start and the commit it runs, the row's last line (block 51, section 3).
+    notes.append(alive_since(running.started_at, health))
     if feed.get("port_held") and feed.get("problem"):
         # Alive, and deaf: the feed cannot listen until the other program lets go.
         return _with_write_faults(Row("recorder", "Market recorder", Chip("feed port held", "bad"),
@@ -495,19 +498,22 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
     if health.get("switched_off") and running is not None and not _too_quiet(health.get("written_at"), now):
         # market.gw2app_enabled is false (block 41, section 3): the program waits, keeping the refresh job running.
         return Row("puller", "gw2.app puller", Chip("off"), SWITCHED_OFF,
-                   [f"{int(cached.get('items') or 0):,} item pages kept · {_megabytes(running.memory_mb)}"])
+                   [f"{int(cached.get('items') or 0):,} item pages kept · {_megabytes(running.memory_mb)}",
+                    alive_since(running.started_at, health)])
     if running is None or _too_quiet(health.get("written_at"), now):
         trailing = (f"{int(health.get('requests') or 0):,} pages read · "
                     f"log stopped {when(health.get('written_at'))}")
         if running is not None:
             return _frozen_row("puller", "gw2.app puller", health.get("written_at"),
-                               running, trailing, now)
+                               running, trailing, now, health)
         row = _stopped_row("puller", "gw2.app puller", health.get("written_at"),
                            "Its task restarts it within 5 minutes. If this line is still red at "
                            "{by}, something else is wrong.", trailing, now)
         if _ended(health):
             row.notes.insert(0, _ended(health))
         return row
+    # Its start and the commit it runs, the row's last line (block 51, section 3).
+    notes.append(alive_since(running.started_at, health))
     return _with_write_faults(Row("puller", "gw2.app puller", chip, saying, notes), health)
 
 
@@ -731,7 +737,7 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
                     f"log stopped {when(health.get('written_at'))}")
         if running is not None:
             return _frozen_row("refresh", "Refresh job", health.get("written_at"),
-                               running, trailing, now)
+                               running, trailing, now, health)
         # A minute, not five: the puller is what puts this one back up.
         row = _stopped_row("refresh", "Refresh job", health.get("written_at"),
                            "The puller restarts it within a minute. If this line is still red at "
@@ -740,6 +746,8 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
         if _ended(health):
             row.notes.insert(0, _ended(health))
         return row
+    # Its start and the commit it runs, the row's last line (block 51, section 3).
+    notes.append(alive_since(running.started_at, health))
     if _cannot_write(health):
         return _with_write_faults(Row("refresh", "Refresh job", Chip("waiting"), "", notes), health)
     standing_off = health.get("backoff_until")
@@ -807,6 +815,8 @@ def _door_row(settings: Settings, now: _dt.datetime) -> Row:
     port = health.get("port") or door.get("port")
     last = health.get("last_question") or {}
     notes = [str(health.get("doing") or "")] if health.get("doing") else []
+    # Its start and the commit it runs, the row's last line (block 51, section 3).
+    notes.append(alive_since(running.started_at, health))
     if last.get("at"):
         saying = DOOR_ASKED.format(clock=when(last.get("at")), client=last.get("client") or "a client")
     else:
@@ -1824,10 +1834,14 @@ def _peer_rows(settings: Settings, now: _dt.datetime) -> list[Row]:
         speeds = [str(line) for line in peer.get("speeds") or () if line]
         if written is not None and now - written <= PEER_ALLOWANCE:
             read = peer.get("read_mirror_at") or peer.get("written_at")
+            # Its window's start and the commit it runs, while it is open (block 51, section 3); a file
+            # older code wrote says "commit not written".
+            commit = ([alive_since(parse_time(str(peer.get("started_at") or "")), peer)]
+                      if peer.get("window_open") else [])
             rows.append(Row(f"peer-{machine}", name, Chip("alive"),
                             f"alive, read the mirror at {when(read)}" + waiting,
                             ([str(peer.get("window_words") or "")] if peer.get("window_words") else [])
-                            + ([files] if files else []) + speeds))
+                            + ([files] if files else []) + speeds + commit))
         else:
             rows.append(Row(f"peer-{machine}", name, Chip("not heard from", "warn"),
                             f"not heard from since {when(peer.get('written_at'))}" + waiting,
@@ -1932,8 +1946,9 @@ def _own_window_row(settings: Settings, now: _dt.datetime) -> Row:
         return Row("window", name, Chip("not open", "warn"), "not opened on this PC yet", speeds)
     if _too_quiet(stamp, now):
         return Row("window", name, Chip("not open", "warn"), f"last open {when(stamp)}", speeds)
+    # Its start and the commit it runs (block 51, section 3).
     return Row("window", name, Chip("alive"), f"read the mirror at {when(beat.get('read_mirror_at') or stamp)}",
-               speeds)
+               speeds + [alive_since(parse_time(str(beat.get("started_at") or "")), beat)])
 
 
 def _reading_cell(settings: Settings, now: _dt.datetime) -> Cell:
@@ -2016,6 +2031,11 @@ def _write_peer_file(settings: Settings, now: _dt.datetime, *, window_open: bool
             "read_mirror_at": read_mirror_at, "window_open": window_open, "window_words": words,
             # The speeds table, for DEDICATED-PC's page under this PC's row (block 46, (d)).
             "speeds": speeds_words(settings)}
+    # The window's start and the commit it runs, as its own heartbeat says them, for that row (block 51, section 3).
+    beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
+    if beat and beat.get(COMMIT_KEY):
+        said[COMMIT_KEY] = beat.get(COMMIT_KEY)
+        said["started_at"] = beat.get("started_at")
     folder = root / PEERS_DIRNAME / machine_name().upper()
 
     def put(_: str) -> None:
@@ -2045,6 +2065,31 @@ def _write_peer_file(settings: Settings, now: _dt.datetime, *, window_open: bool
 
 #: The window's heartbeat, written under its own state every half minute.
 WINDOW_BEAT = "heartbeat.json"
+
+#: A program that has written no health file at all, on `status`'s list (block 51, section 3).
+NO_HEALTH_FILE = "no health file"
+
+
+def program_commits(settings: Settings) -> list[tuple[str, str]]:
+    """Each program and the commit its health file says it runs (block 51, section 3), for `status`: the market
+    recorder, the puller and the refresh job (from DEDICATED-PC's published copy on a PC that only views), the Compass
+    Recorder, the door and this PC's window - "commit not written" for a file older code wrote, never a blank."""
+    from .mcp.door import door_folder
+    from .recorder_program import HEALTH_FILENAME as RECORDER_HEALTH, program_dir
+
+    state = Path(settings.storage.state_directory)
+    producers = _producers_state(settings)
+    files = [("Market recorder", producers / "market" / "market-health.json"),
+             ("gw2.app puller", producers / "gw2app" / "health.json"),
+             ("Refresh job", producers / "refresh" / "health.json"),
+             ("Compass Recorder", program_dir(settings) / RECORDER_HEALTH),
+             ("Door", door_folder(state) / "health.json"),
+             ("Compass window", state / "window" / WINDOW_BEAT)]
+    said = []
+    for name, path in files:
+        health, _ = _read_json(path) if path.is_file() else (None, "")
+        said.append((name, said_by(health) if health is not None else NO_HEALTH_FILE))
+    return said
 
 
 def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:

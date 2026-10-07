@@ -131,7 +131,10 @@ class SwitchedOffTests(unittest.TestCase):
             row = health_module._puller_row(self.settings, now)
         self.assertEqual(("gw2.app puller", "off", "switched off in the settings"),
                          (row.name, row.chip.word, row.saying))
-        self.assertEqual(["74,311 item pages kept · 61 MB"], row.notes)
+        # ...and its start and the commit it runs (block 51, section 3): this file names no commit, as older code's.
+        began = (now - _dt.timedelta(hours=1)).astimezone()
+        self.assertEqual(["74,311 item pages kept · 61 MB", f"Alive since {began:%H:%M} · commit not written"],
+                         row.notes)
         self.assertFalse(row.problem, "his own choice, not a fault")
 
     def test_but_a_switched_off_program_that_goes_quiet_is_still_frozen(self) -> None:

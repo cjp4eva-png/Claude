@@ -48,6 +48,7 @@ from .pipeline import (DAILY_AFTER_A_BUILD_CHANGE_DAYS, RETIRED, ReferenceStore,
                        RefreshOutcome)
 from .processes import machine_name
 from .sources.wiki import PROGRESS_FILENAME as WIKI_PROGRESS_FILENAME
+from .version import running_commit
 
 HEALTH_FILENAME = "health.json"
 LOCK_FILENAME = "refresh.lock"
@@ -677,6 +678,8 @@ class RefreshJob:
             "written_at": self.clock.now().isoformat(),
             "machine": machine_name(),
             "started_at": self.started_at,
+            # The commit it runs, read once at its start (block 51, section 3).
+            "commit": running_commit(),
             "alive": self.doing != "stopped",
             "doing": self._doing_now(),
             "source": self.working_on,
