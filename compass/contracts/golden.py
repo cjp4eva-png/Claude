@@ -26,6 +26,11 @@ from typing import Any, Callable, Mapping
 
 QUESTIONS_FILE = Path(__file__).parent / "golden-questions.json"
 
+#: A question whose function said True and gave no words at all (block 51, section 4; the block-49 install report's
+#: Finding 13: "burn-razor-heart-of-thorns ... got:" with nothing, marked ok).  Never ok: it is not checked, and it
+#: needs attention as a contract that was not checked does.
+NOTHING_ANSWERED = "not checked: the question answered nothing"
+
 
 @dataclass(frozen=True)
 class Question:
@@ -513,7 +518,9 @@ def _coalescence_one_unlock(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     ready = [l for l in plan.lines if l.group == line.step and l.state == "READY"]
     if ready:
         return False, f"{len(ready)} of its parts read ready while the game has not opened it"
-    return True, (line.unblock or "")[:130]
+    # The words it checked: its unblock sentence, or its how when that is where they are (block 51, section 4: the
+    # unblock alone could be empty while the check passed on the how).
+    return True, (line.unblock or line.how or "")[:130]
 
 
 def _coalescence_collections(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -794,12 +801,21 @@ def _burn_razor_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     from ..graph.gates import read as read_gate
 
     offer = offers[0]
-    gate = read_gate(offer.requirement, getattr(graph, "account", None))
+    account = getattr(graph, "account", None)
+    gate = read_gate(offer.requirement, account)
     if gate is None:
         return False, f"the requirement {offer.requirement!r} is not read as an expansion at all"
     if gate.met is not True:
         return False, f"{offer.requirement!r} -> {gate.says}"
-    return True, gate.says
+    # A met gate has no words of its own - an expansion he owns is not news on a plan line (block 11, section 7) -
+    # so this answer says what it checked, the account's flags and the offer's words (block 51, section 4: an
+    # answer of nothing is never ok).
+    from ..graph.gates import owned_because
+
+    because = owned_because(offer.requirement, account)
+    if not because.startswith("you own Heart of Thorns"):
+        return False, f"{offer.requirement!r} is met, but not as Heart of Thorns: {because or 'no words'}"
+    return True, f"{because}; Burn Razor's Certificate of Heroics asks for {offer.requirement!r}"
 
 
 def _peu_orichalcum(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -1761,8 +1777,11 @@ def ask_all(ctx: Mapping[str, Any], *, include_pending: bool = False,
             ok, got, skipped = answered if len(answered) == 3 else (*answered, "")
         except Exception as exc:  # noqa: BLE001 - a question that cannot be asked has failed
             ok, got = False, f"could not be asked: {exc}"
+        if ok and not str(got or "").strip() and not str(skipped or "").strip():
+            # True with nothing said is not an answer (block 51, section 4): never ok, never a blank line.
+            ok, got, skipped = False, "", NOTHING_ANSWERED
         answers.append(Answer(question, ok, got=got, skipped=skipped))
     return answers
 
 
-__all__ = ["Question", "Answer", "ASKERS", "ask_all", "load_questions", "QUESTIONS_FILE"]
+__all__ = ["Question", "Answer", "ASKERS", "ask_all", "load_questions", "QUESTIONS_FILE", "NOTHING_ANSWERED"]

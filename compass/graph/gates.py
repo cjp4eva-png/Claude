@@ -131,6 +131,29 @@ def _expansion(name: str, account: Any) -> Gate | None:
     return Gate("expansion", f"needs {name}, which this account does not own", False)
 
 
+def owned_because(requirement: str, account: Any) -> str:
+    """Why an expansion this requirement names is his, in words, for whoever asks to see it checked (block 51,
+    section 4) - a met expansion gate has no words of its own, because an expansion he owns is not news on a plan
+    line.  "you own Heart of Thorns: the account reports PathOfFire and no HeartOfThorns, and PathOfFire grants
+    Heart of Thorns"; "" when the requirement names no expansion the API reports, or he does not own it.
+    """
+    found = _EXPANSION.match((requirement or "").strip())
+    if not found:
+        return ""
+    name = next((n for n in _NAMED if n.lower() == found.group(1).lower()), found.group(1))
+    flag = ACCESS_FLAGS.get(name.lower())
+    owned = getattr(account, "owns_expansion", None)
+    if flag is None or account is None or owned is None:
+        return ""
+    if owned(flag):
+        return f"you own {name}: the account reports {flag}"
+    granted_by = [other for other, grants in IMPLIES.items() if flag in grants and owned(other)]
+    if not granted_by:
+        return ""
+    return (f"you own {name}: the account reports {' and '.join(granted_by)} and no {flag}, and "
+            f"{granted_by[0]} grants {name}")
+
+
 def _rank(kind: str, label: str, wanted: int, has: int | None) -> Gate:
     """"reach WvW rank 300; you are rank 277, 23 to go"."""
     if has is None:
@@ -158,4 +181,4 @@ def shut_now(requirement: str) -> str:
     return ""
 
 
-__all__ = ["Gate", "read", "shut_now", "ACCESS_FLAGS"]
+__all__ = ["Gate", "read", "shut_now", "owned_because", "ACCESS_FLAGS"]
