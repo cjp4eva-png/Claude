@@ -1667,10 +1667,10 @@ class PlanBuilder:
         comparison.buying_gold = bought.total if bought is not None else None
         comparison.only_making = bought is None
         comparison.only_buying = bool(getattr(self, "only_buying", False))
+        # The Making figure is the goal line's and Left to spend's one figure (block
+        # 50): "not priced" there is not priced here - no other total stands in.
         comparison.making_gold = plan.summary.left_to_spend
         comparison.making_unpriced = plan.summary.left_to_spend_unknown
-        if comparison.making_gold is None and result is not None:
-            comparison.making_gold = result.total
         comparison.making_days = max((l.chain_days for l in plan.lines if l.state != DONE), default=0)
         return comparison
 
@@ -4545,10 +4545,23 @@ class PlanBuilder:
         # added up: splitting a shared cost among its parents rounds at every
         # level, and the one number he compares against the Making figure must
         # not be a few coppers off it.
+        # ONE FIGURE IN EVERY CASE (block 50; the block-49 check's Finding 17):
+        # priced open steps - their sum, on the goal line and in the box; none
+        # priced and none that could not be - 0 on both ("uses what you hold" on
+        # the line, "nothing" in the box); none priced and some that could not be
+        # - "not priced" on both, never 0 on the line beside a box that says it
+        # has no gold figure (his Obsidian Light Pants on 7 October: its four open
+        # steps paid in Pinch of Stardust, lanterns and Research Note).
         goal = next((l for l in plan.lines if l.step == self.goal_name and l.state != DONE), None)
-        if goal is not None and summary.left_to_spend is not None and goal.needs:
+        if goal is not None and goal.needs:
             goal.get_copper = summary.left_to_spend
-            goal.get = format_gold(summary.left_to_spend) if summary.left_to_spend else "uses what you hold"
+            if summary.left_to_spend is not None:
+                goal.get = format_gold(summary.left_to_spend) if summary.left_to_spend else "uses what you hold"
+            else:
+                goal.get = summary.spend_text()
+                if goal.waits_on:
+                    # The money cell's hover says what the cell says (as the rows above it do).
+                    goal.get_hover = f"waits on {_names_in_this_plan(goal.waits_on)}; {goal.get}"
 
         summary.days_left, summary.days_set_by = self._waiting(plan, result)
         summary.play_seconds = sum(l.play_seconds for l in plan.lines if l.state != DONE)
