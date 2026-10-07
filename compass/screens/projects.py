@@ -18,7 +18,7 @@ from ..graph.model import format_gold
 from . import command
 from ..projects import places, ways
 from ..projects.model import PLAN_FOR, PRIORITIES, Project, ProjectStore
-from ..projects.plan import COLUMNS, DONE, SHOWN, Line, Plan
+from ..projects.plan import COLUMNS, DONE, SHOWN, Line, Plan, is_a_reason
 from ..projects.sharing import RULE, Overlap, Reservations
 from .ages import when as price_age
 
@@ -39,6 +39,34 @@ PLAN_FOOTNOTE = ("Blocked steps say what unblocks them.  Time gates count days a
 #: worked out again behind the screen (block 22, section 3b).  One sentence, kept
 #: with the other time words: the Market's flips say it too (block 23, section 2).
 from .ages import AS_OF_AGAIN  # noqa: E402
+
+#: The plan table's money cell for a line nothing prices (block 51, section 1).
+#: The column is narrow: "not priced: nothing on this plan has a gold figure"
+#: wrapped on three lines there, so the cell says this much and the whole
+#: sentence, its reason with it, goes on the cell's hover.
+NOT_PRICED_CELL = "not priced"
+
+
+def _money_cell(line: Line) -> tuple[str, str]:
+    """The money cell's words and its hover, as the plan's table shows them.
+
+    A line whose get is a reason ("not priced: <why>") shows "not priced" and
+    carries the whole sentence on its hover - every such line, the goal's and
+    any other.  A hover the line already has is kept when it holds the
+    sentence ("waits on Gift of Stormy Skies; not priced: ..."), and is put in
+    front of it when it says something else; one that is only the reason (a
+    buy past the recorded top of the book) gives way to the sentence.
+    """
+    get, hover = line.get or "", line.get_hover or ""
+    if not is_a_reason(get):
+        return get, hover
+    sentence = get.strip()
+    if not hover or hover in sentence:
+        hover = sentence
+    elif sentence not in hover:
+        hover = f"{hover}; {sentence}"
+    return NOT_PRICED_CELL, hover
+
 
 #: Beside the Refresh control in the plan panel's title row: how fresh the
 #: answer can be, whoever asks.  Pressing Refresh twice in a minute reads the
@@ -182,6 +210,7 @@ def _ways_of(line: Line) -> list[dict[str, Any]]:
 
 
 def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
+    get, get_hover = _money_cell(line)
     return {
         "ways": list(ways_open),
         "ways_label": (f"{len(ways_open)} ways" if ways_open else ""),
@@ -193,7 +222,7 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
         # section 11).
         "icon": line.icon, "rarity": line.rarity, "currency_id": line.currency_id,
         "need": line.need, "have": line.have, "short": line.short,
-        "get": line.get, "get_hover": line.get_hover, "time": line.time, "how": line.how,
+        "get": get, "get_hover": get_hover, "time": line.time, "how": line.how,
         "start_now": line.start_now_days, "start_now_at": line.start_now_at,
         "start_now_because": line.start_now_because,
         "unblock": line.unblock, "chain_days": line.chain_days, "chain_from": line.chain_from,
