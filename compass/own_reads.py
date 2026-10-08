@@ -25,8 +25,11 @@ window reads nothing itself.
 Since block 53 (his "COMPASS NEEDS TO BE SELF SUFFICIENT FOR ALL PCS, IF IM AWAY
 MY PROJECTS STILL NEED TO UPDATE" of 7 October) these reads are what the plans
 stand on whenever they are the newest this PC can see (``AccountState.load``'s
-``own``), and the Refresh control on the Projects screen reads through them.
-One reader on one PC: the press and the cycle take the same lock.
+``own``), the Refresh control on the Projects screen reads through them, and
+the window also reads every ten minutes - the recorder's cycle - whenever the
+published read it can see is older than ten minutes or the NAS is not answering,
+whether the game runs here or not.  One reader on one PC: the press and the
+cycle take the same lock.
 """
 
 from __future__ import annotations
@@ -51,8 +54,16 @@ READ_WORDS = " · this PC reads your account itself, last at {clock}"
 FAILED_WORDS = " · the account could not be read at {clock}: {words}"
 #: Why a read was taken, for the log and the file.
 EVERY_FIVE, AFTER_A_DROP = "every five minutes", "a minute after a drop"
+#: The ten-minute cycle of a PC on its own (block 53, section 4): the recorder's cycle, whenever the published read
+#: this PC can see is older than that or the NAS does not answer.
+EVERY_TEN_SECONDS = 600.0
+PUBLISHED_OLD = "every ten minutes: the published read is older than ten minutes"
+NAS_AWAY = "every ten minutes: the NAS is not answering"
+ON_ITS_OWN = (PUBLISHED_OLD, NAS_AWAY)
 #: The Refresh control on the Projects screen, on whatever PC pressed it (block 53, section 2).
 PRESSED = "the Refresh control on the Projects screen"
+#: The health page's row for this PC's window while it reads on its own cycle (block 53, section 4).
+CYCLE_WORDS = "reads its own account every 10 min"
 
 
 def utc_now() -> _dt.datetime:
@@ -70,6 +81,19 @@ def own_account_root(settings: Any) -> Path | None:
     from .viewer import is_viewer
 
     return own_root(settings.storage.state_directory, machine_name()) if is_viewer(settings) else None
+
+
+def cycle_words(last: dict[str, Any], now: _dt.datetime | None = None) -> str:
+    """"reads its own account every 10 min" while this PC's window reads on its own ten-minute cycle - its last read
+    taken by that cycle, within two of its turns - else "" (block 53, section 4)."""
+    if str(last.get("why") or "") not in ON_ITS_OWN:
+        return ""
+    try:
+        at = _dt.datetime.fromisoformat(str(last.get("at")).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    now = now or utc_now()
+    return CYCLE_WORDS if (now - at).total_seconds() <= 2 * EVERY_TEN_SECONDS + 60 else ""
 
 
 def _clock(stamp: Any) -> str:
@@ -102,7 +126,8 @@ class OwnReads:
 
     def __init__(self, settings: Any, machine: str, *, key: Callable[[], str | None],
                  game_running: Callable[[], bool], now: Callable[[], _dt.datetime] = utc_now,
-                 log: Any = None, transport: Any = None, on_read: Callable[[], None] | None = None) -> None:
+                 log: Any = None, transport: Any = None, on_read: Callable[[], None] | None = None,
+                 published: Callable[[], tuple[_dt.datetime | None, bool]] | None = None) -> None:
         self.settings = settings
         self.machine = str(machine).upper()
         self.root = own_root(settings.storage.state_directory, self.machine)
@@ -112,6 +137,8 @@ class OwnReads:
         self.log = log
         self.transport = transport
         self.on_read = on_read
+        #: When the newest published read this PC can see was taken, and whether the NAS answers (block 53, 4).
+        self.published = published
         self._lock = threading.Lock()
         #: One reader on this PC: the Refresh control and the cycle never read at once (block 53, sections 2, 4).
         self.reading = threading.Lock()
@@ -140,17 +167,38 @@ class OwnReads:
                 self.drop_at = at or self.now()
 
     def due(self, now: _dt.datetime | None = None) -> str:
-        """Why a read is due now, or "" - never without a key or with the game closed."""
+        """Why a read is due now, or "" - never without a key.  While the game runs here: every five minutes, and a
+        minute after a drop.  Whether it runs or not: every ten minutes while the published read this PC can see is
+        older than ten minutes or the NAS is not answering (block 53, section 4)."""
         now = now or self.now()
-        if not (self.key() or "").strip() or not self.game_running():
+        if not (self.key() or "").strip():
             return ""
         with self._lock:
             last, extra, drop = self.last_at, self.last_extra_at, self.drop_at
-        if last is None or (now - last).total_seconds() >= EVERY_SECONDS:
-            return EVERY_FIVE
-        if drop is not None and (now - drop).total_seconds() >= AFTER_A_DROP_SECONDS \
-                and (extra is None or (now - extra).total_seconds() >= EVERY_SECONDS):
-            return AFTER_A_DROP
+        if self.game_running():
+            if last is None or (now - last).total_seconds() >= EVERY_SECONDS:
+                return EVERY_FIVE
+            if drop is not None and (now - drop).total_seconds() >= AFTER_A_DROP_SECONDS \
+                    and (extra is None or (now - extra).total_seconds() >= EVERY_SECONDS):
+                return AFTER_A_DROP
+        if last is not None and (now - last).total_seconds() < EVERY_TEN_SECONDS:
+            return ""
+        return self.on_its_own(now)
+
+    def on_its_own(self, now: _dt.datetime | None = None) -> str:
+        """Why this PC reads on its own ten-minute cycle now, or "": the published read it can see is older than ten
+        minutes, or the NAS is not answering (block 53, section 4)."""
+        if self.published is None:
+            return ""
+        now = now or self.now()
+        try:
+            at, answering = self.published()
+        except Exception:                            # noqa: BLE001 - a look that failed is a NAS that did not answer
+            return NAS_AWAY
+        if not answering:
+            return NAS_AWAY
+        if at is None or (now - at).total_seconds() > EVERY_TEN_SECONDS:
+            return PUBLISHED_OLD
         return ""
 
     def tick(self, now: _dt.datetime | None = None) -> dict[str, Any] | None:
@@ -329,6 +377,6 @@ class OwnReads:
                     self.log.warning("this PC's own read failed: %s", exc)
 
 
-__all__ = ["OwnReads", "own_root", "own_account_root", "read_last", "words", "OWN_DIRNAME", "KINDS",
+__all__ = ["OwnReads", "own_root", "own_account_root", "read_last", "words", "cycle_words", "OWN_DIRNAME", "KINDS",
            "LAST_READ", "EVERY_SECONDS", "AFTER_A_DROP_SECONDS", "READ_WORDS", "FAILED_WORDS", "EVERY_FIVE",
-           "AFTER_A_DROP", "PRESSED"]
+           "AFTER_A_DROP", "EVERY_TEN_SECONDS", "PUBLISHED_OLD", "NAS_AWAY", "ON_ITS_OWN", "PRESSED", "CYCLE_WORDS"]

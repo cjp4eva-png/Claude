@@ -1953,9 +1953,14 @@ def _own_window_row(settings: Settings, now: _dt.datetime) -> Row:
         return Row("window", name, Chip("not open", "warn"), "not opened on this PC yet", speeds)
     if _too_quiet(stamp, now):
         return Row("window", name, Chip("not open", "warn"), f"last open {when(stamp)}", speeds)
+    # ...that it reads his account itself every ten minutes while it does (block 53, section 4: the published read
+    # older than that, or the NAS away) - its own last read, as its heartbeat carries it.
+    from .own_reads import cycle_words
+
+    cycle = cycle_words((beat.get("own_reads") or {}) if isinstance(beat.get("own_reads"), dict) else {}, now)
     # Its start and the commit it runs (block 51, section 3).
     return Row("window", name, Chip("alive"), f"read the mirror at {when(beat.get('read_mirror_at') or stamp)}",
-               speeds + [alive_since(parse_time(str(beat.get("started_at") or "")), beat)])
+               ([cycle] if cycle else []) + speeds + [alive_since(parse_time(str(beat.get("started_at") or "")), beat)])
 
 
 def _reading_cell(settings: Settings, now: _dt.datetime) -> Cell:

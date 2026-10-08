@@ -1679,6 +1679,18 @@ class AppState:
         return pc, (_clock(at) if at and _parsed(at) is not None and _parsed(read) is not None
                     and _parsed(at) >= _parsed(read) else "")
 
+    def published_read(self) -> tuple[_dt.datetime | None, bool]:
+        """When the newest read of what he holds in the archive this PC reads was taken (the recorder's, published,
+        on a viewer), by its file's own name, and whether the NAS answers (block 53, section 4)."""
+        from .account import snapshot_time
+        from .viewer import mirror_answers
+
+        answering = mirror_answers(self.settings)
+        if self.viewer and not self.reads_copy and not answering:
+            return None, False
+        latest = _latest_complete(Path(self.settings.storage.directory) / "market" / "holdings")
+        return (snapshot_time(latest) if latest is not None else None), answering
+
     def client(self) -> GW2Client:
         """The one API client the window uses, built when something first asks."""
         with self.lock:
@@ -4602,7 +4614,8 @@ class AppState:
         return own_root(self.settings.storage.state_directory, machine_name())
 
     def start_own_reads(self) -> None:
-        """On a PC that only views: read the account itself while the game runs here."""
+        """On a PC that only views: read the account itself while the game runs here, and every ten minutes while
+        the published read is older than that or the NAS is away (block 53, section 4)."""
         self.own_reader().start()
 
     def own_reader(self) -> Any:
@@ -4615,7 +4628,7 @@ class AppState:
             if getattr(self, "own_reads", None) is None:
                 self.own_reads = OwnReads(self.settings, machine_name(), key=lambda: self.settings.api_key,
                                           game_running=self._game_runs_here, log=self.log,
-                                          on_read=self._own_read_landed)
+                                          on_read=self._own_read_landed, published=self.published_read)
             return self.own_reads
 
     def _game_runs_here(self) -> bool:
@@ -6967,8 +6980,9 @@ class AppState:
             if self.__dict__.get("_judging_queue") is not None:
                 messages, drops = self.judging_behind()
                 said["judging"] = {"waiting_messages": messages, "waiting_drops": drops}
-            # ...and its own reads of the account, where it makes them (block 18, 5 (c)).
-            if self.reads_copy:
+            # ...and its own reads of the account, where it makes them (block 18, 5 (c)) - on any PC that only
+            # views (block 53, sections 2 and 4).
+            if self.reads_copy or self.viewer:
                 from .own_reads import read_last
 
                 said["own_reads"] = read_last(self.own_reads_root()) or None
