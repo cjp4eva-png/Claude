@@ -670,8 +670,9 @@ class Questions:
         summary = plan.summary
         spend = (f"about {words.gold(summary.left_to_spend)} left to spend" if summary.left_to_spend
                  else "nothing left to spend" if summary.left_to_spend == 0 else "the cost not priced")
-        unpriced = (f", with {_counted(summary.left_to_spend_unknown, 'step')} not priced"
-                    if summary.left_to_spend_unknown else "")
+        # The note's two counts in its words, as the box says them (block 52, section 2): "with 4 steps not
+        # priced" called steps paid in Pinch of Stardust, lanterns and Research Note not priced.
+        unpriced = f"; {summary.unpriced_words()}" if summary.unpriced_words() else ""
         spoken = [opening] if opening else []
         spoken.append(f"{name}: {summary.steps_done:,} of {summary.steps_total:,} steps done, "
                       f"{spend}{unpriced}")

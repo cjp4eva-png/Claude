@@ -455,6 +455,10 @@ class Summary:
     #: Gold still to pay, over the cheapest routes, after what he holds.
     left_to_spend: int | None = None
     left_to_spend_unknown: int = 0        # lines whose cost could not be priced
+    #: ...of them, the two kinds counted apart (block 51, section 2; block 52, section 2): paid in
+    #: something other than gold (their get words name it), and nothing prices ("not priced: <why>").
+    left_to_spend_other: int = 0
+    left_to_spend_not_priced: int = 0
     #: How much of left_to_spend goes to vendors, in coin (block 14, section 4c).
     to_vendors: int = 0
     #: What the waiting is, and what sets it.
@@ -485,6 +489,23 @@ class Summary:
     def vendors_text(self) -> str:
         """"96g of it to vendors" - and nothing at all when no vendor takes gold."""
         return f"{_coin(self.to_vendors)} of it to vendors" if self.to_vendors else ""
+
+    def unpriced_words(self) -> str:
+        """The steps "left to spend" has no gold figure for, the two kinds counted apart: "4 steps are paid in
+        something other than gold" and/or "1 step could not be priced", joined by " and "; "" when there are none.
+
+        One set of words for the note under the table, the "Left to spend" box's grey line and the phone's plan
+        answers (block 52, section 2): the box and the phone called every such step "not priced" beside a note
+        that said they are paid in something other than gold.
+        """
+        parts = []
+        other, none = self.left_to_spend_other, self.left_to_spend_not_priced
+        if other:
+            parts.append(f"{other:,} step{'' if other == 1 else 's'} {'is' if other == 1 else 'are'} "
+                         f"paid in something other than gold")
+        if none:
+            parts.append(f"{none:,} step{'' if none == 1 else 's'} could not be priced")
+        return " and ".join(parts)
 
     def time_text(self) -> str:
         parts = []
@@ -4538,9 +4559,11 @@ class PlanBuilder:
         spends = self._paid_for(plan)
         priced = [l.get_copper for l in spends if l.get_copper is not None]
         summary.to_vendors = sum(l.to_vendors for l in spends if l.get_copper is not None)
-        summary.left_to_spend_unknown = sum(
-            1 for l in spends if l.get_copper is None and l.get != "nothing")
-        summary.left_to_spend = sum(priced) if priced else (None if summary.left_to_spend_unknown else 0)
+        unpriced = [l for l in spends if l.get_copper is None and l.get != "nothing"]
+        summary.left_to_spend_unknown = len(unpriced)
+        summary.left_to_spend_not_priced = sum(1 for l in unpriced if is_a_reason(l.get))
+        summary.left_to_spend_other = summary.left_to_spend_unknown - summary.left_to_spend_not_priced
+        summary.left_to_spend =sum(priced) if priced else (None if summary.left_to_spend_unknown else 0)
         # The goal's own line is what the project costs, which is what was just
         # added up: splitting a shared cost among its parents rounds at every
         # level, and the one number he compares against the Making figure must
@@ -4586,7 +4609,7 @@ class PlanBuilder:
                 summary.not_known_first += f" and {len(unknown) - 1:,} more"
 
         if summary.left_to_spend_unknown:
-            plan.notes.append(_unpriced_note(spends, bool(priced)))
+            plan.notes.append(_unpriced_note(summary, bool(priced)))
         if summary.play_unmeasured:
             plan.notes.append(
                 f"{summary.play_unmeasured:,} step"
@@ -4609,7 +4632,7 @@ def _how_many_runs(how: str, rounds: int, hours: float) -> str:
     return f"run {what} {rounds:,} more times, about {each} each"
 
 
-def _unpriced_note(spends: Sequence[Line], priced: bool) -> str:
+def _unpriced_note(summary: Summary, priced: bool) -> str:
     """The note under the plan's table for the steps "left to spend" has no gold figure for (block 51, section 2).
 
     Two kinds, counted apart: a step PAID IN SOMETHING OTHER THAN GOLD - its get
@@ -4618,19 +4641,11 @@ def _unpriced_note(spends: Sequence[Line], priced: bool) -> str:
     priced: <why>".  The note used to call both "could not be priced" and to say
     "what the priced ones come to" also when nothing was priced (his Obsidian
     Light Pants on 7 October: four steps paid in Pinch of Stardust, lanterns lit
-    and Research Note, none in gold).
+    and Research Note, none in gold).  The counts' words are the summary's own,
+    which the box and the phone say too (block 52, section 2).
     """
-    unpriced = [l for l in spends if l.get_copper is None and l.get != "nothing"]
-    nothing_prices = sum(1 for l in unpriced if is_a_reason(l.get))
-    other = len(unpriced) - nothing_prices
-    parts = []
-    if other:
-        parts.append(f"{other:,} step{'' if other == 1 else 's'} {'is' if other == 1 else 'are'} "
-                     f"paid in something other than gold")
-    if nothing_prices:
-        parts.append(f"{nothing_prices:,} step{'' if nothing_prices == 1 else 's'} could not be priced")
-    return " and ".join(parts) + (", so 'left to spend' counts gold only and is what the priced ones come to"
-                                  if priced else ", so 'left to spend' has no gold figure")
+    return summary.unpriced_words() + (", so 'left to spend' counts gold only and is what the priced ones come to"
+                                       if priced else ", so 'left to spend' has no gold figure")
 
 
 def _names_in_this_plan(names: Sequence[str]) -> str:

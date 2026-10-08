@@ -22,7 +22,7 @@ from unittest import mock
 from compass.mcp import tools as questions_module
 from compass.mcp.tools import Questions, gate_words, _doing, _one_thing, _ways
 from compass.mcp.words import problems, sentences
-from compass.projects.plan import BLOCKED, DONE, READY, WAITING
+from compass.projects.plan import BLOCKED, DONE, READY, WAITING, Summary
 
 
 @dataclass
@@ -188,8 +188,9 @@ class APlanForAGoalThatIsNotAProject(unittest.TestCase):
     def planned(self, store, **kwargs):
         self.release.wait(5)
         names = [p.name for p in store.projects]
-        summary = SimpleNamespace(steps_done=20, steps_total=48, left_to_spend=10_000_234,
-                                  left_to_spend_unknown=2, days_left=0, days_set_by="")
+        # The plan's own summary: the answer says its counts in the note's words (block 52, section 2).
+        summary = Summary(steps_done=20, steps_total=48, left_to_spend=10_000_234, left_to_spend_unknown=2,
+                          left_to_spend_not_priced=2, days_left=0, days_set_by="")
         plans = {name: SimpleNamespace(lines=[], summary=summary) for name in names}
         return plans, SimpleNamespace()
 

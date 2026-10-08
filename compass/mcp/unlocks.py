@@ -160,7 +160,8 @@ class Unlocks:
         summary = plan.summary
         spend = (f"about {words.gold(summary.left_to_spend)} left to buy" if summary.left_to_spend
                  else "nothing left to buy" if summary.left_to_spend == 0 else "the cost not priced")
-        unpriced = f", {summary.left_to_spend_unknown:,} steps not priced" if summary.left_to_spend_unknown else ""
+        # The note's two counts in its words, as the box says them (block 52, section 2).
+        unpriced = f"; {summary.unpriced_words()}" if summary.unpriced_words() else ""
         spoken = [f"{name} has {len(left):,} steps left of {summary.steps_total:,}, {spend}{unpriced}"]
         if blocked:
             for one in blocked[:2]:

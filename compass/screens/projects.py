@@ -162,8 +162,10 @@ def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
     spend_sub = UNDER_SPEND
     if summary.vendors_text():
         spend_sub += f" \u00b7 {summary.vendors_text()}"
-    if summary.left_to_spend_unknown:
-        spend_sub += f"; {_steps(summary.left_to_spend_unknown)} could not be priced"
+    # The note's own counts, in its words (block 52, section 2): "4 steps could not be priced" stood here
+    # beside a note that said the four are paid in something other than gold.
+    if summary.unpriced_words():
+        spend_sub += f"; {summary.unpriced_words()}"
     # How old the money is.  Gold prices and currency rates together, the oldest
     # of the two, because a figure is only as fresh as the oldest thing under it.
     # While these plans are being worked out again, when they were (block 22, 3b).
