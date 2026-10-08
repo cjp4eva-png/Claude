@@ -2072,15 +2072,38 @@ WINDOW_BEAT = "heartbeat.json"
 
 #: A program that has written no health file at all, on `status`'s list (block 51, section 3).
 NO_HEALTH_FILE = "no health file"
+#: This PC's window, on `status`'s list, when its heartbeat is older than the health page's alive window
+#: (block 52, section 6): DEDICATED-PC's list said "Compass window  commit not written", read from a heartbeat a
+#: window left there on 27 September.
+WINDOW_NOT_RUNNING = "not running (its last heartbeat {last})"
 
 
-def program_commits(settings: Settings) -> list[tuple[str, str]]:
+def _window_not_running(beat: Mapping[str, Any], path: Path, now: _dt.datetime) -> str:
+    """"not running (its last heartbeat 2026-09-27 15:16)", his clock - "" while the window beats, judged as the
+    health page's own window row judges it (``_too_quiet``: three minutes)."""
+    stamp = beat.get("written_at")
+    if not _too_quiet(stamp, now):
+        return ""
+    last = parse_time(str(stamp)) if stamp else None
+    if last is None:
+        # A beat that never said when: the file's own time is when it was last written.
+        try:
+            last = _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc)
+        except OSError:
+            last = None
+    return WINDOW_NOT_RUNNING.format(last=f"{last.astimezone():%Y-%m-%d %H:%M}" if last else "not dated")
+
+
+def program_commits(settings: Settings, now: _dt.datetime | None = None) -> list[tuple[str, str]]:
     """Each program and the commit its health file says it runs (block 51, section 3), for `status`: the market
     recorder, the puller and the refresh job (from DEDICATED-PC's published copy on a PC that only views), the Compass
-    Recorder, the door and this PC's window - "commit not written" for a file older code wrote, never a blank."""
+    Recorder, the door and this PC's window - "commit not written" for a file older code wrote, never a blank.  The
+    window is judged as the health page judges it (block 52, section 6): a heartbeat older than the alive window says
+    "not running (its last heartbeat <date> <time>)", never a commit for a window that is not running."""
     from .mcp.door import door_folder
     from .recorder_program import HEALTH_FILENAME as RECORDER_HEALTH, program_dir
 
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     state = Path(settings.storage.state_directory)
     producers = _producers_state(settings)
     files = [("Market recorder", producers / "market" / "market-health.json"),
@@ -2092,7 +2115,8 @@ def program_commits(settings: Settings) -> list[tuple[str, str]]:
     said = []
     for name, path in files:
         health, _ = _read_json(path) if path.is_file() else (None, "")
-        said.append((name, said_by(health) if health is not None else NO_HEALTH_FILE))
+        gone = _window_not_running(health, path, now) if health is not None and name == "Compass window" else ""
+        said.append((name, gone or (said_by(health) if health is not None else NO_HEALTH_FILE)))
     return said
 
 

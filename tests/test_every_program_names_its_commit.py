@@ -339,7 +339,9 @@ class StatusTests(unittest.TestCase):
         self.write("gw2app", "health.json", said={"written_at": "2026-10-02T20:29:02+00:00"})
         self.write("recorder-program", "health.json", said={"commit": "95a1e3f"})
         self.write("door", "health.json", said={"commit": "95a1e3f"})
-        self.write("window", health.WINDOW_BEAT, said={"commit": "c504fba"})
+        # A beating window: its beat as a real one writes it, its time with it (block 52, section 6).
+        self.write("window", health.WINDOW_BEAT,
+                   said={"commit": "c504fba", "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()})
         self.assertEqual([("Market recorder", "46595cc"), ("gw2.app puller", "commit not written"),
                           ("Refresh job", "no health file"), ("Compass Recorder", "95a1e3f"),
                           ("Door", "95a1e3f"), ("Compass window", "c504fba")],
