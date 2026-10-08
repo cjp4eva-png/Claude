@@ -400,12 +400,13 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
             lines.append(f"* {note}")
     # ...and, after them, the reason beside every "not priced" in the money column: one line per such step, in the
     # table's order, its whole sentence - what the screen's cell carries on hover (block 53, section 1(c)).  A
-    # print has no hover; nothing when no cell says it.
+    # print has no hover; nothing when no cell says it.  With the notes' own bullet: a sentence under the table, never
+    # a row of it.
     reasons = not_priced_reasons(plan)
     if reasons:
         if not plan.notes:
             lines.append("")
-        lines.extend(reasons)
+        lines.extend(f"* {reason}" for reason in reasons)
     if plan.unconfirmed:
         lines.append("")
         lines.append("Unconfirmed, so their lines say check in game: "

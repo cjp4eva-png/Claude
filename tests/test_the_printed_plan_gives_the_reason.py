@@ -5,7 +5,8 @@ Since block 52 `python -m compass projects plan "<name>"` prints "not priced" in
 cell says it - for the goal and for "crafting at rating 400" - with no reason anywhere in the print, while the screen
 carries the whole sentence on hover and the phone says it whole.  Now, under the table after the plan's notes, one
 line per step whose money cell says "not priced": "<step>: <the whole sentence>", in the table's order; nothing when
-no cell says it.
+no cell says it - each with the notes' own bullet, "* ", so it reads as a sentence under the table and never as a
+row of it.
 """
 
 from __future__ import annotations
@@ -23,11 +24,22 @@ class TheReasonLinesTests(unittest.TestCase):
         goal = next(line for line in plan.lines if line.step == "Obsidian Light Pants")
         self.assertEqual(NOT_PRICED_CELL, _money_cell(goal)[0])
         text = print_plan(plan).splitlines()
-        self.assertIn("Obsidian Light Pants: not priced: nothing on this plan has a gold figure", text)
+        said = "* Obsidian Light Pants: not priced: nothing on this plan has a gold figure"
+        self.assertIn(said, text)
         # After the notes, before the gates sentence.
-        reason = text.index("Obsidian Light Pants: not priced: nothing on this plan has a gold figure")
-        notes = [i for i, line in enumerate(text) if line.startswith("* ")]
+        reason = text.index(said)
+        notes = [text.index(f"* {note}") for note in plan.notes]
         self.assertTrue(notes and max(notes) < reason, text)
+        self.assertLess(reason, len(text) - 1, "the gates sentence still last")
+
+    def test_a_plan_with_no_notes_still_draws_its_reason_after_a_blank_line(self) -> None:
+        plan = _plan(("Glob of Ectoplasm", "25s", 2_500))
+        goal = next(line for line in plan.lines if line.step == "Glob of Ectoplasm")
+        goal.get = "not priced: no price on record for Glob of Ectoplasm"
+        plan.notes = []
+        text = print_plan(plan).splitlines()
+        reason = text.index("* Glob of Ectoplasm: not priced: no price on record for Glob of Ectoplasm")
+        self.assertEqual("", text[reason - 1])
 
     def test_one_line_per_such_step_in_the_tables_order(self) -> None:
         plan = _plan(("Pouch of Stardust", "not priced: nothing on record prices it", None),
@@ -52,7 +64,7 @@ class TheReasonLinesTests(unittest.TestCase):
         printed = print_plan(plan)
         for line in plan.lines:
             if _money_cell(line)[0] == NOT_PRICED_CELL:
-                self.assertIn(f"{line.step}: {line.get.strip()}", printed)
+                self.assertIn(f"* {line.step}: {line.get.strip()}", printed)
 
 
 if __name__ == "__main__":
