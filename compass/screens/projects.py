@@ -370,12 +370,16 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
 
     #: How wide each column may grow in the printed form.  The how-where-who
     #: column carries the vendor, the map and the waypoint code, so it gets the
-    #: room the design gives it on screen.
-    caps = {"step": 30, "how": 62, "marked": 22, "get": 20, "time": 22}
+    #: room the design gives it on screen.  The money column has no cap: it is
+    #: as wide as its longest cell (block 52, section 5) - at 20 it cut "1 now:
+    #: 250 Pinch of Stardust" to "1 now: 250 Pinch of", every cell's currency
+    #: with it.
+    caps = {"step": 30, "how": 62, "marked": 22, "time": 22}
+    whole = ("get",)
     headers = [c.label or "state" for c in COLUMNS]
     widths = [max(len(headers[i]), *(len(_cell(l, c.key)) for l in plan.lines)) if plan.lines
               else len(headers[i]) for i, c in enumerate(COLUMNS)]
-    widths = [min(w, caps.get(c.key, 12)) for w, c in zip(widths, COLUMNS)]
+    widths = [w if c.key in whole else min(w, caps.get(c.key, 12)) for w, c in zip(widths, COLUMNS)]
     lines.append("  ".join(h[:w].ljust(w) for h, w in zip(headers, widths)))
     lines.append("  ".join("-" * w for w in widths))
     for line in plan.lines:
@@ -396,6 +400,11 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
 
 
 def _cell(line: Line, key: str) -> str:
+    if key == "get":
+        # The money cell as the screen's table shows it (block 52, section 5): "not
+        # priced" where the line has no price, the whole sentence in the note under
+        # the table and on the screen's hover.
+        return _money_cell(line)[0]
     text = line.cells()[key]
     if key == "how" and line.waypoints:
         text = f"{text}  {' '.join(line.waypoints)}".strip()
