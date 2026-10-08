@@ -69,8 +69,8 @@ from .sources.wiki_spots import load as load_spots
 from .archive import SnapshotWriter
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.currencies import COIN_ID, GEM_ID
-from .graph.factory import (build_graph, currencies_a_plan_pays_in, ensure_rates,
-                            price_what_the_plans_spend, prices_behind_the_rates,
+from .graph.factory import (build_graph, currencies_a_plan_pays_in, ensure_rates, note_the_checked,
+                            price_what_the_plans_spend, prices_behind_the_rates, rates_path,
                             stale_currencies, state_path)
 from .graph.loaders import Price, _latest_complete
 from .graph.model import Book, Item, Step, Tier, format_gold, ingredients_words
@@ -1513,11 +1513,21 @@ class AppState:
     def _price_the_plans_later(self, graph: Graph, plans: list[Any], *, now_asked: bool = False) -> None:
         """Work out what these plans pay in, in the background, once at a time - only
         the currencies whose spent prices MOVED, at most once an hour, at once when he
-        opens the Projects screen (``now_asked``; block 26, section 4)."""
+        opens the Projects screen (``now_asked``; block 26, section 4).
+
+        Every rate it checks and finds unmoved is written down as checked against the
+        prices in hand (block 53, section 1(a)), so "prices from" names the newest prices
+        the plans' figures agree with - on the phone, which never opens the screen, as in
+        the window - with no walk.  Saved with the rates at once: a compare, no walk."""
         rates = graph.currency_rates
         first_run = rates is None or not rates.rates
-        if not first_run and not stale_currencies(graph, currencies_a_plan_pays_in(plans, graph),
-                                                  now_asked=now_asked):
+        wanted = currencies_a_plan_pays_in(plans, graph)
+        if not first_run and note_the_checked(graph, wanted):
+            try:
+                rates.save(rates_path(self.settings))
+            except Exception as exc:                 # noqa: BLE001 - the stamp in memory stands
+                self.log.warning("the rates checked against the prices could not be saved: %s", exc)
+        if not first_run and not stale_currencies(graph, wanted, now_asked=now_asked):
             return
         with self.lock:
             if getattr(self, "_pricing_plans", False):

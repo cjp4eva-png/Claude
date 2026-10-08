@@ -182,6 +182,11 @@ def rests_on(rate: Any, graph: Graph, fallback: str = "", *, _seen: frozenset = 
 
     prices_at = graph.market.prices_at or ""
     own = str(getattr(rate, "priced_from", "") or fallback or "")
+    # The newer of its own stamp and the newest prices the pass behind the screen checked it against and found it
+    # unmoved (block 53, section 1(a)): a figure that still agrees with those prices is as old as they are.
+    checked = str(getattr(rate, "checked_against", "") or "")
+    if checked and checked > own:
+        own = checked
     source = getattr(rate, "source", "")
     if source in ("coin", "override"):
         return prices_at or own
@@ -244,7 +249,6 @@ def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None, *, now_a
     pays in.  With no ``wanted`` the question is asked of every currency with a rate.
     """
     from .currencies import GEM_ID
-    from .loaders import prices_moved
 
     rates = graph.currency_rates
     prices_at = graph.market.prices_at
@@ -272,8 +276,7 @@ def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None, *, now_a
             continue
         # A price it spent, a book sweep it walked or the game data its routes came from
         # (block 31, section 5), newer now.
-        books = books_moved(rate, graph) or reference_moved(rate, graph)
-        if not books and (rate.priced_from == prices_at or not prices_moved(rate.spent_prices, graph.market.prices)):
+        if _unmoved(rate, graph, prices_at, rates_checked=True):
             continue
         if not now_asked:
             try:
@@ -284,6 +287,50 @@ def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None, *, now_a
                 continue
         stale.add(cid)
     return stale
+
+
+def _unmoved(rate: Any, graph: Graph, prices_at: str, *, rates_checked: bool = False) -> bool:
+    """Whether a walked rate stands against the prices in hand: no book sweep it walked and no game data its routes
+    came from is newer, and no price it spent moved (or it was worked out from these very prices) - the test the pass
+    behind the screen skips a rate by (block 26, section 4; block 31, section 5).  ``rates_checked``: the currencies
+    it is priced through were already asked about (``stale_currencies`` asks them first)."""
+    from .loaders import prices_moved
+
+    if not rates_checked and rates_moved(rate, graph):
+        return False
+    if books_moved(rate, graph) or reference_moved(rate, graph):
+        return False
+    return rate.priced_from == prices_at or not prices_moved(rate.spent_prices, graph.market.prices)
+
+
+def note_the_checked(graph: Graph, wanted: Iterable[int]) -> set[int]:
+    """The rates of ``wanted`` the pass behind the screen checks against the prices in hand and finds unmoved, each
+    given those prices' time as ``checked_against`` (block 53, section 1(a)).
+
+    The pass skipped such a rate without writing down that it had been looked at, so a rate still right kept its
+    first stamp: the phone said "prices from 00:25, 26.6 days ago" of 11 September while every price under the plan
+    had been read again minutes before - the window hid it by working every rate out again when the Projects screen
+    opened.  Gold, a figure from his settings and the gem are not walked (they rest on what they rest on); a rate
+    with no figure, or one already stamped with these prices, is left as it is.  Returns the ids it stamped: the
+    caller saves the file when there are any.  No walk, no price looked up beyond the compare."""
+    from .currencies import GEM_ID
+
+    rates = graph.currency_rates
+    prices_at = graph.market.prices_at or ""
+    if rates is None or not prices_at:
+        return set()
+    stamped: set[int] = set()
+    for cid in set(int(c) for c in wanted):
+        rate = rates.rates.get(cid)
+        if rate is None or not rate.known or rate.source != "derived" or cid == GEM_ID:
+            continue
+        if rate.checked_against and rate.checked_against >= prices_at:
+            continue
+        if not _unmoved(rate, graph, prices_at):
+            continue
+        rate.checked_against = prices_at
+        stamped.add(cid)
+    return stamped
 
 
 def rates_are_current(settings: Settings, graph: Graph, *, now_asked: bool = False) -> bool:
@@ -599,4 +646,4 @@ def prices_behind_the_rates(graph: Graph, wanted: Iterable[int] | None = None) -
 __all__ = ["build_graph", "load_market", "ensure_rates", "rates_are_current", "stale_currencies", "rates_path", "routes_path",
            "fingerprint_on_disk", "routes_due", "routes_for", "work_out_and_save_routes",
            "state_path", "currencies_a_plan_pays_in", "price_what_the_plans_spend",
-           "prices_behind_the_rates", "BEING_WORKED_OUT", "WALK_AGAIN_SECONDS"]
+           "prices_behind_the_rates", "note_the_checked", "BEING_WORKED_OUT", "WALK_AGAIN_SECONDS"]

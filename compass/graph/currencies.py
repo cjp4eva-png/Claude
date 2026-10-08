@@ -118,6 +118,10 @@ class CurrencyRate:
     #: The game data its routes were found from (the route file's fingerprint, short): a
     #: game update can move a rate that read no price and no book at all.
     spent_reference: str = ""
+    #: The newest prices sweep the pass behind the screen checked this rate against and found it unmoved
+    #: (block 53, section 1(a)): the figure agrees with those prices, so its age is theirs when they are newer
+    #: than its own stamp.  "" - never checked: its own stamp stands.
+    checked_against: str = ""
 
     @property
     def known(self) -> bool:
@@ -162,7 +166,7 @@ class CurrencyRate:
                                 if self.spent_rates is not None else None),
                 "spent_books": dict(self.spent_books) if self.spent_books is not None else None,
                 "spent_book_marks": dict(self.spent_book_marks) if self.spent_book_marks is not None else None,
-                "spent_reference": self.spent_reference}
+                "spent_reference": self.spent_reference, "checked_against": self.checked_against}
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "CurrencyRate":
@@ -182,7 +186,8 @@ class CurrencyRate:
                                 if isinstance(raw.get("spent_books"), dict) else None),
                    spent_book_marks=({str(k): str(v) for k, v in raw["spent_book_marks"].items()}
                                      if isinstance(raw.get("spent_book_marks"), dict) else None),
-                   spent_reference=str(raw.get("spent_reference") or ""))
+                   spent_reference=str(raw.get("spent_reference") or ""),
+                   checked_against=str(raw.get("checked_against") or ""))
 
 
 def rungs_of(rate: "CurrencyRate | None") -> list[list[int]]:

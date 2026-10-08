@@ -603,7 +603,10 @@ class Questions:
                    "steps_total": summary.steps_total if summary else None,
                    "left_to_spend": summary.spend_text() if summary else "not worked out",
                    "left_to_spend_copper": summary.left_to_spend if summary else None,
-                   "not_priced_steps": summary.left_to_spend_unknown if summary else None,
+                   # The note's two counts, apart (block 53, section 1(b)): the note under the table, the box's
+                   # grey line and the two other plan answers say them apart since block 52.
+                   "steps_paid_in_other_currency": summary.left_to_spend_other if summary else None,
+                   "steps_not_priced": summary.left_to_spend_not_priced if summary else None,
                    "time_left": summary.time_text() if summary else "not worked out"}
             rows.append(row)
             if tab["done"]:
@@ -830,6 +833,13 @@ class Questions:
                                          currencies=graph.reference.currencies, prices_from=prices,
                                          now=_now(), pricing=state.pricing_now())
             job.update(plan=plans[goal.name], view=view, prices=prices)
+            # ...and what this goal pays in goes through the same pass behind the screen as his projects' plans
+            # (block 53, section 1(a)): checked against the prices in hand, worked out again where they moved -
+            # never in front of the answer.  The phone's unlock answers of 7 October 14:25 (Obsidian Light Crown,
+            # Mantle, Gloves, Shoes) said "prices from 00:25, 26.6 days ago": the rates file's own 11 September
+            # stamp of currencies no project of his pays in, which no pass ever looked at.
+            if hasattr(state, "_price_the_plans_later"):
+                state._price_the_plans_later(graph, list(plans.values()))
         except Exception as exc:  # noqa: BLE001 - the next question says so
             job["error"] = str(exc)
         finally:
