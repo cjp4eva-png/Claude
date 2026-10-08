@@ -146,13 +146,16 @@ class OnEveryPCTests(unittest.TestCase):
         self.assertEqual([], [call for call in client.kwargs if "api_key" in call],
                          "the endpoints are public; nothing hands a key to them")
 
-    def test_the_account_still_says_where_it_is_read(self) -> None:
-        # Unchanged, and decided with him: prices only in this block.
+    def test_the_account_is_read_on_the_pc_that_asks(self) -> None:
+        # Prices only in block 10; the account since block 53, section 2 (his "COMPASS NEEDS TO BE SELF SUFFICIENT
+        # FOR ALL PCS" of 7 October): the press reads on any PC whose settings hold a key, and a viewer is never
+        # turned away to DEDICATED-PC before the key is looked at.
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
             encoding="utf-8")
         at = said.index("def read_account_now")
         body = said[at:said.index(chr(10) + "    def ", at + 10)]
-        self.assertIn('read_on_the_recording_pc("the account")', body)
+        self.assertNotIn('read_on_the_recording_pc("the account")', body)
+        self.assertIn("NO_KEY_HERE", body)
 
     def test_check_now_no_longer_turns_a_viewer_away(self) -> None:
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(

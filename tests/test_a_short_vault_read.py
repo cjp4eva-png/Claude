@@ -126,7 +126,7 @@ class TheHealthWindowSaysSoTests(unittest.TestCase):
 
         from compass import health
 
-        with mock.patch("compass.account.AccountState.load", staticmethod(lambda _: an_account(rows))):
+        with mock.patch("compass.account.AccountState.load", staticmethod(lambda _, own=None: an_account(rows))):
             return {cell.key: cell for cell in health._data_cells(self.settings, self.now)}
 
     def test_the_account_row_carries_the_clause(self) -> None:

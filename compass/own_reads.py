@@ -21,6 +21,12 @@ home network's one address with the recorder's 300.  What the last read did is
 state/own-reads/<MACHINE>/last-read.json (at, ok, reason).  The recorder on
 DEDICATED-PC stays the only one that writes the archive; on DEDICATED-PC the
 window reads nothing itself.
+
+Since block 53 (his "COMPASS NEEDS TO BE SELF SUFFICIENT FOR ALL PCS, IF IM AWAY
+MY PROJECTS STILL NEED TO UPDATE" of 7 October) these reads are what the plans
+stand on whenever they are the newest this PC can see (``AccountState.load``'s
+``own``), and the Refresh control on the Projects screen reads through them.
+One reader on one PC: the press and the cycle take the same lock.
 """
 
 from __future__ import annotations
@@ -45,6 +51,8 @@ READ_WORDS = " · this PC reads your account itself, last at {clock}"
 FAILED_WORDS = " · the account could not be read at {clock}: {words}"
 #: Why a read was taken, for the log and the file.
 EVERY_FIVE, AFTER_A_DROP = "every five minutes", "a minute after a drop"
+#: The Refresh control on the Projects screen, on whatever PC pressed it (block 53, section 2).
+PRESSED = "the Refresh control on the Projects screen"
 
 
 def utc_now() -> _dt.datetime:
@@ -53,6 +61,15 @@ def utc_now() -> _dt.datetime:
 
 def own_root(state_dir: str | Path, machine: str) -> Path:
     return Path(state_dir) / OWN_DIRNAME / str(machine).upper()
+
+
+def own_account_root(settings: Any) -> Path | None:
+    """This PC's own reads, where the account is read beside the archive (block 53, section 3): on a PC that only
+    views; None on the recording PC, whose window writes the archive itself."""
+    from .processes import machine_name
+    from .viewer import is_viewer
+
+    return own_root(settings.storage.state_directory, machine_name()) if is_viewer(settings) else None
 
 
 def _clock(stamp: Any) -> str:
@@ -96,6 +113,8 @@ class OwnReads:
         self.transport = transport
         self.on_read = on_read
         self._lock = threading.Lock()
+        #: One reader on this PC: the Refresh control and the cycle never read at once (block 53, sections 2, 4).
+        self.reading = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         #: When the last read was taken (whatever it found), and the last extra one.
@@ -155,6 +174,12 @@ class OwnReads:
         return ""
 
     def read_now(self, why: str = EVERY_FIVE, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """One read, under the one reader's lock: a press of the Refresh control while the cycle reads waits for it,
+        then reads (block 53, sections 2 and 4)."""
+        with self.reading:
+            return self._read_now(why, now)
+
+    def _read_now(self, why: str, now: _dt.datetime | None) -> dict[str, Any]:
         from gw2api.errors import GW2Error
         from gw2api.provenance import new_request_id
 
@@ -304,5 +329,6 @@ class OwnReads:
                     self.log.warning("this PC's own read failed: %s", exc)
 
 
-__all__ = ["OwnReads", "own_root", "read_last", "words", "OWN_DIRNAME", "KINDS", "LAST_READ",
-           "EVERY_SECONDS", "AFTER_A_DROP_SECONDS", "READ_WORDS", "FAILED_WORDS", "EVERY_FIVE", "AFTER_A_DROP"]
+__all__ = ["OwnReads", "own_root", "own_account_root", "read_last", "words", "OWN_DIRNAME", "KINDS",
+           "LAST_READ", "EVERY_SECONDS", "AFTER_A_DROP_SECONDS", "READ_WORDS", "FAILED_WORDS", "EVERY_FIVE",
+           "AFTER_A_DROP", "PRESSED"]

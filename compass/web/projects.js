@@ -216,16 +216,19 @@
     if (column.numeric) cell.classList.add("n");
   }
 
-  // How old the account read is, and the control that reads it again.  The
-  // floor comes down with it: the game's API updates bags and the bank about
-  // every five minutes, so pressing it twice in a minute reads the same bags
-  // twice, and the board says so rather than a pop-up saying it afterwards.
+  // Which PC read what the plans stand on and when (block 53, section 3: "your
+  // account as read on CHINO-DESKTOP at 22:41"), and the control that reads it
+  // again.  The floor comes down with it: the game's API updates bags and the
+  // bank about every five minutes, so pressing it twice in a minute reads the
+  // same bags twice, and the board says so rather than a pop-up afterwards.
   function renderAccount(d) {
     var a = d.account || {};
-    $("plan-account").textContent = "account read " + (a.age || "not recorded");
+    $("plan-account").textContent = a.line || ("account read " + (a.age || "not recorded"));
     $("plan-account-note").textContent = a.note || "";
   }
 
+  // The press reads the account on THIS PC, whichever PC it is, when its
+  // settings hold a key (block 53, section 2); the line then names this PC.
   function refreshAccount() {
     var button = $("plan-refresh"), was = button.textContent;
     button.disabled = true;
@@ -241,13 +244,14 @@
           return;
         }
         // Every area is recorded as read or not, so a bank that refused says so
-        // here rather than quietly showing an empty bank.
-        if (r.problems && r.problems.length) {
-          $("plan-account-note").textContent = r.problems.join("; ");
-        }
+        // here rather than quietly showing an empty bank - after the reload,
+        // which draws the account line again.
         return reload().then(function () {
           button.disabled = false;
           button.textContent = was;
+          if (r.problems && r.problems.length) {
+            $("plan-account-note").textContent = r.problems.join("; ");
+          }
         });
       })
       .catch(function (e) {

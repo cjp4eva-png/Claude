@@ -219,11 +219,11 @@ class TheWindowOnAViewerTests(AMirror):
         written = [p for p in self.viewer_root.rglob("*") if p.is_file()]
         self.assertTrue(all(str(p).startswith(str(self.viewer_root)) for p in written))
 
-    def test_no_key_means_the_account_and_prices_are_read_on_dedicated_pc(self) -> None:
+    def test_no_key_means_this_pc_cannot_read_the_account(self) -> None:
+        # Block 53, section 2: the words of a PC with no key, never "read on DEDICATED-PC".
         said = self.state.read_account_now()
         self.assertFalse(said["ok"])
-        self.assertTrue(said["problem"].startswith("this PC has no API key; the account is read on DEDICATED-PC"),
-                        said["problem"])
+        self.assertEqual("no API key is set on this PC, so it cannot read the account", said["problem"])
 
     def test_the_position_comes_from_the_mirror_when_the_port_is_held_here_and_says_so(self) -> None:
         position = self.state.position()

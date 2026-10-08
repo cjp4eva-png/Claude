@@ -56,7 +56,10 @@ def build_graph(settings: Settings) -> Graph:
     from ..viewer import is_viewer
 
     market = load_market(settings)
-    account = AccountState.load(settings.storage.directory)
+    from ..own_reads import own_account_root
+
+    # The newest reads this PC can see, its own or the archive's (block 53, section 3).
+    account = AccountState.load(settings.storage.directory, own=own_account_root(settings))
     curated = MysticCraftingData.load(settings.reference.directory)
     places = Places.load(settings.reference.directory)
     promotions = by_output_name(settings.reference.directory)

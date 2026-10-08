@@ -882,6 +882,11 @@ class AccountState:
     areas: dict[str, AreaStatus] = field(default_factory=dict)
     holdings_at: str | None = None
     account_at: str | None = None
+    #: Which PC took the newest holdings read these stand on, as its snapshot names it (this PC's own reads and the
+    #: Refresh control's write "machine"; block 53, section 3) - "" when the read does not say (the recorder's own).
+    holdings_read_on: str = ""
+    #: Whether that read is this PC's own (state/own-reads/<PC>) rather than the archive's (block 53, section 3).
+    holdings_own: bool = False
     #: "account read failed at 10:35: <reason>" when the newest account read got
     #: no area at all; ``account_at`` is then the last read that did.
     account_failed: str = ""
@@ -1137,15 +1142,23 @@ class AccountState:
     # -- loading --------------------------------------------------------------
 
     @classmethod
-    def load(cls, archive_dir: str | Path) -> "AccountState":
+    def load(cls, archive_dir: str | Path, own: str | Path | None = None) -> "AccountState":
+        """The newest reads of what he holds and of his account.
+
+        ``own``: this PC's own reads (state/own-reads/<PC>, ``compass.own_reads``), in the recorder's shape.  The
+        plans stand on the NEWEST read this PC can see, its own or the archive's, whichever is later (block 53,
+        section 3; his "COMPASS NEEDS TO BE SELF SUFFICIENT FOR ALL PCS" of 7 October): the two are one list in time
+        order, so a read of either is carried forward, filled in and judged exactly as a recorder read is - nothing
+        downstream can tell who asked.
+        """
         root = Path(archive_dir) / "market"
+        mine = Path(own) if own is not None else None
         state = cls()
-        state._load_holdings(root / "holdings")
-        state._load_account(root / "account")
+        state._load_holdings(_reads_of(root / "holdings", None if mine is None else mine / "holdings"), mine)
+        state._load_account(_reads_of(root / "account", None if mine is None else mine / "account"))
         return state
 
-    def _load_holdings(self, kind_dir: Path) -> None:
-        files = _complete_files(kind_dir)
+    def _load_holdings(self, files: list[Path], own: Path | None = None) -> None:
         if not files:
             return
         latest = files[-1]
@@ -1167,6 +1180,8 @@ class AccountState:
             holding.total += count
             holding.by_location[location] = holding.by_location.get(location, 0) + count
         self.holdings_at = header.get("started_at")
+        self.holdings_read_on = str(header.get("machine") or "").upper()
+        self.holdings_own = own is not None and _inside_folder(latest, own)
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
         self._carry_characters_forward(files[:-1], self._did_not_come_back(), bags=True)
         self._carry_failed_reads_forward(files[:-1])
@@ -1225,8 +1240,7 @@ class AccountState:
                 self.carried["characters"] = (at, failed_at)
                 characters = False
 
-    def _load_account(self, kind_dir: Path) -> None:
-        files = _complete_files(kind_dir)
+    def _load_account(self, files: list[Path]) -> None:
         if not files:
             return
         latest = files[-1]
@@ -1582,6 +1596,40 @@ def _complete_files(kind_dir: Path) -> list[Path]:
     from .shared import whole_files
 
     return whole_files(kind_dir)
+
+
+def read_order(path: Path) -> tuple[str, str]:
+    """Where a snapshot falls in time: its UTC day folder, then its name (HHMMSS-<run>), as every writer names it
+    (archive.SnapshotWriter.start) - the archive's and this PC's own alike."""
+    return path.parent.name, path.name
+
+
+def snapshot_time(path: Path) -> _dt.datetime | None:
+    """When a snapshot was started, by its name alone - <UTC day>/<HHMMSS>-<run> - with no look inside it (block 53,
+    section 4: the window asks every few seconds how old the published read is)."""
+    try:
+        day = _dt.date.fromisoformat(path.parent.name)
+        clock = path.name[:6]
+        return _dt.datetime(day.year, day.month, day.day, int(clock[:2]), int(clock[2:4]), int(clock[4:6]),
+                            tzinfo=_dt.timezone.utc)
+    except (ValueError, IndexError):
+        return None
+
+
+def _reads_of(kind_dir: Path, own_dir: Path | None) -> list[Path]:
+    """One kind's finished snapshots, the archive's and this PC's own together, oldest first (block 53, section 3)."""
+    files = _complete_files(kind_dir)
+    if own_dir is None:
+        return files
+    return sorted(files + _complete_files(own_dir), key=read_order)
+
+
+def _inside_folder(path: Path, folder: Path) -> bool:
+    import os
+
+    inner = os.path.normcase(os.path.abspath(str(path)))
+    outer = os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/")
+    return inner.startswith(outer + os.sep)
 
 
 def _when(stamp: str | None) -> str:

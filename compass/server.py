@@ -85,7 +85,7 @@ from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore
                        pin as pin_stack, plan_all)
 from .refresh import update_words
 from .screens import projects as projects_screen
-from .screens.projects import ACCOUNT_FLOOR
+from .screens.projects import ACCOUNT_FLOOR, ACCOUNT_LINE, ACCOUNT_NOT_READ, ACCOUNT_PUBLISHED, NO_KEY_HERE
 from .series import SeriesStore
 from .sources.wiki_acquisition import load_acquisition_text
 from .sources.arenanet import read_rows
@@ -1267,7 +1267,10 @@ class AppState:
         except OSError:
             stamp = 0
         account_at = getattr(getattr(graph, "account", None), "account_at", "") or ""
-        return (stamp, self.plan_data_mark(), len(store), account_at)
+        # ...and what he holds, by its read's own time: this PC's own read is in no mark of the archive's (block 53,
+        # section 3).
+        holdings_at = getattr(getattr(graph, "account", None), "holdings_at", "") or ""
+        return (stamp, self.plan_data_mark(), len(store), account_at, holdings_at)
 
     def everywhere(self, graph: Any = None) -> Any:
         """The one lookup over every source on disk (block 11, section 1).
@@ -1640,16 +1643,41 @@ class AppState:
     # -- reading the account on demand --------------------------------------
 
     def account_read(self, now: _dt.datetime) -> dict[str, Any]:
-        """How old the account read is, for the Refresh control beside it."""
+        """How old the account read is, and the Projects screen's account line beside the Refresh control: which PC
+        read what the plans stand on and when (block 53, section 3) - "your account as read on CHINO-DESKTOP at
+        22:41" / "your account as read on DEDICATED-PC at 22:30, published 22:31"."""
         graph = self.graph
         account = getattr(graph, "account", None) if graph is not None else None
-        if account is None:
-            return {"age": "not recorded", "read_at": None, "note": ACCOUNT_FLOOR}
+        if account is None or not account.holdings_at:
+            return {"age": "not recorded", "read_at": None, "note": ACCOUNT_FLOOR, "read_on": "",
+                    "line": ACCOUNT_NOT_READ}
         ages = account.ages(now)
         minutes = [m for m in (ages.get("holdings_minutes"), ages.get("account_minutes")) if m is not None]
+        read_on, published = self.who_read_the_account(account)
+        line = ACCOUNT_LINE.format(pc=read_on, clock=_hhmm(account.holdings_at))
+        if published:
+            line += ACCOUNT_PUBLISHED.format(clock=published)
         # The older of the two, so the age never says fresher than it is.
         return {"age": _age_text(max(minutes) if minutes else None),
-                "read_at": account.holdings_at, "note": ACCOUNT_FLOOR}
+                "read_at": account.holdings_at, "note": ACCOUNT_FLOOR, "read_on": read_on, "line": line,
+                "own": bool(account.holdings_own)}
+
+    def who_read_the_account(self, account: Any) -> tuple[str, str]:
+        """(the PC that took the read of what he holds the plans stand on, "HH:MM" it was published or "") - this PC
+        for its own read and on the recording PC; the recording PC, with the time the archive was last published, for
+        a read a viewer took from the mirror (block 53, section 3)."""
+        from .processes import machine_name
+
+        if account.holdings_own or not self.viewer:
+            return (account.holdings_read_on or machine_name()).upper(), ""
+        from .viewer import _clock, published, source_machine
+
+        pc = (account.holdings_read_on or source_machine(self.settings)).upper()
+        part = ((published(self.settings).get("parts") or {}).get("archive") or {})
+        at = str(part.get("published_at") or "")
+        read = str(account.holdings_at or "")
+        return pc, (_clock(at) if at and _parsed(at) is not None and _parsed(read) is not None
+                    and _parsed(at) >= _parsed(read) else "")
 
     def client(self) -> GW2Client:
         """The one API client the window uses, built when something first asks."""
@@ -1659,21 +1687,29 @@ class AppState:
             return self._client                      # type: ignore[return-value]
 
     def read_account_now(self) -> dict[str, Any]:
-        """Read the account from the game now, rather than waiting for the recorder.
+        """Read the account from the game now, on THIS PC, rather than waiting for the next read.
 
         Every holdings area and the wallet: the same fast cycle the recorder
-        runs every ten minutes, written to the same archive in the same shape,
-        so nothing downstream can tell who asked.  The game's API updates bags
-        and the bank about every five minutes, so this is as fresh as the game
-        will say - pressing it twice in a minute reads the same answer twice.
+        runs every ten minutes, in the same shape, so nothing downstream can
+        tell who asked.  The game's API updates bags and the bank about every
+        five minutes, so this is as fresh as the game will say - pressing it
+        twice in a minute reads the same answer twice.
+
+        On any PC whose settings hold a key (block 53, section 2; his "I HAVE THE
+        API ENTERED INTO COMPASS ALREADY ON EVERY PC" of 7 October): on the
+        recording PC into the archive, as before; on a PC that only views into
+        its own store (state/own-reads/<PC>, through this PC's own reader, so it
+        never reads beside its own cycle), and the plans are built again from it
+        at once.  A viewer's press answered "this PC has no API key; the account
+        is read on DEDICATED-PC" before it looked at the key.
 
         One at a time: two presses do not fetch twice.
         """
-        if self.viewer:
-            return {"ok": False, "problem": self.read_on_the_recording_pc("the account")}
         client = self.client()
-        if not client.has_key:
-            return {"ok": False, "problem": "no API key is set, so the account cannot be read"}
+        if not (client.has_key or (getattr(self.settings, "api_key", None) or "").strip()):
+            return {"ok": False, "problem": NO_KEY_HERE}
+        if self.viewer:
+            return self._read_own_account_now()
         with self._account_lock:
             started = time.monotonic()
             now = utc_now()
@@ -1688,8 +1724,12 @@ class AppState:
             problems.extend(trouble)
             account_rows, more = fetch_account_rows(client, characters=characters, areas=FAST_AREAS)
             problems.extend(more)
+            from .processes import machine_name
+
             header = {"tool": "compass", "kind": "holdings", "scope": "holdings", "request_id": run_id,
-                      "started_at": now.isoformat(), "asked_by": "the Refresh control on the Projects screen"}
+                      "started_at": now.isoformat(), "asked_by": "the Refresh control on the Projects screen",
+                      # Which PC read it (block 53, section 3): the account line names it.
+                      "machine": machine_name()}
             for kind, written in (("holdings", rows), ("account", account_rows)):
                 writer = SnapshotWriter.start(archive, kind, run_id, now,
                                               compress=self.settings.market.compress)
@@ -1697,7 +1737,9 @@ class AppState:
                 writer.write_rows(written)
                 writer.finish({"records": len(written), "problems": problems,
                                "finished_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()})
-            account = AccountState.load(self.settings.storage.directory)
+            from .own_reads import own_account_root
+
+            account = AccountState.load(self.settings.storage.directory, own=own_account_root(self.settings))
             with self._engine_lock:                  # never while a plan is being walked
                 with self.lock:
                     if self.graph is not None:
@@ -1712,6 +1754,27 @@ class AppState:
                           seconds, len(rows) + len(account_rows), len(problems))
             answer = self.account_read(_dt.datetime.now(tz=_dt.timezone.utc))
             answer.update({"ok": True, "seconds": round(seconds, 1), "problems": problems})
+            return answer
+
+    def _read_own_account_now(self) -> dict[str, Any]:
+        """The Refresh control on a PC that only views (block 53, section 2): this PC's own reader reads every
+        holdings area and the wallet into this PC's own store, in the recorder's shape; the plans are built again
+        from it as it lands (``_own_read_landed``)."""
+        from .own_reads import PRESSED
+
+        reader = self.own_reader()
+        with self._account_lock:
+            started = time.monotonic()
+            said = reader.read_now(PRESSED)
+            seconds = time.monotonic() - started
+            if not said.get("ok"):
+                self.log.info("this PC's own account read on demand failed seconds=%.1f: %s", seconds,
+                              said.get("reason"))
+                return {"ok": False, "problem": str(said.get("reason") or "the account could not be read")}
+            self.log.info("this PC's own account read on demand seconds=%.1f", seconds)
+            answer = self.account_read(_dt.datetime.now(tz=_dt.timezone.utc))
+            reason = str(said.get("reason") or "")
+            answer.update({"ok": True, "seconds": round(seconds, 1), "problems": [reason] if reason else []})
             return answer
 
     # -- what changed -------------------------------------------------------
@@ -4540,25 +4603,37 @@ class AppState:
 
     def start_own_reads(self) -> None:
         """On a PC that only views: read the account itself while the game runs here."""
+        self.own_reader().start()
+
+    def own_reader(self) -> Any:
+        """This PC's one reader of its own account, made once (its cycle starts with ``start_own_reads``): the
+        Refresh control on a viewer reads through it, so a press and the cycle never read at once (block 53)."""
         from .own_reads import OwnReads
         from .processes import machine_name
 
-        if getattr(self, "own_reads", None) is not None:
-            return
-        self.own_reads = OwnReads(self.settings, machine_name(), key=lambda: self.settings.api_key,
-                                  game_running=self._game_runs_here, log=self.log,
-                                  on_read=self._own_read_landed)
-        self.own_reads.start()
+        with self.lock:
+            if getattr(self, "own_reads", None) is None:
+                self.own_reads = OwnReads(self.settings, machine_name(), key=lambda: self.settings.api_key,
+                                          game_running=self._game_runs_here, log=self.log,
+                                          on_read=self._own_read_landed)
+            return self.own_reads
 
     def _game_runs_here(self) -> bool:
         found = getattr(self, "_own", None)
         return bool(found is not None and found.open)
 
     def _own_read_landed(self) -> None:
-        """A read of this PC's own: the day's rows are judged again, as a new
-        recorder read has them judged, and a drop heard next is judged on it."""
+        """A read of this PC's own: what the plans stand on when it is the newest this PC can see, so the account is
+        taken again and the plans built again on it at once (block 53, sections 2 and 3); the day's rows are judged
+        again, as a new recorder read has them judged, and a drop heard next is judged on it."""
         with self.lock:
             self._own_reads_seq = getattr(self, "_own_reads_seq", 0) + 1
+            loaded = self.graph is not None
+        if loaded:
+            try:
+                self._take_the_account()
+            except Exception as exc:                 # noqa: BLE001 - the read is on disk; the next reload takes it
+                self.log.warning("this PC's own read could not be taken into the plans: %s", exc)
         self.judge_the_waiting("this PC's own read of the account", ledger=True)
 
     def set_alert(self, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -5836,16 +5911,23 @@ class AppState:
 
     def _reload_account(self) -> None:
         """A newer read of what he holds: every costed answer counted it."""
-        account = AccountState.load(self.settings.storage.directory)
+        self._take_the_account()
+        # ...and every verdict of today's that waits on what he holds - those alone, never
+        # the whole day again (block 23, section 1; block 29, section 3).
+        self.judge_the_waiting("a new read of what he holds")
+
+    def _take_the_account(self) -> None:
+        """The newest reads of what he holds and of his account - this PC's own or the archive's, whichever is later
+        (block 53, section 3) - into the graph, and the plans worked out again on them."""
+        from .own_reads import own_account_root
+
+        account = AccountState.load(self.settings.storage.directory, own=own_account_root(self.settings))
         with self.lock:
             graph = self.graph
             if graph is None:
                 return
             self.graph = graph.again_with(account=account)
         self.plans_are_stale()
-        # ...and every verdict of today's that waits on what he holds - those alone, never
-        # the whole day again (block 23, section 1; block 29, section 3).
-        self.judge_the_waiting("a new read of what he holds")
 
     def refresh_if_changed(self) -> bool:
         if self.viewer and not self.reads_copy:
@@ -8694,6 +8776,21 @@ class CompassHandler(BaseHTTPRequestHandler):
             self._json({"ok": True, "entry": {k: row[k] for k in ("kind", "quantity", "unit_price", "when", "note")}})
         except (KeyError, ValueError, TypeError) as exc:
             self._json({"error": str(exc)}, 400)
+
+
+def _parsed(stamp: str) -> _dt.datetime | None:
+    """An ISO time, or None."""
+    try:
+        at = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo is not None else at.replace(tzinfo=_dt.timezone.utc)
+
+
+def _hhmm(stamp: str) -> str:
+    """An ISO time on this PC's clock, "22:41"."""
+    at = _parsed(stamp)
+    return at.astimezone().strftime("%H:%M") if at is not None else "?"
 
 
 def _mark_of(path: Path) -> str:

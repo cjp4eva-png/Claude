@@ -100,6 +100,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([], body["problems"])
         self.assertEqual("just now", body["age"])
         self.assertEqual("the game's API updates bags and bank about every 5 minutes", body["note"])
+        # The account line names the PC that read it (block 53, sections 2 and 3).
+        self.assertTrue(body["line"].startswith("your account as read on "), body["line"])
         account = self.state.graph.account
         self.assertEqual(53, account.owned(1), "42 in material storage, 8 in the bank, 3 in a bag")
         self.assertEqual(12345, account.wallet[1])
