@@ -37,7 +37,7 @@ from gw2api.settings import Settings
 from . import shared
 from .manifest import MANIFEST_FILENAME, Manifest, parse_time
 from .processes import look_at, machine_name, pid_in
-from .version import KEY as COMMIT_KEY, alive_since, said_by
+from .version import KEY as COMMIT_KEY, alive_since, running_commit, said_by
 
 #: All three write a heartbeat every minute; three missed ones is a fault, not a
 #: slow minute.  The recorder's wait is capped at sixty seconds for exactly this.
@@ -1751,7 +1751,11 @@ def _as_the_recorder(settings: Settings, built: dict[str, Any], now: _dt.datetim
     from .recorder_program import DRF_STOPPED, FOOTER as RECORDER_FOOTER, HEADING, JOBS, NOTHING_RECORDED, \
         RECORDING_STOPPED, STOPPED_CHIP, job_pid, menu, stopped_clock, stopped_words
 
-    out = {**built, "title": HEADING.format(machine=built["machine"]),
+    # Its own commit in its heading (block 52, section 3): the page has a row for every
+    # program but itself.  This page is served by the Compass Recorder's own process
+    # (server.py: only a window with its recorder_program asks for it), so the commit
+    # is the one it started on - never "commit not written".
+    out = {**built, "title": HEADING.format(machine=built["machine"], commit=running_commit()),
            "footer": f"{RECORDER_FOOTER} {FOOTER}", "menu": menu(settings), "layout": "side"}
     words = stopped_words(settings)
     if not words:
@@ -2092,6 +2096,18 @@ def program_commits(settings: Settings) -> list[tuple[str, str]]:
     return said
 
 
+#: The health page's heading where the Compass Recorder does not serve it - the health
+#: window on a PC that only views, a Compass window's own /health: the PC, then the commit
+#: of the program serving the page (block 52, section 3).
+WINDOW_HEADING = "Compass on {machine} · {commit}"
+
+
+def window_heading() -> str:
+    """"Compass on CHINO-DESKTOP · e83f19e": the commit this process started on, its own -
+    never "commit not written"."""
+    return WINDOW_HEADING.format(machine=machine_name().upper(), commit=running_commit())
+
+
 def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     from .refresh import update_words
     from .viewer import is_viewer, mirror_answers, mirror_words, reads_copy
@@ -2108,7 +2124,7 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
         cells.insert(0, _reading_cell(settings, now).to_dict())
         programs = [_own_window_row(settings, now).to_dict()] + [
             r for r in held.get("programs") or [] if r.get("key") != "window"]
-        return {**held, "machine": machine_name().upper(), "title": f"Compass on {machine_name().upper()}",
+        return {**held, "machine": machine_name().upper(), "title": window_heading(),
                 "viewer": True, "at": now.isoformat(),
                 "clock": now.astimezone().strftime("%H:%M"), "header": "1 problem",
                 "problems": ["reading"], "band": down, "programs": programs, "data": cells,
@@ -2157,7 +2173,7 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
         "machine": machine_name().upper(),
         # The heading, in the server's words: the health window's on a PC that only
         # views; the Compass Recorder's page puts its own (block 23, section 3).
-        "title": f"Compass on {machine_name().upper()}",
+        "title": window_heading(),
         "viewer": viewer,
         "at": now.isoformat(),
         "clock": now.astimezone().strftime("%H:%M"),
@@ -2178,4 +2194,4 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
 
 __all__ = ["picture", "drop_cards", "newest_drop_per_machine", "nas_backups", "task_info", "archive_path",
            "fold_renames", "real_name", "Row", "Cell", "Chip", "FOOTER", "HEARTBEAT_ALLOWANCE",
-           "backups_folder", "BACKUP_TASK", "COMBINE_TASK", "RENAMED_MACHINES"]
+           "backups_folder", "BACKUP_TASK", "COMBINE_TASK", "RENAMED_MACHINES", "WINDOW_HEADING", "window_heading"]

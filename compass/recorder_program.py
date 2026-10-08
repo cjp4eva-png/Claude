@@ -64,8 +64,10 @@ from gw2api.observability import get_logger
 
 #: The program's name, as the window's title bar and taskbar say it.
 PROGRAM = "Compass Recorder"
-#: The page's heading: the program and the machine it runs on, the name never typed in.
-HEADING = "Compass Recorder on {machine}"
+#: The page's heading: the program and the machine it runs on, the name never typed in, and
+#: the commit it runs - its own, read at its start (block 52, section 3): the page has a row
+#: for every program but itself.
+HEADING = "Compass Recorder on {machine} · {commit}"
 #: What double-clicking starts, beside the other launchers in the program's folder.
 LAUNCHER = "Compass Recorder.pyw"
 #: Its window the first time it opens: as wide and as tall as the three sections side

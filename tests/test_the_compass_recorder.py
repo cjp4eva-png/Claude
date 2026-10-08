@@ -281,9 +281,11 @@ class ThePageTests(unittest.TestCase):
     def test_the_heading_the_footer_and_the_menu(self) -> None:
         from compass.health import picture
         from compass.processes import machine_name
+        from compass.version import running_commit
 
         said = picture(self.settings, fresh=True, recorder=True)
-        self.assertEqual(f"Compass Recorder on {machine_name().upper()}", said["title"])
+        # Its own commit after the machine (block 52, section 3).
+        self.assertEqual(f"Compass Recorder on {machine_name().upper()} · {running_commit()}", said["title"])
         # Both sentences, the Compass Recorder's first (block 24, section 5).
         self.assertEqual("Closing this window hides it; the recording goes on. Double-click Compass Recorder "
                          "to bring it back. Reads the health files every minute. A line turns red the moment a "
@@ -298,7 +300,7 @@ class ThePageTests(unittest.TestCase):
         plain = picture(self.settings, fresh=True)
         self.assertNotIn("menu", plain)
         self.assertNotIn("layout", plain, "a viewer's health window stays one column")
-        self.assertEqual(f"Compass on {machine_name().upper()}", plain["title"])
+        self.assertEqual(f"Compass on {machine_name().upper()} · {running_commit()}", plain["title"])
 
     def test_stopped_rows_are_muted_never_red(self) -> None:
         from compass.health import picture
