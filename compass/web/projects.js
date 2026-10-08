@@ -216,15 +216,16 @@
     if (column.numeric) cell.classList.add("n");
   }
 
-  // Which PC read what the plans stand on and when (block 53, section 3: "your
-  // account as read on CHINO-DESKTOP at 22:41"), and the control that reads it
-  // again.  The floor comes down with it: the game's API updates bags and the
-  // bank about every five minutes, so pressing it twice in a minute reads the
-  // same bags twice, and the board says so rather than a pop-up afterwards.
+  // Which PC read what the plans stand on and when, and the control that reads
+  // it again (block 53, sections 3 and 5): "your account as read on
+  // CHINO-DESKTOP at 22:41; the game's API is up to about five minutes behind
+  // the game; next read at 22:51".  The game's own delay is said on the board,
+  // so pressing it twice in a minute reading the same bags twice is no surprise.
+  // The note beside the control is for what a press found.
   function renderAccount(d) {
     var a = d.account || {};
     $("plan-account").textContent = a.line || ("account read " + (a.age || "not recorded"));
-    $("plan-account-note").textContent = a.note || "";
+    $("plan-account-note").textContent = "";
   }
 
   // The press reads the account on THIS PC, whichever PC it is, when its

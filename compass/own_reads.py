@@ -201,6 +201,20 @@ class OwnReads:
             return PUBLISHED_OLD
         return ""
 
+    def next_at(self, now: _dt.datetime | None = None) -> _dt.datetime | None:
+        """When this PC's next own read is due while a cycle of its own runs (the game here, or the published read
+        old or the NAS away), else None - for the account line's "next read at HH:MM" (block 53, section 5)."""
+        now = now or self.now()
+        if not (self.key() or "").strip():
+            return None
+        with self._lock:
+            last = self.last_at
+        if self.game_running():
+            return now if last is None else max(now, last + _dt.timedelta(seconds=EVERY_SECONDS))
+        if self.on_its_own(now):
+            return now if last is None else max(now, last + _dt.timedelta(seconds=EVERY_TEN_SECONDS))
+        return None
+
     def tick(self, now: _dt.datetime | None = None) -> dict[str, Any] | None:
         now = now or self.now()
         why = self.due(now)

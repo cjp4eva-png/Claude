@@ -68,14 +68,15 @@ def _money_cell(line: Line) -> tuple[str, str]:
     return NOT_PRICED_CELL, hover
 
 
-#: Beside the Refresh control in the plan panel's title row: how fresh the
-#: answer can be, whoever asks.  Pressing Refresh twice in a minute reads the
-#: same bags twice.
-ACCOUNT_FLOOR = "the game's API updates bags and bank about every 5 minutes"
-#: The account line beside it, on every PC (block 53, section 3): which PC read what the plans stand on and when -
-#: "your account as read on CHINO-DESKTOP at 22:41" / "your account as read on DEDICATED-PC at 22:30, published 22:31".
+#: The account line beside the Refresh control in the plan panel's title row, on every PC (block 53, sections 3 and 5):
+#: which PC read what the plans stand on and when, and how fresh the answer can be, whoever asks - pressing Refresh
+#: twice in a minute reads the same bags twice.  "your account as read on CHINO-DESKTOP at 22:41; the game's API is
+#: up to about five minutes behind the game; next read at 22:51" / "your account as read on DEDICATED-PC at 22:30,
+#: published 22:31; ...".
 ACCOUNT_LINE = "your account as read on {pc} at {clock}"
 ACCOUNT_PUBLISHED = ", published {clock}"
+ACCOUNT_FLOOR = "the game's API is up to about five minutes behind the game"
+ACCOUNT_NEXT = "next read at {clock}"
 ACCOUNT_NOT_READ = "your account has not been read yet"
 #: The Refresh control on a PC whose settings hold no key (block 53, section 2).
 NO_KEY_HERE = "no API key is set on this PC, so it cannot read the account"

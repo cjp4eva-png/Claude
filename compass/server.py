@@ -85,7 +85,8 @@ from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore
                        pin as pin_stack, plan_all)
 from .refresh import update_words
 from .screens import projects as projects_screen
-from .screens.projects import ACCOUNT_FLOOR, ACCOUNT_LINE, ACCOUNT_NOT_READ, ACCOUNT_PUBLISHED, NO_KEY_HERE
+from .screens.projects import (ACCOUNT_FLOOR, ACCOUNT_LINE, ACCOUNT_NEXT, ACCOUNT_NOT_READ, ACCOUNT_PUBLISHED,
+                               NO_KEY_HERE)
 from .series import SeriesStore
 from .sources.wiki_acquisition import load_acquisition_text
 from .sources.arenanet import read_rows
@@ -1644,23 +1645,28 @@ class AppState:
 
     def account_read(self, now: _dt.datetime) -> dict[str, Any]:
         """How old the account read is, and the Projects screen's account line beside the Refresh control: which PC
-        read what the plans stand on and when (block 53, section 3) - "your account as read on CHINO-DESKTOP at
-        22:41" / "your account as read on DEDICATED-PC at 22:30, published 22:31"."""
+        read what the plans stand on and when, the game's own delay, and the next read when one is due (block 53,
+        sections 3 and 5) - "your account as read on CHINO-DESKTOP at 22:41; the game's API is up to about five
+        minutes behind the game; next read at 22:51"."""
         graph = self.graph
         account = getattr(graph, "account", None) if graph is not None else None
         if account is None or not account.holdings_at:
             return {"age": "not recorded", "read_at": None, "note": ACCOUNT_FLOOR, "read_on": "",
-                    "line": ACCOUNT_NOT_READ}
+                    "line": f"{ACCOUNT_NOT_READ}; {ACCOUNT_FLOOR}"}
         ages = account.ages(now)
         minutes = [m for m in (ages.get("holdings_minutes"), ages.get("account_minutes")) if m is not None]
         read_on, published = self.who_read_the_account(account)
         line = ACCOUNT_LINE.format(pc=read_on, clock=_hhmm(account.holdings_at))
         if published:
             line += ACCOUNT_PUBLISHED.format(clock=published)
+        line += f"; {ACCOUNT_FLOOR}"
+        coming = self.next_account_read(account, now)
+        if coming is not None:
+            line += f"; {ACCOUNT_NEXT.format(clock=_hhmm(coming.isoformat()))}"
         # The older of the two, so the age never says fresher than it is.
         return {"age": _age_text(max(minutes) if minutes else None),
                 "read_at": account.holdings_at, "note": ACCOUNT_FLOOR, "read_on": read_on, "line": line,
-                "own": bool(account.holdings_own)}
+                "own": bool(account.holdings_own), "next_at": coming.isoformat() if coming is not None else None}
 
     def who_read_the_account(self, account: Any) -> tuple[str, str]:
         """(the PC that took the read of what he holds the plans stand on, "HH:MM" it was published or "") - this PC
@@ -1678,6 +1684,25 @@ class AppState:
         read = str(account.holdings_at or "")
         return pc, (_clock(at) if at and _parsed(at) is not None and _parsed(read) is not None
                     and _parsed(at) >= _parsed(read) else "")
+
+    def next_account_read(self, account: Any, now: _dt.datetime) -> _dt.datetime | None:
+        """When the next read of what he holds is due, or None when none is: this PC's own next read while a cycle
+        of its own runs, the recording PC's next ten-minute read when that is still to come - the earlier of the two
+        (block 53, section 5)."""
+        coming: list[_dt.datetime] = []
+        reads = getattr(self, "own_reads", None)
+        if reads is not None:
+            try:
+                mine = reads.next_at(now)
+            except Exception:                        # noqa: BLE001 - a time on a line is never a failure
+                mine = None
+            if mine is not None:
+                coming.append(mine)
+        every = float(getattr(getattr(self.settings, "market", None), "holdings_interval_minutes", 10.0) or 10.0)
+        last = self.published_read()[0] if self.viewer else _parsed(str(account.holdings_at or ""))
+        if last is not None and last + _dt.timedelta(minutes=every) > now:
+            coming.append(last + _dt.timedelta(minutes=every))
+        return min(coming) if coming else None
 
     def published_read(self) -> tuple[_dt.datetime | None, bool]:
         """When the newest read of what he holds in the archive this PC reads was taken (the recorder's, published,
