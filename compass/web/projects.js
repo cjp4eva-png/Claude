@@ -262,7 +262,13 @@
     $("plan-title").textContent = "The plan for " + (d.header.name || "");
     renderAccount(d);
     $("plan-sub").textContent = d.subtitle || "";
-    $("plan-foot").textContent = d.footnote || "";
+    var foot = $("plan-foot");
+    foot.textContent = d.footnote || "";
+    // The plan's own notes, under the gates sentence: one line each, in the
+    // plan's order, every note the plan carries and only those (block 52,
+    // section 1).  They reached the printed plan and this page's data, and the
+    // page drew none of them.
+    (d.notes || []).forEach(function (note) { foot.appendChild(el("div", "plannote", note)); });
 
     var rows = $("plan-rows");
     rows.innerHTML = "";

@@ -320,6 +320,7 @@ dialog .err{color:var(--down);font-size:12px}
    (block 12, section 5c). */
 .linkish:first-child,.gicon+.linkish,.nopic+.linkish{padding-left:0}
 .planfoot{color:var(--muted);font-size:12px;padding:10px 10px 0}
+.planfoot .plannote{padding-top:4px}
 .unconf{color:var(--t3-label)}
 
 /* the hand-off banner on the Item screen */
