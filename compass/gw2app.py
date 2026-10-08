@@ -99,7 +99,10 @@ class Progress:
     last_error: str | None = None
     missing: dict[str, list[int]] = field(default_factory=dict)      # kind -> ids the site has nothing for
     passes: int = 0
-    started_at: str | None = None
+    #: When the puller first ran on this PC - written once, kept between runs.  It was called "started_at", and the
+    #: health file carried it as this program's start (2026-09-10 after every restart); this process's own start is
+    #: Gw2AppPuller.started_at (block 52, section 7).
+    first_run_at: str | None = None
     last_request_at: str | None = None
     backoff_seconds: float = 0.0
     backoff_until: str | None = None
@@ -119,6 +122,10 @@ class Progress:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "Progress":
         allowed = {f for f in cls.__dataclass_fields__ if f != "recent"}
+        raw = dict(raw)
+        # A progress file older code saved names the first run "started_at" (block 52, section 7).
+        if "started_at" in raw and "first_run_at" not in raw:
+            raw["first_run_at"] = raw.pop("started_at")
         return cls(**{k: v for k, v in raw.items() if k in allowed})
 
 
@@ -224,6 +231,9 @@ class Gw2AppPuller:
 
         self.packs = PagePacks(self.root, log=self.log)
         self.progress = self._load_progress()
+        #: When THIS process started (block 52, section 7): set when it runs, as the refresh job sets its own, and
+        #: written as "started_at" into its health file - the progress file's date is its first run ever.
+        self.started_at: str | None = None
         #: What it is on right now, for the health row: "reading its cache",
         #: "preparing the re-read for build 207318", "bundling 74,175 pages".
         #: Empty between jobs, when the queue itself is what there is to say.
@@ -789,8 +799,7 @@ class Gw2AppPuller:
 
     def run(self, stop: threading.Event | None = None) -> None:
         stop = stop or threading.Event()
-        if not self.progress.started_at:
-            self.progress.started_at = self.clock.now().isoformat()
+        self._started()
         self.log.info("gw2app puller starting %s", fields(cache=str(self.root)))
         # Before anything else: a health file of THIS process's own.  The one on
         # disk is the last process's, and after a restart the health window read
@@ -863,6 +872,12 @@ class Gw2AppPuller:
         except Exception as exc:  # noqa: BLE001 - publishing is never why the puller does not start
             self.log.warning("publishing not started %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
 
+    def _started(self) -> None:
+        """This process's start, its own; and the first run ever, when there was none before."""
+        self.started_at = self.clock.now().isoformat()
+        if not self.progress.first_run_at:
+            self.progress.first_run_at = self.started_at
+
     # ------------------------------------------------------------- health --
 
     def health_payload(self) -> dict[str, Any]:
@@ -874,7 +889,9 @@ class Gw2AppPuller:
         rate = len(recent) / window if recent else 0.0
         return {
             "written_at": self.clock.now().isoformat(),
-            "started_at": self.progress.started_at,
+            # This process's own start (block 52, section 7), and the puller's first run ever, named as such.
+            "started_at": self.started_at,
+            "first_run_at": self.progress.first_run_at,
             # The commit it runs, read once at its start (block 51, section 3).
             "commit": running_commit(),
             "requests": self.progress.requests,
@@ -950,8 +967,7 @@ class Gw2AppPuller:
         from .published_parts import puller_health_part, start_publishing
 
         self.switched_off = True
-        if not self.progress.started_at:
-            self.progress.started_at = self.clock.now().isoformat()
+        self._started()
         self.write_health(save_lanes=False)
         try:
             self.publishing = start_publishing(self.settings, "puller", [puller_health_part(self.settings)],
