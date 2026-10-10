@@ -122,12 +122,16 @@ class Base(unittest.TestCase):
 class TheWordsTests(unittest.TestCase):
     def test_the_panel_letter_for_letter(self) -> None:
         self.assertEqual("Your API key and your DRF token", keyrows.TITLE)
+        # Block 54 (question 399): every read of the window's own, the Refresh press and the ten-minute reads too.
         self.assertEqual(
-            "with the key this window reads your account itself: right after a drop and every five minutes while "
-            "the game runs here, so a drop is confirmed within a minute · the recorder on DEDICATED-PC stays the "
-            "only one that writes the archive · the token lets this PC hear your drops the moment they land · "
-            "both are kept in this PC's config.local.json and nowhere else", keyrows.SUBLINE)
+            "with the key this window reads your account itself: when you press Refresh on the Projects screen; "
+            "right after a drop, so a drop is confirmed within a minute; every five minutes while the game runs "
+            "here; and every ten minutes while the newest read from DEDICATED-PC is older than that or the NAS "
+            "cannot be reached · the recorder on DEDICATED-PC stays the only one that writes the archive · the "
+            "token lets this PC hear your drops the moment they land · both are kept in this PC's "
+            "config.local.json and nowhere else", keyrows.SUBLINE)
         said = keyrows.panel(key=None, token=None, runs_recorder=False, drf=None)
+        self.assertEqual(keyrows.SUBLINE, said["subline"])
         self.assertEqual([("key", "API key", "paste your key here", "not set · this window sees your account only "
                            "through DEDICATED-PC, every 10 minutes"),
                           ("token", "DRF token", "paste your token here",

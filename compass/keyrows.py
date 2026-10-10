@@ -28,10 +28,14 @@ from typing import Any, Mapping
 
 #: The words, letter for letter (block 18, section 5 (a)).
 TITLE = "Your API key and your DRF token"
-SUBLINE = ("with the key this window reads your account itself: right after a drop and every five minutes "
-           "while the game runs here, so a drop is confirmed within a minute · the recorder on DEDICATED-PC "
-           "stays the only one that writes the archive · the token lets this PC hear your drops the moment "
-           "they land · both are kept in this PC's config.local.json and nowhere else")
+#: Since block 54 (question 399) the subline names every read of the window's own: the Refresh press and the
+#: ten-minute reads of a PC on its own came in block 53 (sections 2 and 4).
+SUBLINE = ("with the key this window reads your account itself: when you press Refresh on the Projects screen; "
+           "right after a drop, so a drop is confirmed within a minute; every five minutes while the game runs "
+           "here; and every ten minutes while the newest read from DEDICATED-PC is older than that or the NAS "
+           "cannot be reached · the recorder on DEDICATED-PC stays the only one that writes the archive · the "
+           "token lets this PC hear your drops the moment they land · both are kept in this PC's "
+           "config.local.json and nowhere else")
 KEY_LABEL = "API key"
 TOKEN_LABEL = "DRF token"
 KEY_PLACEHOLDER = "paste your key here"
