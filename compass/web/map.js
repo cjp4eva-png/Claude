@@ -1403,10 +1403,26 @@
       box.type = "checkbox";
       box.checked = !!d.unlocked.on;
       box.addEventListener("change", function () {
+        // The box shows the press at once, as a box does; it takes no second press until the post has answered,
+        // the answer's own "on" sets it, and an answer with an "error" puts it back with the error beside it in
+        // muted words (block 55, section 3: every button like "park here").
+        var on = box.checked;
+        var said = mark.querySelector(".pressfault");
+        if (said) said.remove();
+        box.disabled = true;
         fetch("/api/command/waypoints", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ map_id: d.unlocked.map_id, on: box.checked }),
-        }).then(function () { panel(); }).catch(function () { panel(); });
+        }).then(function (r) { return r.json(); }).then(function (answer) {
+          box.disabled = false;
+          if (!answer || answer.error) {
+            box.checked = !on;
+            if (answer && answer.error) mark.appendChild(node("span", "muted pressfault", " " + answer.error));
+            return;
+          }
+          box.checked = !!answer.on;
+          panel();
+        }).catch(function () { box.disabled = false; box.checked = !on; panel(); });
       });
       mark.appendChild(box);
       mark.appendChild(document.createTextNode(" " + d.unlocked.words));

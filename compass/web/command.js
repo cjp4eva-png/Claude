@@ -42,6 +42,47 @@
     return b;
   }
 
+  // A press answers at once (block 55, section 3; THE list item 201; his 409).  "park here" posted, then asked for the
+  // whole Command Center and changed nothing until that answer came - and the post toggles, so his three presses on
+  // Large Chest of Vigilance within six seconds on 11 October parked it, took it off and parked it again, while he saw
+  // "nothing happens".  Now, the moment he presses: the button shows what the press will make it (opts.now), it takes
+  // no second press until the post has answered, the post's own answer sets it (opts.answered), and an answer with an
+  // "error" puts it back as it was (opts.back) with the error beside it in muted words; then the whole screen reloads
+  // as before.  Every button here that posts goes through this one function.
+  var NO_ANSWER = "The local server did not answer.  Is Compass still running?";
+  function press(button, path, body, opts) {
+    opts = opts || {};
+    if (!button || button.disabled) return null;
+    var was = { text: button.textContent, cls: button.className, title: button.title };
+    var said = button.nextSibling;
+    if (said && said.classList && said.classList.contains("pressfault")) said.remove();
+    button.disabled = true;
+    if (opts.now) opts.now();
+    function back(words) {
+      if (button.tagName === "BUTTON") button.textContent = was.text;
+      button.className = was.cls;
+      button.title = was.title;
+      if (opts.back) opts.back();
+      button.disabled = false;
+      button.insertAdjacentElement("afterend", el("span", "muted pressfault", " " + words));
+    }
+    return post(path, body).then(function (answer) {
+      if (!answer || answer.error) { back((answer && answer.error) || NO_ANSWER); return; }
+      if (opts.answered) opts.answered(answer);
+      button.disabled = false;
+      return reload();
+    }, function () { back(NO_ANSWER); });
+  }
+  // A row he takes off greys the moment he presses, and is gone when the screen has reloaded.
+  function takeOff(line, path, id) {
+    return function (e) {
+      press(e.currentTarget, path, { id: id }, {
+        now: function () { line.classList.add("muted"); },
+        back: function () { line.classList.remove("muted"); }
+      });
+    };
+  }
+
   // The jumper's mark: an up-arrow beside the number of a line that is ahead of
   // higher-priority work.  The clock says "this has a deadline"; the arrow says
   // "and that is why it is up here".
@@ -191,11 +232,15 @@
     cell("time").textContent = a.time;
     var marked = cell("marked");
     if (a.can_tick) {
-      marked.appendChild(clicky("wp" + (a.said_done_at ? " done" : ""),
-        a.said_done_at ? "☑ done today, you said" : d.do_next.tick,
-        function () {
-          post("/api/projects/done", { name: a.project, step: a.step, done: !a.said_done_at }).then(reload);
-        }, "the API cannot see this one, so tell it yourself"));
+      var said = !!a.said_done_at;
+      var doneWords = function (on) { return on ? "☑ done today, you said" : d.do_next.tick; };
+      var tickButton = clicky("wp" + (said ? " done" : ""), doneWords(said), function () {
+        press(tickButton, "/api/projects/done", { name: a.project, step: a.step, done: !said }, {
+          now: function () { tickButton.textContent = doneWords(!said); tickButton.classList.toggle("done", !said); },
+          answered: function () { said = !said; }
+        });
+      }, "the API cannot see this one, so tell it yourself");
+      marked.appendChild(tickButton);
     } else {
       marked.appendChild(el("span", "muted", a.marked));
     }
@@ -399,7 +444,7 @@
       });
       return holder;
     }
-    function shapedRow(row, takeOff) {
+    function shapedRow(row, takeIt) {
       var line = el("div", "check");
       var name = el("span", "name");
       if ((row.name || []).length) pieces(name, row.name, row); else name.textContent = row.what;
@@ -409,21 +454,30 @@
       var tick = row.tick;
       if (tick && tick.by_api) detail.appendChild(el("span", tick.ok ? "ok" : "notyet", tick.text));
       else if (tick) {
-        detail.appendChild(clicky("wp" + (tick.ticked ? " done" : ""), tick.text, function () {
-          post("/api/command/tick", { id: row.id, done: !tick.ticked }).then(reload);
-        }, "the API cannot see this one, so tell it yourself"));
+        var ticked = !!tick.ticked;
+        var chip = clicky("wp" + (ticked ? " done" : ""), tick.text, function () {
+          press(chip, "/api/command/tick", { id: row.id, done: !ticked }, {
+            now: function () {
+              if (!tick.pressed) return;
+              chip.textContent = tick.pressed.text;
+              chip.classList.toggle("done", !!tick.pressed.ticked);
+            },
+            answered: function () { ticked = !ticked; }
+          });
+        }, "the API cannot see this one, so tell it yourself");
+        detail.appendChild(chip);
       }
       if (tick && (row.pieces || []).length) detail.appendChild(document.createTextNode(" "));
       pieces(detail, row.pieces, row);
       detail.appendChild(document.createTextNode(" "));
-      detail.appendChild(clicky("linkish", "unpin", takeOff, "take it off the Command Center"));
+      detail.appendChild(clicky("linkish", "unpin", takeIt(line), "take it off the Command Center"));
       line.appendChild(detail);
       return line;
     }
     if (!a.pinned.length) mount.appendChild(el("div", "empty", a.none_pinned));
     a.pinned.forEach(function (row) {
       if (row.shape) {
-        mount.appendChild(shapedRow(row, function () { post("/api/command/unpin", { id: row.id }).then(reload); }));
+        mount.appendChild(shapedRow(row, function (line) { return takeOff(line, "/api/command/unpin", row.id); }));
         return;
       }
       var line = el("div", "check");
@@ -434,15 +488,14 @@
       // (block 12, section 5b): "world boss · not done today".
       detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.kind +
                             (row.tick ? " · " + row.tick : "") + " · pinned by you "));
-      detail.appendChild(clicky("linkish", "unpin", function () {
-        post("/api/command/unpin", { id: row.id }).then(reload);
-      }, "take it off the Command Center"));
+      detail.appendChild(clicky("linkish", "unpin", takeOff(line, "/api/command/unpin", row.id),
+                                "take it off the Command Center"));
       line.appendChild(detail);
       mount.appendChild(line);
     });
     // What he listed himself, after his pins: his own words, ticked by him (the picture's P3 rows 4 and 5).
     (a.yours || []).forEach(function (row) {
-      mount.appendChild(shapedRow(row, function () { post("/api/command/remove", { id: row.id }).then(reload); }));
+      mount.appendChild(shapedRow(row, function (line) { return takeOff(line, "/api/command/remove", row.id); }));
     });
     // Then what his plans need: Compass's suggestion after his own word.
     drawNeeded();
@@ -464,10 +517,9 @@
     }
     var pick = picker($("cc-pin"), { placeholder: a.pin_box, search: searchFor,
       onPick: function (o) {
-        post("/api/command/pin", { what: o.what, kind: o.kind, key: o.key }).then(function () {
-          pick.clear();
-          reload();
-        });
+        // The search box holds what he picked and takes no second pick until the pin has answered.
+        press($("cc-pin").querySelector("input"), "/api/command/pin", { what: o.what, kind: o.kind, key: o.key },
+              { answered: function () { pick.clear(); } });
       } });
     state.pinPicked = pick;
     // His own rows are added here, with the add row that was the checklist's (block 40, section 3).
@@ -487,11 +539,11 @@
       var chosen = add.value();
       var typed = add.typed();
       if (!chosen && !typed) return;
-      post("/api/command/activity", chosen
+      press($("cc-add-go"), "/api/command/activity", chosen
         ? { what: chosen.what, kind: chosen.kind, key: chosen.key,
             cadence: cadence.value, at: $("cc-add-at").value }
-        : { what: typed, cadence: cadence.value, at: $("cc-add-at").value })
-        .then(function () { add.clear(); $("cc-add-at").value = ""; reload(); });
+        : { what: typed, cadence: cadence.value, at: $("cc-add-at").value },
+        { answered: function () { add.clear(); $("cc-add-at").value = ""; } });
     };
   }
 
@@ -546,9 +598,19 @@
       cell("feeds").textContent = row.feeds;
       var park = cell("park");
       if (row.action) {
-        park.appendChild(clicky("btn small" + (row.parked ? " on" : ""), row.action, function () {
-          post("/api/command/park", { what: row.name }).then(reload);
-        }, row.parked ? "take this spot off your list" : "put this spot on your list, daily"));
+        var parked = !!row.parked, actions = p.actions || {};
+        var look = function (button, on) {
+          button.textContent = (on ? actions.parked : actions.park) || button.textContent;
+          button.classList.toggle("on", on);
+          button.title = on ? "take this spot off your list" : "put this spot on your list, daily";
+        };
+        var parkButton = clicky("btn small" + (parked ? " on" : ""), row.action, function () {
+          press(parkButton, "/api/command/park", { what: row.name }, {
+            now: function () { look(parkButton, !parked); },
+            answered: function (answer) { parked = !!answer.parked; look(parkButton, parked); }
+          });
+        }, parked ? "take this spot off your list" : "put this spot on your list, daily");
+        park.appendChild(parkButton);
       }
       table.appendChild(r);
     });
@@ -585,9 +647,18 @@
         // not a yes to something he half did.
         state_.appendChild(el("span", row.ok ? "ok" : "notyet", row.state));
       } else {
-        state_.appendChild(clicky("wp" + (row.ticked ? " done" : ""), row.state, function () {
-          post("/api/command/tick", { id: row.id, done: !row.ticked }).then(reload);
-        }, "the API cannot see this one, so tell it yourself"));
+        var ticked = !!row.ticked;
+        var chip = clicky("wp" + (ticked ? " done" : ""), row.state, function () {
+          press(chip, "/api/command/tick", { id: row.id, done: !ticked }, {
+            now: function () {
+              if (!row.pressed) return;
+              chip.textContent = row.pressed.state;
+              chip.classList.toggle("done", !!row.pressed.ticked);
+            },
+            answered: function () { ticked = !ticked; }
+          });
+        }, "the API cannot see this one, so tell it yourself");
+        state_.appendChild(chip);
       }
       line.appendChild(state_);
       var detail = el("span", "detail", row.detail + " ");
@@ -597,9 +668,8 @@
                                   function (e) { copyCode(row.waypoint, e.target, row.name); },
                                   "copy this waypoint, then paste it into chat"));
       }
-      detail.appendChild(clicky("linkish", "remove", function () {
-        post("/api/command/remove", { id: row.id }).then(reload);
-      }, "take it off your list"));
+      detail.appendChild(clicky("linkish", "remove", takeOff(line, "/api/command/remove", row.id),
+                                "take it off your list"));
       line.appendChild(detail);
       yours.appendChild(line);
     });
@@ -706,7 +776,7 @@
       }
       if (d.reading) askAgainSoon();
     }).catch(function () {
-      working(true, "The local server did not answer.  Is Compass still running?");
+      working(true, NO_ANSWER);
     });
   }
 

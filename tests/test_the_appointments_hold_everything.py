@@ -362,7 +362,8 @@ class ThePageDrawsThem(unittest.TestCase):
         for part in ('id="cc-own-note"', 'id="cc-add"', 'id="cc-add-cadence"', 'id="cc-add-at"', 'id="cc-add-go"'):
             self.assertIn(part, box)
         script = (root / "command.js").read_text(encoding="utf-8")
-        self.assertIn("function shapedRow(row, takeOff)", script)
+        # Its take-off is made by the page's one takeOff since block 55 (section 3): the row greys at the press.
+        self.assertIn("function shapedRow(row, takeIt)", script)
         self.assertIn('window.compassIcon.make(p.i)', script)
         self.assertIn('(a.yours || []).forEach', script)
         self.assertNotIn("c.add_box", script)

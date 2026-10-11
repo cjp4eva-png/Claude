@@ -960,7 +960,9 @@ def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any) -> dict[st
         read = seen.read_at(_AREA_OF_KIND.get(str(activity.key or "").partition(":")[0], ""))
         pieces = [tasks.text(f"{tasks.THE_GAME_TICKS_IT} {read}".rstrip())]
     else:
-        tick = {"text": tasks.his_tick(activity.cadence, ticked), "ok": ticked, "by_api": False, "ticked": ticked}
+        tick = {"text": tasks.his_tick(activity.cadence, ticked), "ok": ticked, "by_api": False, "ticked": ticked,
+                # What the chip says the moment he presses it, before the post has answered (block 55, section 3).
+                "pressed": {"text": tasks.his_tick(activity.cadence, not ticked), "ticked": not ticked}}
         if activity.key == tasks.PSNA_GOODS.key:
             pieces = [tasks.text(tasks.GOODS.format(count=_count_words(tasks.agents_count(seen.reference_dir))))]
         else:
@@ -1416,6 +1418,8 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
     return {"title": PARKING_TITLE, "subline": f"{PARKING_SUB} · {WORTH_MEANS}",
             "columns": [{"key": k, "label": l} for k, l in PARKING_COLUMNS],
             "rows": rows, "show": SHOW_THE_LIST, "hide": HIDE_THE_LIST,
+            # What the button says the moment he presses it, before the post has answered (block 55, section 3).
+            "actions": {"park": PARK_HERE, "parked": PARKED},
             "unmapped": [{"what": u.what, "why": u.why_not} for u in unmapped()]}
 
 
@@ -1554,6 +1558,15 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
                 row["ticked"] = landed
             elif not ticked and landed is None:
                 row["state"] = BAGS_CANNOT_SAY
+            if ticked:
+                # His tick taken back: what the bags say, as for a row he never ticked.
+                untick = ((LOOT_LANDED if landed else LOOT_NOT_YET, bool(landed)) if landed is not None
+                          else (BAGS_CANNOT_SAY, False))
+                row["pressed"] = {"state": untick[0], "ticked": untick[1]}
+            else:
+                # A row the bags ticked: a press takes back a tick he never gave, and the row stays as it is.
+                row["pressed"] = ({"state": row["state"], "ticked": True} if row["ticked"]
+                                  else {"state": YOUR_TICKED, "ticked": True})
         yours.append(row)
     # When the game's lists themselves were read - the newest of their own reads (block 40, section 6), not the
     # newest file of any job.
