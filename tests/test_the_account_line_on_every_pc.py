@@ -5,6 +5,7 @@ updates bags and bank about every 5 minutes" after it.  Now on every PC: "your a
 game's API is up to about five minutes behind the game", with the next read's time when one is due ("next read at
 HH:MM") - this PC's own next read while a cycle of its own runs, the recording PC's next ten-minute read while it is
 still to come, the earlier of the two.  The Refresh control's words are section 2's; nothing else on the screen moves.
+Since block 55 (section 2; his 408) the floor goes on: "..., and the bank and material storage can take longer".
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from tests.every_pc_support import T0, a_snapshot, a_viewer_window, hhmm, holdin
 from tests.test_the_key_in_the_window import GOOD, Base
 
 UTC = _dt.timezone.utc
-FLOOR = "the game's API is up to about five minutes behind the game"
+FLOOR = "the game's API is up to about five minutes behind the game, and the bank and material storage can take longer"
 
 
 class TheWordsTests(unittest.TestCase):

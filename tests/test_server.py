@@ -99,10 +99,12 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(body["ok"], body)
         self.assertEqual([], body["problems"])
         self.assertEqual("just now", body["age"])
-        self.assertEqual("the game's API is up to about five minutes behind the game", body["note"])
+        self.assertEqual("the game's API is up to about five minutes behind the game, and the bank and material "
+                         "storage can take longer", body["note"])
         # The account line names the PC that read it (block 53, sections 2 and 5).
         self.assertTrue(body["line"].startswith("your account as read on "), body["line"])
-        self.assertIn("; the game's API is up to about five minutes behind the game", body["line"])
+        self.assertIn("; the game's API is up to about five minutes behind the game, and the bank and material "
+                      "storage can take longer", body["line"])
         account = self.state.graph.account
         self.assertEqual(53, account.owned(1), "42 in material storage, 8 in the bank, 3 in a bag")
         self.assertEqual(12345, account.wallet[1])
@@ -279,8 +281,8 @@ class ProjectRoutesTests(ServerTests):
         # the floor is, beside the control that reads it again.
         self.assertIn("account", body)
         self.assertIn("ago", body["account"]["age"] + " ago")
-        self.assertEqual("the game's API is up to about five minutes behind the game",
-                         body["account"]["note"])
+        self.assertEqual("the game's API is up to about five minutes behind the game, and the bank and material "
+                         "storage can take longer", body["account"]["note"])
 
     def test_the_priority_is_a_plain_order_and_can_be_changed(self) -> None:
         self.a_project()

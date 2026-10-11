@@ -71,11 +71,14 @@ def _money_cell(line: Line) -> tuple[str, str]:
 #: The account line beside the Refresh control in the plan panel's title row, on every PC (block 53, sections 3 and 5):
 #: which PC read what the plans stand on and when, and how fresh the answer can be, whoever asks - pressing Refresh
 #: twice in a minute reads the same bags twice.  "your account as read on CHINO-DESKTOP at 22:41; the game's API is
-#: up to about five minutes behind the game; next read at 22:51" / "your account as read on DEDICATED-PC at 22:30,
-#: published 22:31; ...".
+#: up to about five minutes behind the game, and the bank and material storage can take longer; next read at 22:51" /
+#: "your account as read on DEDICATED-PC at 22:30, published 22:31; ...".  The bank and material storage: on 10 October
+#: they listed his deposit three and a half to twelve and a half minutes after his bags dropped it (block 55, section 2;
+#: his 408).
 ACCOUNT_LINE = "your account as read on {pc} at {clock}"
 ACCOUNT_PUBLISHED = ", published {clock}"
-ACCOUNT_FLOOR = "the game's API is up to about five minutes behind the game"
+ACCOUNT_FLOOR = ("the game's API is up to about five minutes behind the game, and the bank and material storage can "
+                 "take longer")
 ACCOUNT_NEXT = "next read at {clock}"
 ACCOUNT_NOT_READ = "your account has not been read yet"
 #: The Refresh control on a PC whose settings hold no key (block 53, section 2).

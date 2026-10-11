@@ -1648,7 +1648,8 @@ class AppState:
         """How old the account read is, and the Projects screen's account line beside the Refresh control: which PC
         read what the plans stand on and when, the game's own delay, and the next read when one is due (block 53,
         sections 3 and 5) - "your account as read on CHINO-DESKTOP at 22:41; the game's API is up to about five
-        minutes behind the game; next read at 22:51"."""
+        minutes behind the game, and the bank and material storage can take longer; next read at 22:51" (block 55,
+        section 2)."""
         graph = self.graph
         account = getattr(graph, "account", None) if graph is not None else None
         if account is None or not account.holdings_at:

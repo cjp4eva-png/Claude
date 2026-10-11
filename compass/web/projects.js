@@ -219,7 +219,8 @@
   // Which PC read what the plans stand on and when, and the control that reads
   // it again (block 53, sections 3 and 5): "your account as read on
   // CHINO-DESKTOP at 22:41; the game's API is up to about five minutes behind
-  // the game; next read at 22:51".  The game's own delay is said on the board,
+  // the game, and the bank and material storage can take longer; next read at
+  // 22:51" (block 55, section 2).  The game's own delay is said on the board,
   // so pressing it twice in a minute reading the same bags twice is no surprise.
   // The note beside the control is for what a press found.
   function renderAccount(d) {
