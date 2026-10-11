@@ -1082,9 +1082,7 @@ def _vault_short_words(settings: Settings) -> str:
         from .graph.vault import VaultSeason
 
         season = VaultSeason.load(settings.reference.directory)
-        from .own_reads import own_account_root
-
-        return vault_short_words(AccountState.load(settings.storage.directory, own=own_account_root(settings)),
+        return vault_short_words(AccountState.for_this_pc(settings),
                                  season.listings)
     except Exception:  # noqa: BLE001 - a clause on a screen is not worth a crash
         return ""

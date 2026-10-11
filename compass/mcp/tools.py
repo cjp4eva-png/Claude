@@ -857,6 +857,7 @@ class Questions:
         if problem:
             return problem
         self._plans()
+        from ..account import ON_ITS_WAY
         from ..position import CostBasis, fifo
         from ..server import freshness, position_payload
 
@@ -893,8 +894,10 @@ class Questions:
                      "note": "" if price else (reason if not ok else "no price on record")})
         holdings_age = tab.get("holdings_age") or self._account_age(now)
         counted = [p for p in tab["places"] if (p.get("count") or 0) > 0 and p.get("kind") != "folded"]
+        # Units on their way to the bank or storage (block 55, section 1) are said as their own place's words.
         where = [f"{p['count']:,} in {p['place']}" if p["place"] in ("material storage", "bank",
                                                                        "shared inventory slots")
+                 else f"{p['count']:,} {ON_ITS_WAY}" if p["place"] == ON_ITS_WAY
                  else f"{p['count']:,} on {p['place']}" for p in counted
                  if not str(p["place"]).startswith(("on the trading post", "in the delivery box"))]
         if armory:

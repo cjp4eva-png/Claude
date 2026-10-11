@@ -57,7 +57,8 @@ from gw2api.observability import fields, get_logger
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 
-from .account import FAST_AREAS, AccountState, fetch_account_rows, fetch_characters
+from .account import (FAST_AREAS, ON_ITS_WAY, ON_ITS_WAY_NOTE, AccountState, fetch_account_rows,
+                      fetch_characters)
 from .command import API_KINDS, CADENCES, Mine, OWN_WORDS
 from .recipes import (DISCIPLINES, MYSTIC_FORGE, Disagreements, Input as RecipeInput, RecipeBook,
                       SEEN_AND_CONFIRMED, YOU_TOLD_ME, forged_at)
@@ -1774,9 +1775,7 @@ class AppState:
                 writer.write_rows(written)
                 writer.finish({"records": len(written), "problems": problems,
                                "finished_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()})
-            from .own_reads import own_account_root
-
-            account = AccountState.load(self.settings.storage.directory, own=own_account_root(self.settings))
+            account = AccountState.for_this_pc(self.settings)
             with self._engine_lock:                  # never while a plan is being walked
                 with self.lock:
                     if self.graph is not None:
@@ -5956,16 +5955,21 @@ class AppState:
 
     def _take_the_account(self) -> None:
         """The newest reads of what he holds and of his account - this PC's own or the archive's, whichever is later
-        (block 53, section 3) - into the graph, and the plans worked out again on them."""
-        from .own_reads import own_account_root
-
-        account = AccountState.load(self.settings.storage.directory, own=own_account_root(self.settings))
+        (block 53, section 3), with the units on their way to the bank or storage (block 55, section 1) - into the
+        graph, and the plans worked out again on them."""
+        account = AccountState.for_this_pc(self.settings)
         with self.lock:
             graph = self.graph
             if graph is None:
                 return
             self.graph = graph.again_with(account=account)
         self.plans_are_stale()
+
+    def on_its_way_ended(self, now: _dt.datetime | None = None) -> bool:
+        """Whether a unit the account counts on its way to the bank or storage has passed its twenty minutes (block
+        55, section 1): the account is loaded again then, not only when a read lands."""
+        ends = getattr(getattr(self.graph, "account", None), "on_its_way_ends", None)
+        return ends is not None and (now or _dt.datetime.now(tz=_dt.timezone.utc)) >= ends
 
     def refresh_if_changed(self) -> bool:
         if self.viewer and not self.reads_copy:
@@ -5978,6 +5982,11 @@ class AppState:
             self.load()
             return True
         moved = self.parts_that_moved(fresh)
+        if not moved and self.on_its_way_ended():
+            # Units on their way to the bank or storage whose twenty minutes are over with no read listing them
+            # (block 55, section 1): the account again, so the plans stop counting them.
+            self.reload_part("account", ["units on their way to the bank or storage stopped counting"])
+            return True
         if not moved:
             return self.take_what_landed_since()
         if "reference" in moved:
@@ -7801,6 +7810,10 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
         places.extend(character_lines)
         places.append(area_line("bank", "bank", by_location.get("bank")))
         places.append(area_line("shared", "shared inventory slots", by_location.get("shared")))
+        if by_location.get(ON_ITS_WAY):
+            # Units a read lost from his bags with no use of them heard, still counted (block 55, section 1).
+            places.append({"place": ON_ITS_WAY, "count": int(by_location[ON_ITS_WAY]), "kind": "on its way",
+                           "note": ON_ITS_WAY_NOTE})
         if not account.area_observed("characters") and "characters" not in account.carried:
             places.append(area_line("characters", "character bags", None))
         else:

@@ -19,6 +19,8 @@ The graph reads the *latest* snapshot; it never calls the API itself.
 from __future__ import annotations
 
 import datetime as _dt
+import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -199,6 +201,24 @@ AREA_ROWS: dict[str, tuple[str, ...]] = {
 
 #: How many older snapshots to look back through for "not recorded since".
 LOOKBACK_SNAPSHOTS = 60
+
+#: An item on its way to the bank or storage keeps counting (block 55, section 1; THE list item 200; his 407): the
+#: game's API drops a thing from a character's bags the moment he deposits it and lists it in the bank or material
+#: storage minutes later - on 10 October at least 3.5 and at most 12.5 minutes for Gift of Amnytas and Gift of
+#: Skywatch Archipelago, and the plan went from "done" back to "have 0" while he stood at the bank.  Units a read lost
+#: from a character's bags (or the shared slots), with no use of them in the drops record and the drops record
+#: hearing that character between the two reads, keep counting for at most this long after the read that lost them,
+#: or until a read lists them again, whichever comes first.
+ON_ITS_WAY_MINUTES = 20
+#: The game's API is up to about five minutes behind the game (screens.projects.ACCOUNT_FLOOR): a use heard up to this
+#: long before the earlier read can still be what the later read lost, so the drops record is searched from then.  It
+#: can only hold fewer units, never more.
+API_BEHIND_MINUTES = 5
+#: Where such units are, in the holdings (``Holding.by_location``'s key) and on every screen that names a place.
+ON_ITS_WAY = "on its way to your bank or storage"
+ON_ITS_WAY_NOTE = "the game lists it there a few minutes late"
+#: What a plan line whose have counts such units adds to its how-where-who words; the count his.
+ON_ITS_WAY_WORDS = " · {count:,} " + ON_ITS_WAY + ": " + ON_ITS_WAY_NOTE
 
 
 def fetch_characters(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_SYNC) -> BulkResult:
@@ -763,8 +783,27 @@ class Holding:
     by_location: dict[str, int] = field(default_factory=dict)
 
     def describe(self) -> str:
-        parts = ", ".join(f"{loc} {n:,}" for loc, n in sorted(self.by_location.items(), key=lambda kv: -kv[1]))
+        parts = ", ".join(place_words(loc, n) for loc, n in sorted(self.by_location.items(), key=lambda kv: -kv[1]))
         return f"{self.total:,} ({parts})"
+
+
+def place_words(location: str, count: int) -> str:
+    """``bank 6`` - and ``1 on its way to your bank or storage`` for units a read has not listed yet (block 55)."""
+    return f"{count:,} {ON_ITS_WAY}" if location == ON_ITS_WAY else f"{location} {count:,}"
+
+
+@dataclass
+class OnItsWay:
+    """Units of one item a read lost from his bags, with no use of them heard, still counted (block 55, section 1)."""
+
+    units: int
+    #: The read that lost them, and the one before it that listed them.
+    lost_at: str
+    listed_at: str
+    #: When they stop counting if no read lists them again: ``ON_ITS_WAY_MINUTES`` after ``lost_at``.
+    until: _dt.datetime
+    #: Where they left from: character names, or "shared".
+    left: tuple[str, ...] = ()
 
 
 @dataclass
@@ -897,6 +936,9 @@ class AccountState:
     #: 02:02 on 21 September one "ErrTimeout" put his material storage at nought
     #: on every plan row for ten minutes.
     carried: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: Units on their way to the bank or storage (block 55, section 1): item id -> what the reads lost and the drops
+    #: record says was not used.  Already counted in ``holdings`` under ``ON_ITS_WAY``, exactly as units in the bank.
+    on_its_way: dict[int, OnItsWay] = field(default_factory=dict)
     #: The newest account read that asked about the characters: the names the
     #: index returned (None for a read from before block 18, which kept none),
     #: the names that came back as character rows in that same read, and when.
@@ -1034,6 +1076,21 @@ class AccountState:
         holding = self.holdings.get(int(item_id))
         return holding.total if holding else 0
 
+    def on_its_way_count(self, item_id: Any) -> int:
+        """How many of this the plans count although no read lists them yet (block 55, section 1)."""
+        try:
+            found = self.on_its_way.get(int(item_id))
+        except (TypeError, ValueError):
+            return 0
+        return int(found.units) if found else 0
+
+    @property
+    def on_its_way_ends(self) -> _dt.datetime | None:
+        """The first moment a unit on its way stops counting, if no read lists it before: the window loads the
+        account again then (block 55, section 1)."""
+        ends = [one.until for one in self.on_its_way.values()]
+        return min(ends) if ends else None
+
     def holdings_note(self, item_id: int) -> str:
         """``you have 96 (materials 90, bank 6); character bags not recorded since 09:51``."""
         holding = self.holdings.get(int(item_id))
@@ -1142,7 +1199,8 @@ class AccountState:
     # -- loading --------------------------------------------------------------
 
     @classmethod
-    def load(cls, archive_dir: str | Path, own: str | Path | None = None) -> "AccountState":
+    def load(cls, archive_dir: str | Path, own: str | Path | None = None, *, drops: str | Path | None = None,
+             now: _dt.datetime | None = None) -> "AccountState":
         """The newest reads of what he holds and of his account.
 
         ``own``: this PC's own reads (state/own-reads/<PC>, ``compass.own_reads``), in the recorder's shape.  The
@@ -1150,13 +1208,32 @@ class AccountState:
         section 3; his "COMPASS NEEDS TO BE SELF SUFFICIENT FOR ALL PCS" of 7 October): the two are one list in time
         order, so a read of either is carried forward, filled in and judged exactly as a recorder read is - nothing
         downstream can tell who asked.
+
+        ``drops``: the drops record (state/drops/drops.jsonl).  With it, units a read lost on their way to the bank
+        or storage keep counting (block 55, section 1; ``_hold_what_is_on_its_way``); without it, nothing is held.
+        ``now``: the clock their twenty minutes are measured on (the PC's own when not given).
         """
         root = Path(archive_dir) / "market"
         mine = Path(own) if own is not None else None
         state = cls()
-        state._load_holdings(_reads_of(root / "holdings", None if mine is None else mine / "holdings"), mine)
+        holdings = _reads_of(root / "holdings", None if mine is None else mine / "holdings")
+        state._load_holdings(holdings, mine)
         state._load_account(_reads_of(root / "account", None if mine is None else mine / "account"))
+        if drops is not None:
+            state._hold_what_is_on_its_way(holdings, Path(drops), now or _utc_now())
         return state
+
+    @classmethod
+    def for_this_pc(cls, settings: Any, *, now: _dt.datetime | None = None) -> "AccountState":
+        """The account every plan of this PC stands on: the newest reads it can see, its own or the archive's (block
+        53, section 3), and the units on their way to the bank or storage that the drops record says were not used
+        (block 55, section 1).  The ONE loader of the windows on both PCs, the door, the health window and the check:
+        the rule lives here and every reader of the plans gets it."""
+        from .droprecord import record_path
+        from .own_reads import own_account_root
+
+        return cls.load(settings.storage.directory, own=own_account_root(settings),
+                        drops=record_path(settings.storage.state_directory), now=now)
 
     def _load_holdings(self, files: list[Path], own: Path | None = None) -> None:
         if not files:
@@ -1239,6 +1316,82 @@ class AccountState:
                 self.areas["characters"].last_observed = at
                 self.carried["characters"] = (at, failed_at)
                 characters = False
+
+    def _hold_what_is_on_its_way(self, files: list[Path], drops: Path, now: _dt.datetime) -> None:
+        """Units the reads lost on their way to the bank or storage, still counted (block 55, section 1; his 407).
+
+        The game's API drops a thing from a character's bags the moment he deposits it and lists it in the bank or
+        material storage minutes later: on 10 October Gift of Amnytas and Gift of Skywatch Archipelago were in
+        Babyrasta's bags at 22:01:38Z, NOWHERE in the reads of 22:05:54Z to 22:09:17Z (his two Refresh presses
+        among them), and in the bank from 22:14:18Z - and the plan went from "done" back to "have 0" while he stood
+        at the bank.
+
+        The reads of the last ``ON_ITS_WAY_MINUTES`` are walked in time order, each against the one before (an area
+        a read did not get is carried from the last read that did, so a failed read is never a loss).  Where an
+        item's count over every place read fell - bags, bank, material storage, shared slots - the units that left
+        a character's bags or the shared slots are HELD, when:
+
+        * the drops record holds no use of the item (no negative count of it on any character) between the two
+          reads - searched from ``API_BEHIND_MINUTES`` before the earlier one, the API's own lag;
+        * the drops record was hearing the game then: at least one drop record of that character between the two
+          reads (any character for the shared slots).  Nothing heard: Compass cannot tell a deposit from a use, and
+          nothing is held, as before;
+        * the item is not worn, socketed or in the Legendary Armory by the newest account read: a thing put on or
+          into the Armory leaves the bags too, and the account read lists it there.
+
+        Units that left the bank or material storage are never held: they did not go there.  A read that lists more
+        of the item ends a hold at once, by that many units (the first held first), so nothing is counted twice; a
+        hold not ended by a read ends ``ON_ITS_WAY_MINUTES`` after the read that lost the units.  Held units go into
+        ``holdings`` under ``ON_ITS_WAY`` and count everywhere units in the bank do.
+        """
+        if not files:
+            return
+        cutoff = now - _dt.timedelta(minutes=ON_ITS_WAY_MINUTES)
+        first = next((n for n, path in enumerate(files)
+                      if (snapshot_time(path) or _EPOCH) >= cutoff - _dt.timedelta(seconds=1)), None)
+        if first is None:
+            return                         # the newest read is older than that: whatever it lost stops counting
+        shelves = [shelf for shelf in (_shelf_of(path) for path in files[max(0, first - 1):]) if shelf is not None]
+        if len(shelves) < 2:
+            return
+        moves = _moves(shelves)
+        falls = [move for move in moves if move.change < 0 and move.left
+                 and not self.in_armory(move.item_id) and not self.equipped_by(move.item_id)]
+        if not falls:
+            return
+        falling = {id(move) for move in falls}
+        heard = _drops_between(drops, min(move.before for move in falls) - _dt.timedelta(minutes=API_BEHIND_MINUTES),
+                               max(move.after for move in falls))
+        holds: dict[int, list[OnItsWay]] = {}
+        for move in moves:
+            mine = [one for one in holds.get(move.item_id, []) if one.until > move.after]
+            if move.change > 0:
+                rise = move.change
+                while rise > 0 and mine:          # a read lists them again: the first held first
+                    taken = min(rise, mine[0].units)
+                    mine[0].units -= taken
+                    rise -= taken
+                    if mine[0].units <= 0:
+                        mine.pop(0)
+            elif id(move) in falling:
+                units = _units_on_their_way(move, heard)
+                if units > 0:
+                    mine.append(OnItsWay(units, lost_at=move.after_stamp, listed_at=move.before_stamp,
+                                         until=move.after + _dt.timedelta(minutes=ON_ITS_WAY_MINUTES),
+                                         left=tuple(sorted(move.left))))
+            holds[move.item_id] = mine
+        for item_id, mine in holds.items():
+            mine = [one for one in mine if one.until > now and one.units > 0]
+            if not mine:
+                continue
+            units = sum(one.units for one in mine)
+            newest = mine[-1]
+            self.on_its_way[item_id] = OnItsWay(units, lost_at=newest.lost_at, listed_at=mine[0].listed_at,
+                                                until=min(one.until for one in mine),
+                                                left=tuple(sorted({p for one in mine for p in one.left})))
+            holding = self.holdings.setdefault(item_id, Holding())
+            holding.total += units
+            holding.by_location[ON_ITS_WAY] = holding.by_location.get(ON_ITS_WAY, 0) + units
 
     def _load_account(self, files: list[Path]) -> None:
         if not files:
@@ -1622,6 +1775,168 @@ def _reads_of(kind_dir: Path, own_dir: Path | None) -> list[Path]:
     if own_dir is None:
         return files
     return sorted(files + _complete_files(own_dir), key=read_order)
+
+
+_EPOCH = _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
+
+
+def _utc_now() -> _dt.datetime:
+    return _dt.datetime.now(tz=_dt.timezone.utc)
+
+
+@dataclass
+class _Shelf:
+    """One holdings read as the on-its-way rule compares it (block 55, section 1): when, place -> item -> count, and
+    the places it read (material storage, the bank, the shared slots, each character it got back)."""
+
+    at: _dt.datetime
+    stamp: str
+    places: dict[str, dict[int, int]]
+    read: frozenset[str]
+
+
+#: Reads already folded for the rule, by path (a finished read never changes): the window loads the account at every
+#: new read, and only that one is read again.
+_SHELVES: dict[str, tuple[tuple[int, int], _Shelf]] = {}
+_SHELVES_KEPT = 64
+
+
+def _shelf_of(path: Path) -> _Shelf | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    mark = (stat.st_size, stat.st_mtime_ns)
+    found = _SHELVES.get(str(path))
+    if found is not None and found[0] == mark:
+        return found[1]
+    try:
+        header, rows, _ = iter_snapshot(path)
+        places: dict[str, dict[int, int]] = {}
+        areas: set[str] = set()
+        holders: set[str] = set()
+        for row in rows:
+            if row.get("kind") == "area":
+                if row.get("observed"):
+                    areas.add(str(row.get("area") or ""))
+                continue
+            try:
+                item_id, count = int(row["item_id"]), int(row.get("count") or 0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            location = str(row.get("location") or "?")
+            if location == "character" and row.get("character"):
+                location = str(row["character"])
+                holders.add(location)
+            shelf = places.setdefault(location, {})
+            shelf[item_id] = shelf.get(item_id, 0) + count
+    except (OSError, ValueError, EOFError):
+        return None
+    at = parse_time(header.get("started_at"))
+    if at is None:
+        return None
+    read = {area for area in ("materials", "bank", "shared") if area in areas}
+    if "characters" in areas:
+        names = {area.split(":", 1)[1] for area in areas if area.startswith("character:")}
+        read |= names or holders              # a read from before the characters had areas of their own
+    shelf = _Shelf(at, str(header.get("started_at") or ""), places, frozenset(read))
+    if len(_SHELVES) >= _SHELVES_KEPT:
+        _SHELVES.pop(next(iter(_SHELVES)))
+    _SHELVES[str(path)] = (mark, shelf)
+    return shelf
+
+
+@dataclass
+class _Move:
+    """How one item's count over every place read moved from one read to the next."""
+
+    item_id: int
+    change: int
+    before: _dt.datetime
+    after: _dt.datetime
+    before_stamp: str
+    after_stamp: str
+    #: place -> how many left it, for a character's bags and the shared slots only.
+    left: dict[str, int]
+
+
+def _moves(shelves: list[_Shelf]) -> list[_Move]:
+    """Every item's moves between consecutive reads, in time order.  A place a read did not get keeps the last read's
+    count of it (a failed read is never a loss); a place read for the first time is compared from the next read on."""
+    moves: list[_Move] = []
+    state = {place: shelves[0].places.get(place, {}) for place in shelves[0].read}
+    for earlier, later in zip(shelves, shelves[1:]):
+        now_state = dict(state)
+        for place in later.read:
+            now_state[place] = later.places.get(place, {})
+        changed: dict[int, dict[str, int]] = {}
+        for place, before in state.items():
+            after = now_state[place]
+            if after is before:
+                continue
+            for item_id in set(before) | set(after):
+                difference = after.get(item_id, 0) - before.get(item_id, 0)
+                if difference:
+                    changed.setdefault(item_id, {})[place] = difference
+        for item_id in sorted(changed):
+            by_place = changed[item_id]
+            change = sum(by_place.values())
+            if not change:
+                continue
+            left = {place: -n for place, n in by_place.items() if n < 0 and place not in ("materials", "bank")}
+            moves.append(_Move(item_id, change, earlier.at, later.at, earlier.stamp, later.stamp, left))
+        state = now_state
+    return moves
+
+
+#: A drops record line's own time, its first nineteen characters (every line is UTC, "+00:00": droprecord.stamp7).
+_DROP_AT = re.compile(r'"at":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
+
+
+def _drops_between(path: Path, since: _dt.datetime, until: _dt.datetime) -> list[tuple[_dt.datetime, str, list]]:
+    """The drops record's lines between two moments: (when, character, [[item, count], ...]).  The record is 24 MB
+    after six weeks (11 October): only the lines whose own time falls inside are parsed."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    low = (since - _dt.timedelta(seconds=1)).astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    high = (until + _dt.timedelta(seconds=1)).astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    found = []
+    for line in text.splitlines():
+        stamp = _DROP_AT.search(line)
+        if stamp is None or not (low <= stamp.group(1) <= high):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        at = parse_time(row.get("at")) if isinstance(row, dict) and row.get("kind") == "drop" else None
+        if at is None or not (since <= at <= until):
+            continue
+        found.append((at, str(row.get("character") or ""), list(row.get("items") or ())))
+    return found
+
+
+def _units_on_their_way(move: _Move, heard: list[tuple[_dt.datetime, str, list]]) -> int:
+    """How many of what a read lost are on their way to the bank or storage (block 55, section 1): none when the
+    drops record holds a use of the item between the two reads (from the API's own lag before the earlier one);
+    else what left the places whose character the drops record heard between them (any character for the shared
+    slots)."""
+    used_from = move.before - _dt.timedelta(minutes=API_BEHIND_MINUTES)
+    for at, _who, items in heard:
+        if used_from < at <= move.after and any(_counts_below_zero(one, move.item_id) for one in items):
+            return 0
+    between = {who for at, who, _items in heard if move.before < at <= move.after}
+    units = sum(n for place, n in move.left.items() if (bool(between) if place == "shared" else place in between))
+    return min(units, -move.change)
+
+
+def _counts_below_zero(one: Any, item_id: int) -> bool:
+    try:
+        return int(one[0]) == int(item_id) and int(one[1]) < 0
+    except (TypeError, ValueError, IndexError):
+        return False
 
 
 def _inside_folder(path: Path, folder: Path) -> bool:

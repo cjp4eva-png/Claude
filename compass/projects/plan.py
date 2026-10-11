@@ -41,6 +41,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..account import ON_ITS_WAY_WORDS
 from ..graph.model import Item, Step, format_gold, ingredients_words
 from ..graph.valuation import CostResult, Graph
 from ..sources.estreya import next_window, where_words
@@ -1546,6 +1547,9 @@ class PlanBuilder:
         # reads "needs 181 ...; you have 99" as one clause and took the recipe
         # out with it when this was written earlier.
         self._recipes_on_the_rows(plan)
+        # A have that counts units on their way to the bank or storage says so, after every other word pass (block
+        # 55, section 1).
+        self._on_its_way(plan)
         # What is behind the "i" is the wiki's own sentence, cleaned of its
         # markup like the row itself (block 12, section 6c).
         for line in plan.lines:
@@ -3466,6 +3470,25 @@ class PlanBuilder:
         for left in parts.values():           # a heading that somehow went missing
             ordered.extend(left)
         plan.lines = ordered
+
+    def _on_its_way(self, plan: Plan) -> None:
+        """A line whose have counts units on their way to the bank or storage adds " · 1 on its way to your bank or
+        storage: the game lists it there a few minutes late" to its how-where-who words (block 55, section 1; his
+        407): the plan counts them as units in the bank do, and the row says why while no read lists them.
+
+        How many of the have they are: what the have holds past what the places the read lists can give this project
+        (those, less what the projects served before it have taken), never more than are on their way."""
+        account = self.graph.account
+        if account is None or not getattr(account, "on_its_way", None):
+            return
+        for line in plan.lines:
+            on_its_way = account.on_its_way_count(line.item_id) if line.item_id is not None else 0
+            if not on_its_way or line.have <= 0:
+                continue
+            listed = max(0, account.owned_anywhere(line.item_id) - on_its_way)
+            counted = min(on_its_way, line.have - max(0, listed - self.reserved.get(line.item_id, 0)))
+            if counted > 0:
+                line.how = (line.how or "") + ON_ITS_WAY_WORDS.format(count=counted)
 
     def _plain_words(self, plan: Plan) -> None:
         """Nothing on any line is addressed to whoever wrote the engine.

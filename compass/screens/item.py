@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..account import place_words
 from ..graph.book import CAVEATS, Flip, Level, SellNow, Target, cumulative, flip, sell_now, target
 from ..graph.model import Book, Item, format_gold
 from ..graph.valuation import CostResult, Graph, ValueResult
@@ -274,7 +275,7 @@ def render(view: ItemView) -> list[str]:
     position = view.position
     lines.append("POSITION")
     if position is not None:
-        where = ", ".join(f"{loc} {n:,}" for loc, n in sorted(position.by_location.items(), key=lambda kv: -kv[1]))
+        where = ", ".join(place_words(loc, n) for loc, n in sorted(position.by_location.items(), key=lambda kv: -kv[1]))
         lines.append(f"  owned            {position.owned:>14,}   {where or position.holdings_note}")
         if where and ";" in position.holdings_note:        # "not recorded since", or "as of" a failed read
             lines.append(f"  {'':16} {'':>14}   {position.holdings_note.split(';', 1)[-1].strip()}")

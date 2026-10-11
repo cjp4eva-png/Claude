@@ -797,14 +797,6 @@ def _tradable_ids(settings: Settings) -> set[int]:
         return set()
 
 
-def _own_reads_of(settings: Settings) -> Path | None:
-    """This PC's own reads of the account on a PC that only views: what a typed command stands on beside the
-    archive, as the window does (block 53, section 3)."""
-    from .own_reads import own_account_root
-
-    return own_account_root(settings)
-
-
 def _priority_ids(settings: Settings) -> set[int]:
     """The watchlist and what the account holds: pulled first, so the items the owner
     actually looks at get their history before the long tail."""
@@ -2279,7 +2271,7 @@ def cmd_check(args: argparse.Namespace) -> int:
              "state_dir": settings.storage.state_directory,
              # Black Box's archive, which Compass reads and never writes.
              "archive_path": settings.drops.archive_path,
-             "account": AccountState.load(settings.storage.directory, own=_own_reads_of(settings)),
+             "account": AccountState.for_this_pc(settings),
              "achievements": achievements, "earned": earned,
              "acquisition_text": load_acquisition_text(settings.reference.directory),
              "index": ProjectIndex(graph, minis=load_minis(settings.reference.directory),
@@ -2982,7 +2974,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def cmd_account(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
-    state = AccountState.load(settings.storage.directory, own=_own_reads_of(settings))
+    state = AccountState.for_this_pc(settings)
     reference_currencies: dict[int, str] = {}
     currencies_file = Path(settings.reference.directory) / "api-currencies" / "currencies.jsonl"
     if currencies_file.is_file():

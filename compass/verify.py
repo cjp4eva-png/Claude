@@ -49,7 +49,6 @@ def build_world(settings: Settings) -> dict[str, Any]:
     from .projects import (EarnedTable, Index as ProjectIndex, RequirementData, load_gw2app_sources,
                            load_minis, load_wardrobe_sources, load_wiki_item_ids)
     from .sources.arenanet import read_rows
-    from .own_reads import own_account_root
     from .sources.wiki_acquisition import load_acquisition_text
 
     reference = Path(settings.reference.directory)
@@ -71,7 +70,7 @@ def build_world(settings: Settings) -> dict[str, Any]:
         "settings": settings,
         "masteries": rows_of("api-masteries", "masteries.jsonl"),
         "achievements": rows_of("api-achievements", "achievements.jsonl"),
-        "account": AccountState.load(settings.storage.directory, own=own_account_root(settings)),
+        "account": AccountState.for_this_pc(settings),
         "earned": earned,
         "acquisition_text": load_acquisition_text(reference),
         "reference_dir": str(reference),

@@ -38,6 +38,7 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping
 
+from ..account import ON_ITS_WAY
 from ..everywhere import (HOLDINGS_NOT_READ, LOOP_NOT_TIMED, NONE_HELD, NO_ROTATIONS_YET, NOT_IN_THE_CHARACTERS_RECORD,
                           PICK_A_BUILD, ROTATION_NOT_READ_YET, USE_OFF_COOLDOWN, choice_words)
 from . import build_path, builds_path, cannot_read_words
@@ -50,7 +51,9 @@ SKILL_ICONS_DIRNAME = "skills"
 #: "you hold 12"
 YOU_HOLD = "you hold {count:,}"
 #: Where they all are, when they are in one place (the picture's "in the shared inventory slots").
-IN_ONE_PLACE = {"materials": "in material storage", "bank": "in the bank", "shared": "in the shared inventory slots"}
+IN_ONE_PLACE = {"materials": "in material storage", "bank": "in the bank", "shared": "in the shared inventory slots",
+                # Units a read lost from his bags with no use of them heard, still counted (block 55, section 1).
+                ON_ITS_WAY: ON_ITS_WAY}
 
 
 class _Kept:
