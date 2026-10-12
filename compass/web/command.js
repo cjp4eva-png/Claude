@@ -446,7 +446,11 @@
     }
     // A row of the picture's own shapes (block 40, section 3): plain sentences drawn from pieces - an item's icon
     // before its name, a waypoint as the code chip - the tick first on a task row (the game's words in the
-    // checklist's ok / not-yet colours, or his own tick chip), then "unpin".
+    // checklist's ok / not-yet colours, or his own tick chip), then the link that takes it off: "unpin" on a pin,
+    // "remove" on a row he listed - it takes the row off his list, as Your list's "remove" does (block 56, section 4;
+    // the block-55 check's Finding 14).
+    var UNPIN = { text: "unpin", title: "take it off the Command Center" };
+    var REMOVE = { text: "remove", title: "take it off your list" };
     function pieces(holder, list, row) {
       (list || []).forEach(function (p) {
         if (p.t !== undefined) holder.appendChild(document.createTextNode(p.t));
@@ -455,7 +459,7 @@
       });
       return holder;
     }
-    function shapedRow(row, takeIt) {
+    function shapedRow(row, takeIt, link) {
       var line = el("div", "check");
       var name = el("span", "name");
       if ((row.name || []).length) pieces(name, row.name, row); else name.textContent = row.what;
@@ -481,14 +485,17 @@
       if (tick && (row.pieces || []).length) detail.appendChild(document.createTextNode(" "));
       pieces(detail, row.pieces, row);
       detail.appendChild(document.createTextNode(" "));
-      detail.appendChild(clicky("linkish", "unpin", takeIt(line), "take it off the Command Center"));
+      detail.appendChild(clicky("linkish", link.text, takeIt(line), link.title));
       line.appendChild(detail);
       return line;
     }
-    if (!a.pinned.length) mount.appendChild(el("div", "empty", a.none_pinned));
+    // "Pinned by you: none yet." only when the box holds nothing of his - no pin and no row he listed (block 56,
+    // section 4; his 412): it stood above his three listed chests.
+    if (!a.pinned.length && !(a.yours || []).length) mount.appendChild(el("div", "empty", a.none_pinned));
     a.pinned.forEach(function (row) {
       if (row.shape) {
-        mount.appendChild(shapedRow(row, function (line) { return takeOff(line, "/api/command/unpin", row.id); }));
+        mount.appendChild(shapedRow(row, function (line) { return takeOff(line, "/api/command/unpin", row.id); },
+                                    UNPIN));
         return;
       }
       var line = el("div", "check");
@@ -499,14 +506,14 @@
       // (block 12, section 5b): "world boss · not done today".
       detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.kind +
                             (row.tick ? " · " + row.tick : "") + " · pinned by you "));
-      detail.appendChild(clicky("linkish", "unpin", takeOff(line, "/api/command/unpin", row.id),
-                                "take it off the Command Center"));
+      detail.appendChild(clicky("linkish", UNPIN.text, takeOff(line, "/api/command/unpin", row.id), UNPIN.title));
       line.appendChild(detail);
       mount.appendChild(line);
     });
     // What he listed himself, after his pins: his own words, ticked by him (the picture's P3 rows 4 and 5).
     (a.yours || []).forEach(function (row) {
-      mount.appendChild(shapedRow(row, function (line) { return takeOff(line, "/api/command/remove", row.id); }));
+      mount.appendChild(shapedRow(row, function (line) { return takeOff(line, "/api/command/remove", row.id); },
+                                  REMOVE));
     });
     // Then what his plans need: Compass's suggestion after his own word.
     drawNeeded();
