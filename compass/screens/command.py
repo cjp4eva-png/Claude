@@ -1613,10 +1613,12 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
                 untick = ((LOOT_LANDED if bags else LOOT_NOT_YET, bool(bags)) if bags is not None
                           else (BAGS_CANNOT_SAY, False))
                 row["pressed"] = {"state": untick[0], "ticked": untick[1]}
+            elif row["ticked"]:
+                # The bags answered for him: the chip is not a button (block 56, section 5; the block-55 check's
+                # Finding 3) - a press took back a tick he never gave, changed nothing and saved his list again.
+                row["by_the_bags"] = True
             else:
-                # A row the bags ticked: a press takes back a tick he never gave, and the row stays as it is.
-                row["pressed"] = ({"state": row["state"], "ticked": True} if row["ticked"]
-                                  else {"state": YOUR_TICKED, "ticked": True})
+                row["pressed"] = {"state": YOUR_TICKED, "ticked": True}
         yours.append(row)
     # When the game's lists themselves were read - the newest of their own reads (block 40, section 6), not the
     # newest file of any job.

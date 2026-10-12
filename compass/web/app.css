@@ -311,6 +311,8 @@ dialog .err{color:var(--down);font-size:12px}
 .wp.copied{background:var(--t4);border-color:var(--t4-line);color:var(--t4-label)}
 .wp.done{color:var(--up);border-color:var(--up)}
 .wp.plain{color:var(--muted);cursor:default}
+/* A chip the bags answered for (a parked spot's "the loot landed today"): the done look, not a button (block 56, 5). */
+.wp.answered,.wp.answered:hover{cursor:default;border-color:var(--up)}
 .linkish{background:none;border:0;padding:0 0 0 6px;color:var(--accent);cursor:pointer;white-space:nowrap;font:inherit}
 .linkish:hover{text-decoration:underline}
 /* A link that IS the name - the first thing in its cell, or right after the

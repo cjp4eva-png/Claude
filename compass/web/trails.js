@@ -239,11 +239,20 @@
                         : (words.length || "").replace("{minutes}", minutes);
   }
 
+  // One press at a time (block 56, section 5; the block-55 check's Finding 10): a new trail's save pressed twice
+  // before its answer made two trails.  No save while one is out, none within a second of the last; an answer with an
+  // error lets it be pressed again at once.  True while a post is out, else the moment the last answer came.
+  var ONE_PRESS_MS = 1000;
+  var saving = 0;
+
   function save(reload) {
     if (!making || making.points.length < 2) return;
+    if (saving === true || Date.now() - saving < ONE_PRESS_MS) return;
+    saving = true;
     making.name = at("trail-name").value.trim() || making.name;
     post("/api/trails", making).then(function (said) {
-      if (said && said.error) { say("trail-hint", said.error); return; }
+      if (said && said.error) { saving = 0; say("trail-hint", said.error); return; }
+      saving = Date.now();
       making = null;
       marking = false;
       at("trail-mark").hidden = true;

@@ -940,6 +940,21 @@ window.compassMarks = (function () {
     state.filter = b.dataset.f; renderRows();
   });
 
+  // One press at a time (block 56, section 5; the block-55 check's Finding 10): a post that ADDS a row - a trade, a
+  // recipe - pressed twice made two.  As every Command Center button since block 55: the button takes no press while
+  // its post is out, none within a second of its last press, and an answer with an error (or none) lets it be pressed
+  // again at once.  ``post`` returns a promise of whether the answer was a yes.
+  var ONE_PRESS_MS = 1000;
+  function onePress(button, post) {
+    if (!button || button.disabled || Date.now() - (button.lastPressed || 0) < ONE_PRESS_MS) return;
+    button.lastPressed = Date.now();
+    button.disabled = true;
+    post().then(function (yes) {
+      button.disabled = false;
+      if (!yes) button.lastPressed = 0;
+    }, function () { button.disabled = false; button.lastPressed = 0; });
+  }
+
   // record a trade the API cannot see
   var dialog = $("record"), form = $("record-form");
   // The price each, in the three boxes every screen types money in (block 12,
@@ -955,9 +970,14 @@ window.compassMarks = (function () {
     var fd = new FormData(form), body;
     try { body = { item_id: state.id, kind: fd.get("kind"), quantity: parseInt(fd.get("quantity"), 10), unit_price: window.compassMoney.read(priceEach), when: fd.get("when") || "", note: fd.get("note") || "" }; }
     catch (err) { $("record-err").textContent = err.message; return; }
-    fetch("/api/ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json(); })
-      .then(function (j) { if (j.error) { $("record-err").textContent = j.error; return; } dialog.close(); loadItem(); });
+    onePress(form.querySelector('button[type="submit"]'), function () {
+      return fetch("/api/ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j.error) { $("record-err").textContent = j.error; return false; }
+          dialog.close(); loadItem(); return true;
+        });
+    });
   });
 
   // The first door onto the watch list: beside the price tiles, where he is
@@ -1359,17 +1379,20 @@ window.compassMarks = (function () {
     if (!inputs.length) { $("rf-err").textContent = "pick at least one input from the list"; return; }
     if (!where) { $("rf-err").textContent = "pick where it is made from the list"; return; }
     $("rf-err").textContent = "";
-    fetch("/api/recipes", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ output_item_id: made.id,
-                             output_count: Math.max(1, parseInt($("rf-out-qty").value || "1", 10)),
-                             inputs: inputs, where: where }) })
-      .then(function (r) { return r.json(); })
-      .then(function (j) {
-        if (j.error) { $("rf-err").textContent = j.error; return; }
-        $("g-recipe").hidden = true;
-        working("Working out the routes again with your recipe.");
-        loadGetMore();
-      });
+    onePress($("rf-save"), function () {
+      return fetch("/api/recipes", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ output_item_id: made.id,
+                               output_count: Math.max(1, parseInt($("rf-out-qty").value || "1", 10)),
+                               inputs: inputs, where: where }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j.error) { $("rf-err").textContent = j.error; return false; }
+          $("g-recipe").hidden = true;
+          working("Working out the routes again with your recipe.");
+          loadGetMore();
+          return true;
+        });
+    });
   });
   $("g-qty").addEventListener("change", function () {
     state.getQty = Math.max(1, parseInt($("g-qty").value || "1", 10));

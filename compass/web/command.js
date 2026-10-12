@@ -664,6 +664,10 @@
         // What the API says, in its own words: "1 of 4 bosses done this week",
         // not a yes to something he half did.
         state_.appendChild(el("span", row.ok ? "ok" : "notyet", row.state));
+      } else if (row.by_the_bags) {
+        // A parked spot the bags answered for: its words as a chip, not a button - a press took back a tick he never
+        // gave and changed nothing (block 56, section 5; the block-55 check's Finding 3).
+        state_.appendChild(el("span", "wp done answered", row.state));
       } else {
         var ticked = !!row.ticked;
         var chip = clicky("wp" + (ticked ? " done" : ""), row.state, function () {

@@ -21,6 +21,10 @@
     return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
                          body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
   }
+  // A project add's one-press guard (block 56, section 5): the thing being added -> true while its post is out, then
+  // the moment its answer came.
+  var ONE_PRESS_MS = 1000;
+  var adding = {};
   function el(tag, cls, text) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -673,13 +677,20 @@
           return {
             label: m.name, note: extra,
             pick: function () {
+              // One press at a time (block 56, section 5; the block-55 check's Finding 10): no add while one is out,
+              // none within a second of the last add of the same thing; an answer with an error lets it be made again.
+              var thing = [m.kind, m.name, m.item_id, m.achievement_id].join("|");
+              if (adding[thing] === true || Date.now() - (adding[thing] || 0) < ONE_PRESS_MS) return;
+              adding[thing] = true;
               post("/api/projects", { name: m.name, kind: m.kind, item_id: m.item_id,
                                       achievement_id: m.achievement_id, quantity: 1 })
                 .then(function (res) {
+                  if (!res || res.error) { delete adding[thing]; return; }
+                  adding[thing] = Date.now();
                   state.open = res.open || m.name;
                   closePicker();
                   reload();
-                });
+                }, function () { delete adding[thing]; });
             }
           };
         }));
