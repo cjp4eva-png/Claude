@@ -1362,17 +1362,23 @@ def _feeds(spot: Any, plans: Mapping[str, Plan], store: ProjectStore) -> str:
     return " · ".join(wanted)
 
 
-def _landed(spot: Any, archive: Any, now: _dt.datetime | None = None) -> bool | None:
-    """Whether what this spot gives has reached his bags since the day began."""
-    if archive is None or spot is None:
-        return None
-    from ..account import landed_today
+def landed_by_spot(mine: Any, spots: Mapping[str, Any] | None, archive: Any,
+                   now: _dt.datetime | None = None) -> dict[str, bool | None]:
+    """Whether what each parked spot gives has reached his bags since the day began, by the spot's name - worked out
+    ONCE per screen build for every parked spot together (block 56, section 1): the Do next line and Your list read
+    the same answer, where each used to ask it for itself, twice per spot, 22 s a time.  A spot not here: cannot say."""
+    if archive is None:
+        return {}
+    wanted = {activity.what: [g.get("item_id") for g in spot.gives if g.get("item_id") is not None]
+              for activity, spot in parked_spots(mine, spots) if spot is not None}
+    if not wanted:
+        return {}
+    from ..account import landed_today_for
 
-    ids = [g.get("item_id") for g in spot.gives if g.get("item_id") is not None]
     try:
-        return landed_today(archive, ids, now)
+        return landed_today_for(archive, wanted, now)
     except Exception:                                # noqa: BLE001 - unreadable is "cannot say"
-        return None
+        return {}
 
 
 def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
@@ -1435,17 +1441,22 @@ def parked_spots(mine: Any, spots: Mapping[str, Any] | None = None,
 
 
 def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: Any = None,
-                    now: _dt.datetime | None = None, archive: Any = None) -> Action | None:
+                    now: _dt.datetime | None = None, archive: Any = None,
+                    landed: Mapping[str, bool | None] | None = None) -> Action | None:
     """One line for every parked spot, or none when he has parked at none.
 
     However many spots he parks at, they are one line: a round of daily clicks
     is one thing to go and do, and a Do next list with nine of them in it is a
     list about parking rather than about his projects.  The spots themselves are
     behind the fold, each with its waypoint.
+
+    ``landed``: the bags' answers the screen worked out once (``landed_by_spot``); asked here when not given.
     """
     parked = parked_spots(mine, spots, graph)
     if not parked:
         return None
+    if landed is None:
+        landed = landed_by_spot(mine, spots, archive, now)
     behind: list[dict[str, Any]] = []
     total = 0
     priced = 0
@@ -1454,8 +1465,8 @@ def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: An
     for activity, spot in parked:
         # Done today means the same thing here as on his list: his own tick, or
         # the bags having answered for him.
-        landed = _landed(spot, archive, now) if spot is not None else None
-        if activity.ticked(now) or landed:
+        bags = landed.get(activity.what) if spot is not None else None
+        if activity.ticked(now) or bags:
             done += 1
         worth = spot.fast_profit if spot is not None else None
         if worth is not None:
@@ -1465,7 +1476,7 @@ def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: An
         if code and code not in waypoints:
             waypoints.append(code)
         behind.append({"step": activity.what, "need": 1,
-                       "have": 1 if (activity.ticked(now) or landed) else 0,
+                       "have": 1 if (activity.ticked(now) or bags) else 0,
                        "get": _plainly(worth) if worth is not None else "not priced",
                        "time": "a click", "item_id": None,
                        "how": " · ".join(p for p in (
@@ -1491,18 +1502,24 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
               lists: Mapping[str, Any] | None = None,
               spots: Mapping[str, Any] | None = None, graph: Any = None,
               archive: Any = None, reading: bool = False,
-              judged: Mapping[str, Any] | None = None) -> dict[str, Any]:
+              judged: Mapping[str, Any] | None = None,
+              landed: Mapping[str, bool | None] | None = None) -> dict[str, Any]:
     """Today, in two halves: what the game keeps a list of, and the spots he parks at - his own rows and their
     add row live in the Appointments box since block 40 (section 3; the picture's P3, "all in one place").
 
     Before his first login since a reset the game's lists of that reset are
     yesterday's (or last week's): their rows say the reset sentence instead of
     the ticks, by the one rule the phone uses (compass.resets, block 35,
-    section 4b), and ``reset`` carries each sentence once for the phone."""
+    section 4b), and ``reset`` carries each sentence once for the phone.
+
+    ``landed``: the bags' answers for the parked spots the screen worked out once (``landed_by_spot``); asked here
+    when not given."""
     from ..resets import account_judged
 
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     judged = judged if judged is not None else account_judged(account, archive, now)
+    if landed is None:
+        landed = landed_by_spot(mine, spots, archive, now)
     # "Saturday 13 September": the day without a leading zero, which Windows
     # and Linux spell differently, so it is trimmed rather than formatted.
     local = now.astimezone()
@@ -1551,16 +1568,16 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             # than there was this morning is the loot having landed.  When they
             # cannot say - one reading today, or none - he ticks it himself, and
             # his own tick always wins.
-            landed = _landed(spot, archive, now) if spot is not None else None
-            if not ticked and landed is not None:
-                row["state"] = LOOT_LANDED if landed else LOOT_NOT_YET
-                row["ok"] = landed
-                row["ticked"] = landed
-            elif not ticked and landed is None:
+            bags = landed.get(activity.what) if spot is not None else None
+            if not ticked and bags is not None:
+                row["state"] = LOOT_LANDED if bags else LOOT_NOT_YET
+                row["ok"] = bags
+                row["ticked"] = bags
+            elif not ticked and bags is None:
                 row["state"] = BAGS_CANNOT_SAY
             if ticked:
                 # His tick taken back: what the bags say, as for a row he never ticked.
-                untick = ((LOOT_LANDED if landed else LOOT_NOT_YET, bool(landed)) if landed is not None
+                untick = ((LOOT_LANDED if bags else LOOT_NOT_YET, bool(bags)) if bags is not None
                           else (BAGS_CANNOT_SAY, False))
                 row["pressed"] = {"state": untick[0], "ticked": untick[1]}
             else:
@@ -1741,7 +1758,10 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     # The reset rule once for the screen: the checklist's rows and the pins' ticks (block 35, section 4b).
     judged = account_judged(account, archive, now)
     actions = actions_for(store, plans, account, reading_seconds if reading else None)
-    looting = loot_your_spots(mine, spots, graph, now, archive)
+    # The bags' answer for every parked spot, once for the screen: the Do next line and Your list both read it
+    # (block 56, section 1).
+    landed = landed_by_spot(mine, spots, archive, now)
+    looting = loot_your_spots(mine, spots, graph, now, archive, landed=landed)
     if looting is not None:
         actions = actions + [looting]
         for number, action in enumerate(actions, start=1):
@@ -1790,7 +1810,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                                      account=account, lists=lists, watched=watched, judged=judged,
                                      reference_dir=reference_dir, names=names),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
-                               archive, reading, judged=judged),
+                               archive, reading, judged=judged, landed=landed),
     }
 
 

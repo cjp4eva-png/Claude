@@ -1665,12 +1665,29 @@ def landed_today(archive_dir: str | Path, item_ids: Iterable[int],
     ``None`` when there is nothing to compare: no snapshots, or only one, which
     is not the same as "no loot" and must never read as a no.
     """
-    wanted = {int(i) for i in item_ids if i is not None}
-    if not wanted:
-        return None
+    return landed_today_for(archive_dir, {"": item_ids}, now)[""]
+
+
+def landed_today_for(archive_dir: str | Path, wanted_by: Mapping[Any, Iterable[int]],
+                     now: _dt.datetime | None = None) -> dict[Any, bool | None]:
+    """``landed_today`` for many things at once - every parked spot of one Command Center build (block 56, section 1;
+    the block-55 check's Finding 8): the two reads it compares are found once and opened once for all of them, and
+    the answer for each is the one ``landed_today`` gave on its own.
+
+    The reads are found by their NAMES (<UTC day>/<HHMMSS>-<run>, ``snapshot_time``), never by opening the others: the
+    first read of his local day is the first whose own started_at falls on that day, and a read's name is the moment it
+    began to the second, its started_at a moment later - so only the newest read named before the day, the reads named
+    on it, and any read whose name says no time can be that read; every older read is skipped unopened.  Before this
+    every read since 10 Sep was opened until his day was reached - 4,181 of 4,322 reads, 22.2 s, twice per parked spot.
+    """
+    wanted = {key: {int(i) for i in ids if i is not None} for key, ids in wanted_by.items()}
+    said: dict[Any, bool | None] = {key: None for key in wanted}
+    every = {i for ids in wanted.values() for i in ids}
+    if not every:
+        return said
     files = _complete_files(Path(archive_dir) / "market" / "holdings")
     if len(files) < 2:
-        return None
+        return said
     day = (now or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone().date()
 
     def counts(path: Path) -> tuple[dict[int, int], _dt.date | None]:
@@ -1682,12 +1699,12 @@ def landed_today(archive_dir: str | Path, item_ids: Iterable[int],
                 item_id, count = int(row["item_id"]), int(row.get("count") or 0)
             except (KeyError, TypeError, ValueError):
                 continue
-            if item_id in wanted:
+            if item_id in every:
                 held[item_id] = held.get(item_id, 0) + count
         return held, (started.astimezone().date() if started else None)
 
     first: dict[int, int] | None = None
-    for path in files:
+    for path in _can_be_the_first_of(files, day):
         try:
             held, when = counts(path)
         except (OSError, ValueError):
@@ -1696,14 +1713,25 @@ def landed_today(archive_dir: str | Path, item_ids: Iterable[int],
             first = held
             break
     if first is None:
-        return None                      # nothing recorded yet today
+        return said                      # nothing recorded yet today
     try:
         latest, _ = counts(files[-1])
     except (OSError, ValueError):
-        return None
-    if latest is first:
-        return None
-    return any(latest.get(i, 0) > first.get(i, 0) for i in wanted)
+        return said
+    for key, ids in wanted.items():
+        if ids:
+            said[key] = any(latest.get(i, 0) > first.get(i, 0) for i in ids)
+    return said
+
+
+def _can_be_the_first_of(files: list[Path], day: _dt.date) -> list[Path]:
+    """The reads, oldest first, that can be the first of this local day - by their names alone: the newest read named
+    before the day (its started_at is taken a moment after its name), every read named on the day, and a read whose
+    name says no time (opened, as before).  A read named after the day began later still, so it is never that read."""
+    named = [snapshot_time(path) for path in files]
+    days = [when.astimezone().date() if when is not None else None for when in named]
+    before = max((n for n, on in enumerate(days) if on is not None and on < day), default=-1)
+    return [path for n, (path, on) in enumerate(zip(files, days)) if on is None or on == day or n == before]
 
 
 def read_failed_because(problem: Any) -> str:
