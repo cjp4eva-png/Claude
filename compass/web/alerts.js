@@ -460,8 +460,16 @@
     });
   }
 
+  // Only the newest answer is drawn (block 56, section 2: the Command Center's Finding 9, the same here): Settings asks
+  // again after every switch, threshold, sound and watch saved - every ask carries a number, and an answer to an older
+  // one is dropped, so a late answer never puts a switch back.
+  var settingsAsked = 0;
   function load() {
-    return api("/api/settings").then(function (d) { state.stamp = (d && d.stamp) || ""; state.data = d; renderSettings(d); });
+    var mine = ++settingsAsked;
+    return api("/api/settings").then(function (d) {
+      if (mine !== settingsAsked) return;                  // a newer ask was made since: its answer is the one drawn
+      state.stamp = (d && d.stamp) || ""; state.data = d; renderSettings(d);
+    });
   }
 
   function open() {

@@ -717,10 +717,16 @@
     });
   }
 
+  // Only the newest answer is drawn (block 56, section 2: the Command Center's Finding 9, the same here): every
+  // reload - after a tick, a pin, a way picked, a priority, a project added or removed, a tab - carries a number, and
+  // an answer to an older one is dropped, so a late answer never puts back what a newer press changed.
+  var asked = 0;
   function reload() {
+    var mine = ++asked;
     working(true);
     return api("/api/projects" + (state.open ? "?open=" + encodeURIComponent(state.open) : ""))
       .then(function (d) {
+        if (mine !== asked) return;                // a newer reload was asked since: its answer is the one drawn
         working(false);
         if (d.error) {
           $("proj-working").hidden = false;
@@ -736,6 +742,7 @@
         if (d.rebuilding) askAgainSoon();
       })
       .catch(function () {
+        if (mine !== asked) return;
         working(false);
         $("proj-working").hidden = false;
         $("proj-working").textContent = "The local server did not answer.  Is Compass still running?";

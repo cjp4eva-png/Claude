@@ -758,8 +758,15 @@
     }, 2000);
   }
 
+  // Only the newest answer is drawn (block 56, section 2; the block-55 check's Finding 9; his 414).  Every reload
+  // carries a number; an answer to an older one is dropped.  A park, then a deliberate second press 1.5 s later: the
+  // first reload's answer came back at 45.6 s, after the second's, and was drawn last - "parked · take it off" for a
+  // spot no longer on his list.
+  var asked = 0;
   function reload() {
+    var mine = ++asked;
     return api("/api/command").then(function (d) {
+      if (mine !== asked) return;                  // a newer reload was asked since: its answer is the one drawn
       // Rendered whether or not this screen is the one being shown; never
       // shown by arriving.  He may have moved on a minute ago.
       if (d.error) {
@@ -787,7 +794,7 @@
       }
       if (d.reading) askAgainSoon();
     }).catch(function () {
-      working(true, NO_ANSWER);
+      if (mine === asked) working(true, NO_ANSWER);
     });
   }
 

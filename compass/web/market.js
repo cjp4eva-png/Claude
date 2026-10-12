@@ -639,8 +639,14 @@
     state.timer = window.setTimeout(function () { state.timer = 0; load(); }, 2000);
   }
 
+  // Only the newest answer is drawn (block 56, section 2: the Command Center's Finding 9, the same here): the Market
+  // asks again after a watch added and a row removed - every ask carries a number, and an answer to an older one is
+  // dropped, so a late answer never puts back a row he took off.
+  var asked = 0;
   function load() {
+    var mine = ++asked;
     return fetch("/api/market").then(function (r) { return r.json(); }).then(function (j) {
+      if (mine !== asked) return;                  // a newer ask was made since: its answer is the one drawn
       if (!state.open) return;
       if (j.error) { $("market-intro").textContent = j.error; return; }
       render(j);
@@ -709,8 +715,12 @@
     window.compassMoney.coinsIn(fold);
   }
 
+  // The same for his watch list on the Item tab (block 56, section 2): asked again after a watch added or removed.
+  var listAsked = 0;
   function loadList() {
+    var mine = ++listAsked;
     return fetch("/api/watches", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+      if (mine !== listAsked) return;              // a newer ask was made since: its answer is the one drawn
       if (j.error) {
         // The data still loading: said in place, and asked again in a moment.
         var said = j.error === "loading" ? (j.stage || "") : j.error;

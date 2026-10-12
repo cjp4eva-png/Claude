@@ -426,10 +426,17 @@ window.compassMarks = (function () {
   }
   window.addEventListener("popstate", function (e) { if (e.state && e.state.id) { state.id = e.state.id; state.qty = null; clearChart(); loadItem(); } });
 
+  // Only the newest answer is drawn (block 56, section 2: the Command Center's Finding 9, the same here): the Item
+  // screen asks again after "hold back", after a trade recorded, on a quantity typed, on another item opened - every
+  // ask carries a number, and an answer to an older one is dropped, so a late answer never draws the item or the
+  // count he has left.
+  var itemAsked = 0;
   function loadItem() {
     if (!state.id) return;
+    var mine = ++itemAsked;
     var q = "/api/item/" + state.id + (state.qty !== null ? "?qty=" + state.qty : "");
     api(q).then(function (j) {
+      if (mine !== itemAsked) return;              // a newer ask was made since: its answer is the one drawn
       if (j.error === "loading") { showLoading(j.stage); setTimeout(loadItem, 1500); return; }
       if (j.error) { showLoading("could not open item " + state.id + ": " + j.error); return; }
       state.data = j; render(j);
@@ -1055,9 +1062,13 @@ window.compassMarks = (function () {
   function working(text) {
     $("g-working").hidden = false; $("g-answers").hidden = true; $("g-working").textContent = text;
   }
+  // The same for Get more (block 56, section 2): asked again after the recipe form's save and on a quantity typed.
+  var getMoreAsked = 0;
   function loadGetMore() {
     if (!state.id) return;
+    var mine = ++getMoreAsked;
     api("/api/item/" + state.id + "/getmore" + (state.getQty === null ? "" : "?qty=" + state.getQty)).then(function (g) {
+      if (mine !== getMoreAsked) return;           // a newer ask was made since: its answer is the one drawn
       if (g.error === "loading") { setTimeout(loadGetMore, 1200); return; }
       if (g.error) { working(g.error); return; }
       if (g.working) {
