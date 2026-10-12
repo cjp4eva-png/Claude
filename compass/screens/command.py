@@ -890,26 +890,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             if made is not None:
                 (ticked_rows if made["shape"] == TICKED_ROW else task_rows).append(made)
                 continue
-        event = events.get(pin.what, {})
-        timed_by = pin.what if event else ""
-        if not event:
-            # A pin made by a name the schedule now keeps apart under two (block 40, section 4): the first of them.
-            from ..sources.estreya import renamed
-
-            found = renamed(events, pin.what)
-            event, timed_by = (dict(found[1]), found[0]) if found is not None else ({}, "")
-        if not event and pin.kind in ("world boss", "map chest"):
-            # A boss or a chest of ArenaNet's list, pinned once with both halves
-            # (block 12, section 5b): the time from the schedule's entry for the
-            # same thing...
-            from ..schedule import for_api
-
-            slug = str(pin.key or "").partition(":")[2] or pin.key
-            pair = for_api(events, kind=pin.kind, key=slug,
-                           name=pin.what, metas=(lists or {}).get("metas"),
-                           names_by_id=(lists or {}).get("map_names"))
-            event = dict(pair[1]) if pair else {}
-            timed_by = pair[0] if pair else ""
+        event, timed_by = _the_schedule_s_entry(pin, events, lists)
         where, code = where_words(event)
         where = the_games_map_name(code, reference_dir, where)
         row = {"id": pin.id, "what": pin.what, "kind": pin.kind,
@@ -923,7 +904,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                 row["tick"] = f"{row['tick']} · {read}"
         clocked.append((_by_its_start(event, now, order), row))
     pinned = [row for _, row in sorted(clocked, key=lambda pair: pair[0])]
-    yours = [_listed_by_him(activity, seen, lists, judged) for activity in getattr(mine, "activities", ())
+    yours = [_listed_by_him(activity, seen, lists, judged, events) for activity in getattr(mine, "activities", ())
              if activity.kind != PARKING_KIND]
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
             "needed": needed, "pinned": pinned + task_rows + ticked_rows, "yours": yours,
@@ -945,10 +926,56 @@ def _held_by(account: Any) -> Any:
     return lambda item_id: int(getattr(holdings.get(item_id), "total", 0) or 0)
 
 
-def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any) -> dict[str, Any]:
+#: The kinds the schedule puts a clock on, a pin's and a listed row's alike (block 12, section 5b; block 56, section 3).
+CLOCKED_KINDS = ("world boss", "map chest")
+
+
+def _the_schedule_s_entry(thing: Any, events: Mapping[str, Mapping[str, Any]],
+                          lists: Any) -> tuple[dict[str, Any], str]:
+    """The schedule's entry a pin - or a boss or chest he listed (block 56, section 3) - is clocked by, and the entry's
+    name; ({}, "") where the schedule has none.  The entry of its own name; else, made by a name the schedule now keeps
+    apart under two, the first of them (block 40, section 4); else, for a boss or a chest of ArenaNet's list, the entry
+    ``schedule.for_api`` pairs with the same thing (block 12, section 5b)."""
+    event = dict(events.get(thing.what) or {})
+    timed_by = thing.what if event else ""
+    if not event:
+        from ..sources.estreya import renamed
+
+        found = renamed(events, thing.what)
+        event, timed_by = (dict(found[1]), found[0]) if found is not None else ({}, "")
+    if not event and thing.kind in CLOCKED_KINDS:
+        from ..schedule import for_api
+
+        slug = str(thing.key or "").partition(":")[2] or thing.key
+        pair = for_api(events, kind=thing.kind, key=slug,
+                       name=thing.what, metas=(lists or {}).get("metas"),
+                       names_by_id=(lists or {}).get("map_names"))
+        event = dict(pair[1]) if pair else {}
+        timed_by = pair[0] if pair else ""
+    return event, timed_by
+
+
+def _after_the_reset(event: Mapping[str, Any], now: _dt.datetime) -> str:
+    """"next at 20:05": the first run of the entry that starts at or after the next daily reset - a boss or chest he
+    has done today comes round for him only then (block 56, section 3; THE list item 202)."""
+    from ..overlay import next_start
+    from ..resets import next_daily_reset
+
+    start = next_start(event, next_daily_reset(now) - _dt.timedelta(microseconds=1))
+    return NO_TIME if start is None else f"next at {start.astimezone():%H:%M}"
+
+
+def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any,
+                   events: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """One thing he listed himself, as a row of the box (block 40, section 3; the picture's P3 rows 4 and 5): his
     words - an item he names with its icon - when it comes round, the tick (the game's words where the API sees it,
-    else his own chip), then its sentence."""
+    else his own chip), then its sentence.
+
+    When it comes round (block 56, section 3; THE list item 202): a boss or a map chest the schedule clocks - paired
+    as a pin of it is (``_the_schedule_s_entry``) - says the schedule's own clock while it is not done today, as the
+    pin does ("on now" / "next at 22:30, every 2 hours"), and once done today "next at" the first run after the next
+    daily reset; anything else, or a time he gave it himself, says "back at" the reset (or his time) as before.  The
+    box's order and the overlay's "Next" do not move: they are his pins and his plans' rows (``rows_in_order``)."""
     from .. import tasks
 
     now = seen.now
@@ -968,10 +995,16 @@ def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any) -> dict[st
         else:
             name = tasks.in_his_words(activity.what, seen.items, _held_by(seen.account))
             pieces = [tasks.text(tasks.OWN_WORDS)]
+    when, timed_by = tasks.back_when(activity.cadence, now, activity.at), ""
+    if activity.kind in CLOCKED_KINDS and not activity.at:
+        event, entry = _the_schedule_s_entry(activity, events or {}, lists)
+        clock = (_after_the_reset(event, now) if tick["ticked"] else _the_entry_s_clock(event, now)) if event else NO_TIME
+        if clock != NO_TIME:
+            when, timed_by = clock, entry
     return {"id": activity.id, "what": activity.what, "name": name, "kind": activity.kind, "key": activity.key,
             "cadence": activity.cadence, "shape": tasks.TICK,
-            "when": tasks.back_when(activity.cadence, now, activity.at), "tick": tick, "pieces": pieces,
-            "said": f"{tick['text']} {tasks.plain(pieces)}".strip(), "where": "", "waypoint": "", "schedule": ""}
+            "when": when, "tick": tick, "pieces": pieces,
+            "said": f"{tick['text']} {tasks.plain(pieces)}".strip(), "where": "", "waypoint": "", "schedule": timed_by}
 
 
 def rows_in_order(box: Mapping[str, Any]) -> list[dict[str, Any]]:
