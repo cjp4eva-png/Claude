@@ -48,11 +48,21 @@
   // "nothing happens".  Now, the moment he presses: the button shows what the press will make it (opts.now), it takes
   // no second press until the post has answered, the post's own answer sets it (opts.answered), and an answer with an
   // "error" puts it back as it was (opts.back) with the error beside it in muted words; then the whole screen reloads
-  // as before.  Every button here that posts goes through this one function.
+  // as before.  Every button here that posts goes through this one function.  And a press of the same thing within a
+  // second of the last one is no press - whether its button is the one pressed or the one the reload drew - so two
+  // presses within a second are one: a post on this PC answers in about ten milliseconds, inside a double click.
   var NO_ANSWER = "The local server did not answer.  Is Compass still running?";
+  var ONE_PRESS_MS = 1000;
+  var lastPressed = {};
   function press(button, path, body, opts) {
     opts = opts || {};
     if (!button || button.disabled) return null;
+    // The same thing: the address and what it names, whichever way the press would turn it (done, on).
+    var named = {};
+    Object.keys(body || {}).forEach(function (k) { if (k !== "done" && k !== "on") named[k] = body[k]; });
+    var thing = path + " " + JSON.stringify(named);
+    if (Date.now() - (lastPressed[thing] || 0) < ONE_PRESS_MS) return null;
+    lastPressed[thing] = Date.now();
     var was = { text: button.textContent, cls: button.className, title: button.title };
     var said = button.nextSibling;
     if (said && said.classList && said.classList.contains("pressfault")) said.remove();
@@ -64,6 +74,7 @@
       button.title = was.title;
       if (opts.back) opts.back();
       button.disabled = false;
+      delete lastPressed[thing];                   // a press that changed nothing may be made again at once
       button.insertAdjacentElement("afterend", el("span", "muted pressfault", " " + words));
     }
     return post(path, body).then(function (answer) {

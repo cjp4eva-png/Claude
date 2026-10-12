@@ -84,6 +84,20 @@ class ThePageTests(unittest.TestCase):
         self.assertIn('"muted pressfault"', body)
         self.assertIn("return reload();", body)
 
+    def test_two_presses_of_the_same_thing_within_a_second_are_one(self) -> None:
+        # The post answers in about ten milliseconds on DEDICATED-PC: a second press 40 ms after the first came after
+        # the answer and took the spot off again (the served window, block 55's truth); the reload draws new buttons.
+        self.assertIn("var ONE_PRESS_MS = 1000;", self.js)
+        body = self.js[self.js.index("function press("):self.js.index("function takeOff(")]
+        self.assertIn("if (Date.now() - (lastPressed[thing] || 0) < ONE_PRESS_MS) return null;", body)
+        self.assertLess(body.index("lastPressed[thing] = Date.now();"), body.index("post(path, body)"))
+        self.assertIn('if (k !== "done" && k !== "on")', body, "a tick and its untick are the same thing")
+        self.assertIn("delete lastPressed[thing];", body, "an error lets him press again at once")
+        js = page("map.js")
+        self.assertIn("var waypointsPressed = {};", js)
+        self.assertIn("if (Date.now() - (waypointsPressed[d.unlocked.map_id] || 0) < 1000) { box.checked = !on; return; }",
+                      js)
+
     def test_the_park_button_shows_what_it_will_be(self) -> None:
         body = self.js[self.js.index('var park = cell("park");'):self.js.index("table.appendChild(r);")]
         self.assertIn("press(parkButton, \"/api/command/park\"", body)

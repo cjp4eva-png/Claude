@@ -1385,6 +1385,9 @@
     line.title = way.title || "";
   }
 
+  // When each map's "every waypoint here is yours" box was last pressed (block 55, section 3).
+  var waypointsPressed = {};
+
   function lines(d) {
     var where = document.getElementById("cc-map-lines");
     if (!where) return;
@@ -1404,9 +1407,12 @@
       box.checked = !!d.unlocked.on;
       box.addEventListener("change", function () {
         // The box shows the press at once, as a box does; it takes no second press until the post has answered,
-        // the answer's own "on" sets it, and an answer with an "error" puts it back with the error beside it in
-        // muted words (block 55, section 3: every button like "park here").
+        // nor one within a second of the last press of this map's box (the redrawn box too), the answer's own "on"
+        // sets it, and an answer with an "error" puts it back with the error beside it in muted words (block 55,
+        // section 3: every button like "park here").
         var on = box.checked;
+        if (Date.now() - (waypointsPressed[d.unlocked.map_id] || 0) < 1000) { box.checked = !on; return; }
+        waypointsPressed[d.unlocked.map_id] = Date.now();
         var said = mark.querySelector(".pressfault");
         if (said) said.remove();
         box.disabled = true;
@@ -1414,13 +1420,14 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ map_id: d.unlocked.map_id, on: box.checked }),
         }).then(function (r) { return r.json(); }).then(function (answer) {
-          box.disabled = false;
           if (!answer || answer.error) {
+            box.disabled = false;
             box.checked = !on;
             if (answer && answer.error) mark.appendChild(node("span", "muted pressfault", " " + answer.error));
             return;
           }
           box.checked = !!answer.on;
+          box.disabled = false;
           panel();
         }).catch(function () { box.disabled = false; box.checked = !on; panel(); });
       });
