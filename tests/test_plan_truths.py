@@ -61,6 +61,12 @@ ALREADY_BUILT = None
 #: item pages, the graph - to read one table out of it.
 _BUILT_IN_THIS_RUN = None
 
+#: Why there is no plan to check, when there is none - the skip's words (block 56, section 6; the block-55 check's
+#: Finding 11: with his projects list empty since 11 Oct the skip still said the data was not on this machine).
+NOT_ON_THIS_MACHINE = "the real reference data and account snapshot are not on this machine"
+NO_PROJECTS = "his projects list is empty, so no plan to check"
+WHY_NONE = NOT_ON_THIS_MACHINE
+
 
 def the_real_plans():
     """The three acceptance plans and the world they were built from.
@@ -83,14 +89,19 @@ def the_real_plans():
 
 
 def _build_the_real_plans():
+    global WHY_NONE
     from compass.cli import _project_world
 
+    WHY_NONE = NOT_ON_THIS_MACHINE
     try:
         with a_store_of_our_own() as config,                 outside_the_test_folder("the plan truths are built from his own reference data "
                                         "and archive - that is what they are for - and everything "
                                         "they write goes to a temporary folder"):
             world = _project_world(argparse.Namespace(config=config))
             if world.graph.account is None or not world.graph.reference.items:
+                return None, None, None
+            if not world.store.projects:
+                WHY_NONE = NO_PROJECTS
                 return None, None, None
             plans, reservations = world.plans()
             # ...and what the plans' currency routes turned out to be, for the
@@ -141,7 +152,7 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.plans, cls.reservations, cls.world = the_real_plans()
         if cls.plans is None:
-            raise unittest.SkipTest("the real reference data and account snapshot are not on this machine")
+            raise unittest.SkipTest(WHY_NONE)
         # The same account the plans were built from, never a second read of it.
         cls.account = cls.world.graph.account
 

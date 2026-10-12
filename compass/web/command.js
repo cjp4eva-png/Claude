@@ -711,6 +711,25 @@
       widest = Math.max(widest, Math.ceil(one.scrollWidth));
     });
     screen.style.setProperty("--cc-state", widest + "px");
+    fitTheParkColumn();
+  }
+
+  // The Parking spots list's park column as wide as "parked · take it off" on one line at the page's own lettering
+  // (block 56, section 6; the block-55 report's Finding 2: its 130 px wrapped it to two lines, 56 px high): measured,
+  // never a guess - the words in a hidden button of the parked look, drawn in a park cell - and set as --s-park on the
+  // list, so the heading and every row share it.
+  function fitTheParkColumn() {
+    var table = document.querySelector("#cc-parking .spots");
+    var p = ((state.data || {}).checklist || {}).parking;
+    var cell = table && table.querySelector(".srow:not(.head) .s-park");
+    if (!cell || !p || !table.offsetWidth) return;
+    var probe = el("button", "btn small on", (p.actions || {}).parked || "");
+    probe.style.position = "absolute";
+    probe.style.visibility = "hidden";
+    cell.appendChild(probe);
+    var wide = Math.ceil(probe.getBoundingClientRect().width);
+    probe.remove();
+    if (wide > 0) table.style.setProperty("--s-park", wide + "px");
   }
 
   // ---------------------------------------------------------- the screen --

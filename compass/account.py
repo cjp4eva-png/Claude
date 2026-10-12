@@ -1227,8 +1227,11 @@ class AccountState:
     def for_this_pc(cls, settings: Any, *, now: _dt.datetime | None = None) -> "AccountState":
         """The account every plan of this PC stands on: the newest reads it can see, its own or the archive's (block
         53, section 3), and the units on their way to the bank or storage that the drops record says were not used
-        (block 55, section 1).  The ONE loader of the windows on both PCs, the door, the health window and the check:
-        the rule lives here and every reader of the plans gets it."""
+        (block 55, section 1).  The ONE loader of the plans' account: the windows on both PCs and the door (build_graph;
+        a new read landing and the Refresh, server.py), the account command, the golden questions and the check - and
+        the puller's plan items and the currency-route search, whose graphs build_graph makes.  The rule lives here and
+        every reader of the plans gets it.  The health window is not one of them (block 56, section 6): its Vault clause
+        keeps ``load`` without the drops record (e492afd) - held units never touch the Vault rows it reads."""
         from .droprecord import record_path
         from .own_reads import own_account_root
 

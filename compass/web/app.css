@@ -146,7 +146,9 @@ tr.fold button{background:none;border:1px solid var(--line);border-radius:3px;co
 .filters button{background:var(--surface-2);border:1px solid var(--line);border-radius:3px;padding:3px 9px;color:var(--muted);cursor:pointer}
 .filters button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-text)}
 .btn{background:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:5px 12px;color:var(--accent-text);cursor:pointer;font-weight:600}
-.btn.quiet{background:none;color:var(--accent)}
+/* .btn.on - a parked spot's "parked · take it off" - wears the quiet look, so a parked spot reads as already done
+   (block 56, section 6; the block-55 report's Finding 2: it drew as the blue "park here"). */
+.btn.quiet,.btn.on{background:none;color:var(--accent)}
 .footnote{font-size:12px;color:var(--muted);margin-top:10px}
 .notes{font-size:12px;color:var(--muted);margin-top:8px}
 
@@ -581,7 +583,10 @@ dialog .err{color:var(--down);font-size:12px}
 .srow .s-often{flex:0 0 170px;min-width:0;color:var(--muted)}
 .srow .s-worth{flex:0 0 110px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
 .srow .s-feeds{flex:0 0 200px;color:var(--muted)}
-.srow .s-park{flex:0 0 130px;text-align:right}
+/* The park column as wide as "parked · take it off" on one line at the page's lettering: --s-park is MEASURED by
+   command.js (fitTheParkColumn), never a guess; 130px wrapped it to two lines, 56px high (block 56, section 6). */
+.srow .s-park{flex:0 0 var(--s-park,max-content);text-align:right}
+.srow .s-park .btn{white-space:nowrap}
 
 /* The Drops tab: the feed, newest first.  Same row grammar as every other list
    on the app, with the item's icon bordered in its rarity colour and a
