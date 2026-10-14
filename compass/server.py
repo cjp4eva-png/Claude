@@ -2169,7 +2169,9 @@ class AppState:
                                           "disk" + ("" if self.viewer else ", written now for the next start") + ")"
                                           if one_by_one else ""),
                   lambda: self.project_index(EarnedTable.load(self.settings.storage.state_directory))),
-                 ("the one lookup", lambda: self.everywhere(graph)), ("today's drops seen", self.seen_today))
+                 ("the one lookup", lambda: self.everywhere(graph)),
+                 # What each parking spot alone gives, from the one lookup (block 57, section 4).
+                 ("the parking spots' own items", self.spots_own), ("today's drops seen", self.seen_today))
         said = []
         for name, work in parts:
             started = time.monotonic()
@@ -2222,6 +2224,9 @@ class AppState:
                                          # section 1): it reads the reference store, so it goes
                                          # when the store is read again.
                                          "_everywhere",
+                                         # The items each parking spot alone gives (block 57, section 4): measured
+                                         # by the one lookup, so it goes with it.
+                                         "_spots_own",
                                          # The gem store's states and the tab's payload (block 13).
                                          "_store_view", "_store_payload",
                                          # The crafting and Mystic Forge recipes the Drops tab
@@ -4723,6 +4728,30 @@ class AppState:
                 self._spots = found
         return found
 
+    def spots_own(self) -> dict[str, tuple[int, ...]]:
+        """The items each parking spot gives that nothing else in the game's data gives (block 57, section 4; his
+        425): the bags answer for a parked spot only by those - every way on record of getting each item asked of the
+        one lookup (``Everywhere.every_way``: the wiki's item-keyed facts, gw2.app's item pages, the recipes, the
+        vendors, the achievements, the trading post, Get more's drop and salvage research), the spot itself set aside.
+        Worked out once per one lookup (``everywhere``: once per read of the reference) and kept; the warm-up asks it
+        first.  Nothing measured - an error - is no spot answered for by the bags: his own tick on every one."""
+        try:
+            graph, _ = self.snapshot()
+            everywhere = self.everywhere(graph)
+            spots = self.spots()
+            with self.lock:
+                kept = getattr(self, "_spots_own", None)
+            if kept is not None and kept[0] is everywhere and kept[1] is spots:
+                return kept[2]
+            made = command_screen.own_items_by_spot(
+                spots, lambda item_id, name: everywhere.every_way(item_id=item_id, name=name))
+        except Exception as exc:                     # noqa: BLE001 - the bags then answer for no spot
+            self.log.warning("the parking spots' own items were not worked out: %s", exc)
+            return {}
+        with self.lock:
+            self._spots_own = (everywhere, spots, made)
+        return made
+
     def event_facts(self) -> dict[str, Any]:
         """How each event starts, read once and kept with the resident data."""
         with self.lock:
@@ -4784,9 +4813,13 @@ class AppState:
         if graph.account is not None:
             # The recorder's own word for a skipped read: no key, nothing read.
             graph.account.not_read_for_want_of_a_key = self.account_skipped_for_want_of_a_key()
+        mine = self.mine()
+        # The items each PARKED spot alone gives, which the bags answer by (block 57, section 4) - measured only
+        # when a spot is parked: an empty list asks nothing of the one lookup.
+        own = self.spots_own() if any(a.kind == command_screen.PARKING_KIND for a in mine.activities) else {}
         return command_screen.build(built["store"], built["plans"], account=graph.account,
                                     quiet=quiet, watched=self.watched_in_the_store()["says"]["lines"],
-                                    mine=self.mine(), names=graph.reference.items,
+                                    mine=mine, names=graph.reference.items, own=own,
                                     events=self.events(), spots=self.spots(), graph=graph,
                                     archive=self.settings.storage.directory,
                                     prices_from=self.prices_behind_the_plans(graph, built["plans"]),

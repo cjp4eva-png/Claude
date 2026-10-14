@@ -1357,6 +1357,41 @@ class Everywhere:
         self._asked[key] = said
         return said
 
+    def every_way(self, *, item_id: int | None = None, name: str = "") -> tuple[Way, ...]:
+        """``ways`` - the wiki's item-keyed facts, gw2.app's item pages, the recipes, the vendors, the achievements, the
+        places, the currencies - and what Get more reads besides (``Graph.cost``): the trading post where the item is
+        sold there, the drop research's containers (its "open" ways) and the salvage research's sources (its "salvage"
+        ways), a thing never its own source.  Whether anything but a parking spot gives an item asks this (block 57,
+        section 4; his 425)."""
+        found = list(self.ways(item_id=item_id, name=name))
+        graph = self.graph
+        if not item_id or graph is None:
+            return tuple(found)
+        item_id = int(item_id)
+        item = graph.reference.items.get(item_id)
+        try:
+            if item is not None and graph.tradable(item)[0]:
+                found.append(Way(kind=BUY, words="the trading post", source="the trading post", item_id=item_id))
+        except Exception:                                # noqa: BLE001 - a market that cannot judge sells nothing here
+            pass
+        drops = getattr(graph, "drops", None)
+        for dist, _expected in (drops.containers_for(item_id) if drops is not None else ()):
+            if dist.container_id == item_id:
+                continue
+            opened = graph.reference.items.get(dist.container_id)
+            said = str(getattr(opened, "name", "") or dist.container_id)
+            found.append(Way(kind=OPEN, words=f"open {said}", source="the drop research", place=said,
+                             item_id=item_id, source_id=dist.container_id))
+        salvage = getattr(graph, "salvage", None)
+        for source_id, _dist, _expected in (salvage.sources_for(item_id) if salvage is not None else ()):
+            if source_id == item_id:
+                continue
+            salvaged = graph.reference.items.get(source_id)
+            said = str(getattr(salvaged, "name", "") or source_id)
+            found.append(Way(kind=SALVAGE, words=f"salvage {said}", source="the salvage research", place=said,
+                             item_id=item_id, source_id=source_id))
+        return tuple(found)
+
     # -- one source at a time ------------------------------------------------
 
     def named(self, ingredients: "tuple[Ingredient, ...]") -> "tuple[Ingredient, ...]":

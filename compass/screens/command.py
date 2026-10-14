@@ -1424,15 +1424,57 @@ def _feeds(spot: Any, plans: Mapping[str, Plan], store: ProjectStore) -> str:
     return " · ".join(wanted)
 
 
+def _plain_place(place: Any) -> str:
+    """A place as a way names it, without the wiki's "#gather1" sub-object, its spaces and case set aside."""
+    return " ".join(str(place or "").split("#", 1)[0].split()).lower()
+
+
+def is_the_spot(place: Any, spot: Any) -> bool:
+    """Whether a way's place is the parking spot itself: its wiki page, its own name, or a name Fast Farming gives it."""
+    said = _plain_place(place)
+    names = (getattr(spot, "page", ""), getattr(spot, "what", ""), *(getattr(spot, "also_called", ()) or ()))
+    return bool(said) and said in {_plain_place(n) for n in names if n}
+
+
+def own_items(spot: Any, ways_of: Any) -> tuple[int, ...]:
+    """The items a parking spot gives that nothing else in the game's data gives (block 57, section 4; his 425): those
+    whose every way on record - ``ways_of(item_id, name)``, the one lookup's ``every_way`` (the wiki's item-keyed
+    facts, gw2.app's item pages, the recipes, the vendors, the achievements, the trading post, the drop and salvage
+    research) - is the spot itself (``is_the_spot``).  Large Chest of Vigilance has none: each of its 15 items comes from
+    elsewhere too (Cotton Scrap, Iron Ingot, unidentified gear...), and they rose on any day he played."""
+    found = []
+    for give in getattr(spot, "gives", ()) or ():
+        item_id = give.get("item_id")
+        if item_id is None:
+            continue
+        others = [way for way in ways_of(int(item_id), str(give.get("item") or ""))
+                  if not is_the_spot(getattr(way, "place", ""), spot)]
+        if not others:
+            found.append(int(item_id))
+    return tuple(found)
+
+
+def own_items_by_spot(spots: Mapping[str, Any] | None, ways_of: Any) -> dict[str, tuple[int, ...]]:
+    """``own_items`` for every parking spot, by its name (``AppState.spots_own``)."""
+    return {what: own_items(spot, ways_of) for what, spot in (spots or {}).items()}
+
+
 def landed_by_spot(mine: Any, spots: Mapping[str, Any] | None, archive: Any,
-                   now: _dt.datetime | None = None) -> dict[str, bool | None]:
+                   now: _dt.datetime | None = None,
+                   own: Mapping[str, Sequence[int]] | None = None) -> dict[str, bool | None]:
     """Whether what each parked spot gives has reached his bags since the day began, by the spot's name - worked out
     ONCE per screen build for every parked spot together (block 56, section 1): the Do next line and Your list read
-    the same answer, where each used to ask it for itself, twice per spot, 22 s a time.  A spot not here: cannot say."""
+    the same answer, where each used to ask it for itself, twice per spot, 22 s a time.  A spot not here: cannot say.
+
+    ``own``: the items each spot alone gives (``own_items_by_spot``, the window's ``AppState.spots_own``) - the bags
+    answer for a spot only by those, and a spot with none is not asked: its chip is his own tick (block 57, section 4;
+    his 425).  None: every item the spot gives, as before (a caller that has no sources to measure with)."""
     if archive is None:
         return {}
-    wanted = {activity.what: [g.get("item_id") for g in spot.gives if g.get("item_id") is not None]
+    wanted = {activity.what: ([g.get("item_id") for g in spot.gives if g.get("item_id") is not None] if own is None
+                              else list(own.get(activity.what) or ()))
               for activity, spot in parked_spots(mine, spots) if spot is not None}
+    wanted = {what: ids for what, ids in wanted.items() if ids}
     if not wanted:
         return {}
     from ..account import landed_today_for
@@ -1802,7 +1844,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
           quiet: dict[str, Any] | None = None,
           watched: Sequence[Mapping[str, Any]] | None = None,
           now: _dt.datetime | None = None, reference_dir: str | Path | None = None,
-          box_plans: Mapping[str, Plan] | None = None) -> dict[str, Any]:
+          box_plans: Mapping[str, Plan] | None = None,
+          own: Mapping[str, Sequence[int]] | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it.
 
     With ``reading`` set the plans are not built yet.  The three panels that do
@@ -1814,6 +1857,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     ``box_plans``: the plans the Appointments box is drawn from while the plans are worked out again - the last
     ones worked out (``AppState.plans_for_the_box``) - so its rows never empty and the overlay's "Next", its first
     row, never flips; its "Plans being read" words only when there are none yet (block 41, section 1b).
+
+    ``own``: the items each parking spot alone gives (``landed_by_spot``; block 57, section 4).
     """
     from ..resets import account_judged
 
@@ -1824,7 +1869,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     actions = actions_for(store, plans, account, reading_seconds if reading else None)
     # The bags' answer for every parked spot, once for the screen: the Do next line and Your list both read it
     # (block 56, section 1).
-    landed = landed_by_spot(mine, spots, archive, now)
+    landed = landed_by_spot(mine, spots, archive, now, own)
     looting = loot_your_spots(mine, spots, graph, now, archive, landed=landed)
     if looting is not None:
         actions = actions + [looting]
