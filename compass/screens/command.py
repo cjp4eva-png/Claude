@@ -894,7 +894,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
         where, code = where_words(event)
         where = the_games_map_name(code, reference_dir, where)
         row = {"id": pin.id, "what": pin.what, "kind": pin.kind,
-               "when": _the_entry_s_clock(event, now) if event else _no_time_for(pin, lists),
+               "when": _the_pin_s_when(pin, event, now, lists),
                "where": where, "waypoint": code, "schedule": timed_by}
         # ...and the game's own tick for it, read the way the checklist reads it.
         if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):
@@ -955,6 +955,14 @@ def _the_schedule_s_entry(thing: Any, events: Mapping[str, Mapping[str, Any]],
     return event, timed_by
 
 
+def _the_pin_s_when(thing: Any, event: Mapping[str, Any] | None, now: _dt.datetime, lists: Any) -> str:
+    """A pinned boss's or chest's "when" - and, through this one function, a boss or chest he listed that is not done
+    today (block 57, section 1; his 421): the schedule entry's own clock (``_the_entry_s_clock``: "on now" / "next at
+    22:30, every 2 hours"), or, where the schedule has no entry, the words for no clock (``_no_time_for``: "The Road to
+    Heitor · no timer: players start it")."""
+    return _the_entry_s_clock(event, now) if event else _no_time_for(thing, lists)
+
+
 def _after_the_reset(event: Mapping[str, Any], now: _dt.datetime) -> str:
     """"next at 20:05": the first run of the entry that starts at or after the next daily reset - a boss or chest he
     has done today comes round for him only then (block 56, section 3; THE list item 202)."""
@@ -971,11 +979,14 @@ def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any,
     words - an item he names with its icon - when it comes round, the tick (the game's words where the API sees it,
     else his own chip), then its sentence.
 
-    When it comes round (block 56, section 3; THE list item 202): a boss or a map chest the schedule clocks - paired
-    as a pin of it is (``_the_schedule_s_entry``) - says the schedule's own clock while it is not done today, as the
-    pin does ("on now" / "next at 22:30, every 2 hours"), and once done today "next at" the first run after the next
-    daily reset; anything else, or a time he gave it himself, says "back at" the reset (or his time) as before.  The
-    box's order and the overlay's "Next" do not move: they are his pins and his plans' rows (``rows_in_order``)."""
+    When it comes round (block 56, section 3; THE list item 202): a boss or a map chest - paired with the schedule as
+    a pin of it is (``_the_schedule_s_entry``) - says, while it is not done today, the very words a pin of it says
+    (``_the_pin_s_when``: the schedule's own clock, "on now" / "next at 22:30, every 2 hours", or where the schedule has
+    no clock for it the pin's words for that, "The Road to Heitor · no timer: players start it" - block 57, section 1;
+    his 421), and once done today "next at" the first run after the next daily reset, or "back at" the reset where the
+    schedule has no clock; anything else, or a time he gave it himself, says "back at" the reset (or his time) as
+    before.  The box's order and the overlay's "Next" do not move: they are his pins and his plans' rows
+    (``rows_in_order``)."""
     from .. import tasks
 
     now = seen.now
@@ -998,9 +1009,12 @@ def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any,
     when, timed_by = tasks.back_when(activity.cadence, now, activity.at), ""
     if activity.kind in CLOCKED_KINDS and not activity.at:
         event, entry = _the_schedule_s_entry(activity, events or {}, lists)
-        clock = (_after_the_reset(event, now) if tick["ticked"] else _the_entry_s_clock(event, now)) if event else NO_TIME
-        if clock != NO_TIME:
-            when, timed_by = clock, entry
+        if not tick["ticked"]:
+            when, timed_by = _the_pin_s_when(activity, event, now, lists), entry
+        else:
+            clock = _after_the_reset(event, now) if event else NO_TIME
+            if clock != NO_TIME:
+                when, timed_by = clock, entry
     return {"id": activity.id, "what": activity.what, "name": name, "kind": activity.kind, "key": activity.key,
             "cadence": activity.cadence, "shape": tasks.TICK,
             "when": when, "tick": tick, "pieces": pieces,

@@ -4,7 +4,8 @@ His three Hero's Choice Chests (Skywatch Archipelago, Inner Nayos, Amnytas), lis
 chest" on 11 Oct, all said "back at 20:00" - the next daily reset - at 00:05 on 12 Oct, done today or not, while the
 same chest pinned takes the schedule's clock.  Now a listed boss or chest the schedule clocks - paired as a pin of it is
 - says the schedule's own clock while it is not done today ("on now" / "next at HH:MM, every N hours"), and once done
-today "next at" the first run after the next daily reset; a listed row the schedule does not know keeps "back at".
+today "next at" the first run after the next daily reset; a listed row the schedule does not know says the words a pin
+of it says while not done today (block 57, section 1), "back at" once done.
 """
 
 from __future__ import annotations
@@ -94,14 +95,19 @@ class ListedChestTests(unittest.TestCase):
         self.assertEqual(f"next at {clock(_dt.datetime(2026, 10, 13, 0, 0, tzinfo=UTC))}",
                          rows["Amnytas: Hero's Choice Chest"]["when"])
 
-    def test_a_listed_row_the_schedule_does_not_know_keeps_back_at(self) -> None:
+    def test_a_listed_row_the_schedule_does_not_know_says_the_pins_words(self) -> None:
+        # Block 57, section 1 (his 421): a boss or chest the schedule has no clock for says, while not done today, the
+        # words a pin of it says - here "no time on record", the wiki naming no meta for it either; what is not a boss
+        # or a chest keeps "back at".
         self.mine.add("Nowhere: Hero's Choice Chest", kind="map chest", cadence="daily", key="mapchest:nowhere_chest")
         self.mine.add("water the plants")
         rows = self.rows()
         reset = clock(_dt.datetime(2026, 10, 13, 0, 0, tzinfo=UTC))
-        self.assertEqual(f"back at {reset}", rows["Nowhere: Hero's Choice Chest"]["when"])
+        self.assertEqual("no time on record", rows["Nowhere: Hero's Choice Chest"]["when"])
         self.assertEqual("", rows["Nowhere: Hero's Choice Chest"]["schedule"])
         self.assertEqual(f"back at {reset}", rows["water the plants"]["when"])
+        self.assertEqual(f"back at {reset}", self.rows(done={"Nowhere: Hero's Choice Chest"})[
+            "Nowhere: Hero's Choice Chest"]["when"], "done today: back at the reset, as before")
 
     def test_a_time_he_gave_it_stays_his(self) -> None:
         self.mine.add("Amnytas again", kind="map chest", cadence="daily", at="14:00",
