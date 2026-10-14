@@ -815,7 +815,11 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
 
     A pinned world boss or map chest carries both halves: the time from the
     schedule's entry for the same thing, and the game's own tick for today -
-    ``judged`` (compass.resets) says when that tick is still yesterday's.
+    ``judged`` (compass.resets) says when that tick is still yesterday's.  Done
+    today, its time is the first run after the next daily reset, as a listed
+    one's (``_the_when``, block 57, section 2); its place in the box stays the
+    schedule's clock, and it carries "done", which the overlay's "Next" passes
+    over (``compass.overlay.box_appointment``).
 
     A place is named the game's own way - the map of the row's waypoint in the
     map data under ``reference_dir`` ("Lowland Shore", not the schedule's "Mount
@@ -829,7 +833,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     """
     from ..maps.places import the_games_map_name
     from ..command import WAYPOINTS_KIND
-    from ..tasks import KIND as TASK, TICK as TICKED_ROW, Seen, pinned_row
+    from ..tasks import KIND as TASK, TICK as TICKED_ROW, Seen, back_when, pinned_row
 
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     events = events or {}
@@ -902,6 +906,9 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             read = list_read_words(account, _AREA_OF_KIND.get(str(pin.key or "").partition(":")[0], ""))
             if read:
                 row["tick"] = f"{row['tick']} · {read}"
+            # Done today: its next run after the reset - the listed rows' words once done (block 57, section 2; his
+            # 422): "on now" sent him to a chest he had already taken.  The order below keeps the schedule's clock.
+            row["when"] = _the_when(pin, event, bool(row["done"]), now, lists, back_when("daily", now))
         clocked.append((_by_its_start(event, now, order), row))
     pinned = [row for _, row in sorted(clocked, key=lambda pair: pair[0])]
     yours = [_listed_by_him(activity, seen, lists, judged, events) for activity in getattr(mine, "activities", ())
@@ -963,6 +970,18 @@ def _the_pin_s_when(thing: Any, event: Mapping[str, Any] | None, now: _dt.dateti
     return _the_entry_s_clock(event, now) if event else _no_time_for(thing, lists)
 
 
+def _the_when(thing: Any, event: Mapping[str, Any] | None, done: bool, now: _dt.datetime, lists: Any,
+              back: str) -> str:
+    """When a boss or chest comes round for him, pinned or listed alike (block 57, sections 1 and 2; his 421 and 422):
+    while not done today the pin's words (``_the_pin_s_when``); once done today "next at" the first run of its schedule
+    entry after the next daily reset (``_after_the_reset``), or ``back`` - "back at" the reset - where the schedule has
+    no clock for it."""
+    if not done:
+        return _the_pin_s_when(thing, event, now, lists)
+    clock = _after_the_reset(event, now) if event else NO_TIME
+    return back if clock == NO_TIME else clock
+
+
 def _after_the_reset(event: Mapping[str, Any], now: _dt.datetime) -> str:
     """"next at 20:05": the first run of the entry that starts at or after the next daily reset - a boss or chest he
     has done today comes round for him only then (block 56, section 3; THE list item 202)."""
@@ -1009,12 +1028,8 @@ def _listed_by_him(activity: Any, seen: Any, lists: Any, judged: Any,
     when, timed_by = tasks.back_when(activity.cadence, now, activity.at), ""
     if activity.kind in CLOCKED_KINDS and not activity.at:
         event, entry = _the_schedule_s_entry(activity, events or {}, lists)
-        if not tick["ticked"]:
-            when, timed_by = _the_pin_s_when(activity, event, now, lists), entry
-        else:
-            clock = _after_the_reset(event, now) if event else NO_TIME
-            if clock != NO_TIME:
-                when, timed_by = clock, entry
+        when = _the_when(activity, event, bool(tick["ticked"]), now, lists, when)
+        timed_by = entry if event else ""
     return {"id": activity.id, "what": activity.what, "name": name, "kind": activity.kind, "key": activity.key,
             "cadence": activity.cadence, "shape": tasks.TICK,
             "when": when, "tick": tick, "pieces": pieces,

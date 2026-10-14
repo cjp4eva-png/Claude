@@ -345,12 +345,16 @@ def box_appointment(rows: Iterable[Mapping[str, Any]], events: Mapping[str, Mapp
     own name - or the meta a daily chest pays, by the wiki's name ("The Defense of Amnytas" for the schedule's
     "Defense of Amnytas"), which the product's own matcher pairs (``compass.schedule.for_meta``: "The " and the
     punctuation set aside).  A row the schedule has no clock for (a meta players start, a pin with no time on
-    record) is passed over; so is a festival, as everywhere in the overlay.
+    record) is passed over; so is a festival, as everywhere in the overlay; so is a pin the game says he has done
+    today ("done", block 57, section 2; his 422: a pinned chest done today pointed him at a run that gives him
+    nothing) - the next row is "Next".  The box's order itself is not touched.
 
     While its event runs, the start is this run's - the box says "on now" - and the row is kept until the run ends
     (``run_or_next``, the box's own clock since block 39; the seconds to it are handed over as 0, so the add-on draws
     "now"); after that, its next start."""
     for row in rows:
+        if row.get("done"):
+            continue
         entry = schedule_entry(events, str(row.get("what") or ""), str(row.get("schedule") or ""))
         event = entry[1] if entry is not None else None
         if event is None or not an_appointment(event):
@@ -1078,17 +1082,35 @@ class Feed:
         except Exception:  # noqa: BLE001 - the plans' words, never the feed
             built = None
         reference = state.settings.reference.directory
+        # His account and the reset rule, as the Command Center's own box is given them: a pin's "done" today, which
+        # the "Next" passes over (block 57, section 2).
+        account, judged = self._account_judged(now)
         if built is None:
             box = command_screen.appointments(_NoPlansYet(), {}, state.mine(), events=state.events(), now=now,
-                                              reading=True, lists=self._pairing(), reference_dir=reference)
+                                              reading=True, lists=self._pairing(), reference_dir=reference,
+                                              account=account, judged=judged)
             read = False
         else:
             box = command_screen.appointments(built["store"], built["plans"], state.mine(), events=state.events(),
-                                              now=now, lists=self._pairing(), reference_dir=reference)
+                                              now=now, lists=self._pairing(), reference_dir=reference,
+                                              account=account, judged=judged)
             read = True
         rows, words = command_screen.rows_in_order(box), str(box["none_needed"])
         self._projects = (time.monotonic(), (rows, words, read))
         return rows, words
+
+    def _account_judged(self, now: _dt.datetime) -> tuple[Any, Any]:
+        """The account the window holds and the reset rule over it (``compass.resets.account_judged``) - what the
+        Command Center's build hands its box (block 57, section 2); (None, None) before the window has an account."""
+        account = getattr(getattr(self.state, "graph", None), "account", None)
+        if account is None:
+            return None, None
+        try:
+            from .resets import account_judged
+
+            return account, account_judged(account, self.state.settings.storage.directory, now)
+        except Exception:  # noqa: BLE001 - a pin's tick is a courtesy, never the feed
+            return account, None
 
     def _pairing(self) -> Mapping[str, Any] | None:
         """What pairs a pinned boss or map chest with its schedule entry, as the Command Center's own box is given

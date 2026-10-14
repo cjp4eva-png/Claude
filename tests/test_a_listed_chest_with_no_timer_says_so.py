@@ -86,8 +86,10 @@ class AListedChestWithNoTimerTests(unittest.TestCase):
         source = inspect.getsource(command)
         self.assertEqual(1, source.count("_the_entry_s_clock(event, now) if event else _no_time_for("),
                          "the pin's words for a boss or chest are made in one place")
-        self.assertIn("_the_pin_s_when(pin, event, now, lists)", source)
-        self.assertIn("_the_pin_s_when(activity, event, now, lists)", source)
+        self.assertEqual(2, source.count("_no_time_for("), "its definition and its one use")
+        # Both go through _the_when since block 57, section 2 (a pin done today takes the listed rows' words).
+        self.assertIn("_the_when(pin, event,", source)
+        self.assertIn("_the_when(activity, event,", source)
 
 
 if __name__ == "__main__":  # pragma: no cover
