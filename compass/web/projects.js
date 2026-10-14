@@ -726,6 +726,11 @@
     ["proj-head", "proj-boxes", "plan-rows"].forEach(function (id) {
       $(id).style.opacity = on ? "0.35" : "";
     });
+    // "No projects yet." is the answer about the list as it was: while the plans are worked out - right after he adds
+    // a project, or one comes from the other PC - the working words stand alone, never above that sentence (block 57,
+    // section 5; his 426).  show() draws it again only when the new answer says the list is empty.
+    var empty = $("proj-head").querySelector(".proj-empty");
+    if (empty && on) empty.hidden = true;
   }
 
   // Only the newest answer is drawn (block 56, section 2: the Command Center's Finding 9, the same here): every
@@ -786,7 +791,7 @@
       $("proj-tabs").innerHTML = "";
       renderTabs(d);
       $("proj-head").innerHTML = "";
-      $("proj-head").appendChild(el("div", "muted", d.empty));
+      $("proj-head").appendChild(el("div", "muted proj-empty", d.empty));
       $("proj-compare").hidden = true;
       $("proj-boxes").innerHTML = "";
       $("plan-rows").innerHTML = "";
