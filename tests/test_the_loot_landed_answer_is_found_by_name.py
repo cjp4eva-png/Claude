@@ -5,6 +5,9 @@ At cf0ec99 every Command Center reload with one spot parked took 45.4 to 46.9 s:
 read since 10 Sep until it reached his day - 4,181 of 4,322 reads, 22.2 s - and the screen asked it twice per parked
 spot.  Now the first read of his local day is found by the reads' names (<UTC day>/<HHMMSS>-<run>), every older read is
 skipped unopened, and the screen asks once for every parked spot together.  The answer is the one it gave before.
+
+Since block 57 (section 3) the day is the game's - from the daily reset, 00:00 UTC - not his PC's midnight, so MIDNIGHT
+here is that reset (tests/test_the_parked_chip_counts_the_games_day.py has the rest).
 """
 
 from __future__ import annotations
@@ -25,8 +28,8 @@ from tests.test_parking_spots import CHEST, SPOTS, VEIN
 
 UTC = _dt.timezone.utc
 DAY = _dt.date(2026, 10, 11)
-#: His local midnight of DAY, in UTC - whatever this PC's zone, as the function reads it.
-MIDNIGHT = _dt.datetime.combine(DAY, _dt.time()).astimezone().astimezone(UTC)
+#: The daily reset that began the game's DAY (block 57, section 3: the game's day, no longer his PC's midnight).
+MIDNIGHT = _dt.datetime.combine(DAY, _dt.time(), tzinfo=UTC)
 ORE, ORB, SHARD = 19701, 24507, 88045
 
 

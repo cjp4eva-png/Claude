@@ -1658,15 +1658,19 @@ class AccountState:
 
 def landed_today(archive_dir: str | Path, item_ids: Iterable[int],
                  now: _dt.datetime | None = None) -> bool | None:
-    """Whether more of these things has reached his bags since the day began.
+    """Whether more of these things has reached his bags since the game's day began.
 
     The recorder writes a holdings snapshot every ten minutes, so the first one
-    of the local day and the newest one are two readings of the same shelf: if
+    of the game's day and the newest one are two readings of the same shelf: if
     any of these items has gone up between them, the loot landed.  Nothing else
     can say so - the game has no "you looted this chest today" to ask.
 
-    ``None`` when there is nothing to compare: no snapshots, or only one, which
-    is not the same as "no loot" and must never read as a no.
+    The game's day: from the daily reset (``compass.resets.last_daily_reset``,
+    00:00 UTC - 20:00 his clock in summer time), the day a parking spot resets
+    by, the Wizard's Vault and the daily lists count by (block 57, section 3).
+
+    ``None`` when there is nothing to compare: no snapshot of the game's day, or
+    only one, which is not the same as "no loot" and must never read as a no.
     """
     return landed_today_for(archive_dir, {"": item_ids}, now)[""]
 
@@ -1678,10 +1682,18 @@ def landed_today_for(archive_dir: str | Path, wanted_by: Mapping[Any, Iterable[i
     the answer for each is the one ``landed_today`` gave on its own.
 
     The reads are found by their NAMES (<UTC day>/<HHMMSS>-<run>, ``snapshot_time``), never by opening the others: the
-    first read of his local day is the first whose own started_at falls on that day, and a read's name is the moment it
-    began to the second, its started_at a moment later - so only the newest read named before the day, the reads named
-    on it, and any read whose name says no time can be that read; every older read is skipped unopened.  Before this
-    every read since 10 Sep was opened until his day was reached - 4,181 of 4,322 reads, 22.2 s, twice per parked spot.
+    first read of the game's day is the first whose own started_at falls on that day, and a read's name is the moment
+    it began to the second, its started_at a moment later - so only the newest read named before the day, the reads
+    named on it, and any read whose name says no time can be that read; every older read is skipped unopened.  Before
+    this every read since 10 Sep was opened until his day was reached - 4,181 of 4,322 reads, 22.2 s, twice per parked
+    spot.
+
+    The day is the game's, from the daily reset (``resets.last_daily_reset``: 00:00 UTC), no longer his PC's midnight -
+    between 20:00 and midnight his clock loot from before the reset counted as today's (block 57, section 3; his 423).
+    And the newest read must be another read than the day's first: with one read of the game's day so far there is
+    nothing to compare, so every answer is None, "the bags cannot say" - where that one read compared with itself used
+    to say "nothing of it in your bags yet" (his 424; the old guard ``latest is first`` compared two separate dicts, so
+    it was never true).
     """
     wanted = {key: {int(i) for i in ids if i is not None} for key, ids in wanted_by.items()}
     said: dict[Any, bool | None] = {key: None for key in wanted}
@@ -1691,7 +1703,10 @@ def landed_today_for(archive_dir: str | Path, wanted_by: Mapping[Any, Iterable[i
     files = _complete_files(Path(archive_dir) / "market" / "holdings")
     if len(files) < 2:
         return said
-    day = (now or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone().date()
+    from .resets import last_daily_reset
+
+    # The game's day: the UTC date its daily reset began it with.
+    day = last_daily_reset(now or _dt.datetime.now(tz=_dt.timezone.utc)).date()
 
     def counts(path: Path) -> tuple[dict[int, int], _dt.date | None]:
         header, rows, _ = iter_snapshot(path)
@@ -1704,19 +1719,22 @@ def landed_today_for(archive_dir: str | Path, wanted_by: Mapping[Any, Iterable[i
                 continue
             if item_id in every:
                 held[item_id] = held.get(item_id, 0) + count
-        return held, (started.astimezone().date() if started else None)
+        return held, (started.astimezone(_dt.timezone.utc).date() if started else None)
 
     first: dict[int, int] | None = None
+    first_read: Path | None = None
     for path in _can_be_the_first_of(files, day):
         try:
             held, when = counts(path)
         except (OSError, ValueError):
             continue
         if when == day:
-            first = held
+            first, first_read = held, path
             break
     if first is None:
         return said                      # nothing recorded yet today
+    if first_read == files[-1]:
+        return said                      # one read of the game's day so far: nothing to compare it with
     try:
         latest, _ = counts(files[-1])
     except (OSError, ValueError):
@@ -1728,11 +1746,12 @@ def landed_today_for(archive_dir: str | Path, wanted_by: Mapping[Any, Iterable[i
 
 
 def _can_be_the_first_of(files: list[Path], day: _dt.date) -> list[Path]:
-    """The reads, oldest first, that can be the first of this local day - by their names alone: the newest read named
-    before the day (its started_at is taken a moment after its name), every read named on the day, and a read whose
-    name says no time (opened, as before).  A read named after the day began later still, so it is never that read."""
+    """The reads, oldest first, that can be the first of this game day (its UTC date, block 57, section 3) - by their
+    names alone: the newest read named before the day (its started_at is taken a moment after its name), every read
+    named on the day, and a read whose name says no time (opened, as before).  A read named after the day began later
+    still, so it is never that read."""
     named = [snapshot_time(path) for path in files]
-    days = [when.astimezone().date() if when is not None else None for when in named]
+    days = [when.astimezone(_dt.timezone.utc).date() if when is not None else None for when in named]
     before = max((n for n, on in enumerate(days) if on is not None and on < day), default=-1)
     return [path for n, (path, on) in enumerate(zip(files, days)) if on is None or on == day or n == before]
 
