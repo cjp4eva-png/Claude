@@ -84,10 +84,11 @@ class APinnedChestDoneTodayTests(unittest.TestCase):
         listed = next(r for r in box["yours"] if r["what"] == AMNYTAS)
         self.assertEqual(listed["when"], pinned["when"])
 
-    def test_the_box_order_is_unchanged(self) -> None:
+    def test_the_box_order_is_the_schedules_clock_with_a_done_pin_after(self) -> None:
         self.assertEqual([AMNYTAS, SKY], [r["what"] for r in self.box()["pinned"]])
-        self.assertEqual([AMNYTAS, SKY], [r["what"] for r in self.box(done={AMNYTAS})["pinned"]],
-                         "the run that is on first, as before: the box's order is the schedule's clock")
+        # Block 58, section 2 (his 428): a pin done today follows the pins not done.
+        self.assertEqual([SKY, AMNYTAS], [r["what"] for r in self.box(done={AMNYTAS})["pinned"]],
+                         "the done pin after the pin not done")
 
     def test_a_pinned_chest_with_no_timer_done_today_says_back_at_the_reset(self) -> None:
         self.mine.pin(NAYOS, kind="map chest", key="mapchest:inner_nayos_heros_choice_chest")
@@ -140,8 +141,9 @@ class TheFeedsNextTests(unittest.TestCase):
         window = self.a_window({"megadestroyer"})
         feed = overlay.Feed(window, clock=lambda: MOMENT, fetch=None)
         rows, _ = feed._box(MOMENT)
-        self.assertEqual(["Megadestroyer", "Fire Elemental"], [r["what"] for r in rows], "the box's order unchanged")
-        self.assertEqual([True, False], [bool(r.get("done")) for r in rows])
+        # Block 58, section 2: the done pin follows the pin not done in the box the feed builds too.
+        self.assertEqual(["Fire Elemental", "Megadestroyer"], [r["what"] for r in rows], "the done pin after")
+        self.assertEqual([False, True], [bool(r.get("done")) for r in rows])
 
 
 if __name__ == "__main__":  # pragma: no cover

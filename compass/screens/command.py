@@ -818,8 +818,10 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     ``judged`` (compass.resets) says when that tick is still yesterday's.  Done
     today, its time is the first run after the next daily reset, as a listed
     one's (``_the_when``, block 57, section 2); its place in the box stays the
-    schedule's clock, and it carries "done", which the overlay's "Next" passes
-    over (``compass.overlay.box_appointment``).
+    schedule's clock within its group, and it carries "done", which the overlay's
+    "Next" passes over (``compass.overlay.box_appointment``); since block 58
+    (section 2) the pins done today follow every pin not done, each group in
+    today's order.
 
     A place is named the game's own way - the map of the row's waypoint in the
     map data under ``reference_dir`` ("Lowland Shore", not the schedule's "Mount
@@ -907,14 +909,18 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             if read:
                 row["tick"] = f"{row['tick']} · {read}"
             # Done today: its next run after the reset - the listed rows' words once done (block 57, section 2; his
-            # 422): "on now" sent him to a chest he had already taken.  The order below keeps the schedule's clock.
+            # 422): "on now" sent him to a chest he had already taken.  Below, a done pin follows the pins not done.
             row["when"] = _the_when(pin, event, bool(row["done"]), now, lists, back_when("daily", now))
         clocked.append((_by_its_start(event, now, order), row))
     pinned = [row for _, row in sorted(clocked, key=lambda pair: pair[0])]
+    # A pin the game says is done today follows the pins not done (block 58, section 2; his 428): the box reads in the
+    # order he will go, as the overlay's "Next" already does.  Each group keeps today's order.
+    done_pins = [row for row in pinned if row.get("done")]
+    pinned = [row for row in pinned if not row.get("done")]
     yours = [_listed_by_him(activity, seen, lists, judged, events) for activity in getattr(mine, "activities", ())
              if activity.kind != PARKING_KIND]
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
-            "needed": needed, "pinned": pinned + task_rows + ticked_rows, "yours": yours,
+            "needed": needed, "pinned": pinned + task_rows + ticked_rows + done_pins, "yours": yours,
             "none_needed": NO_TIMED_META_UNREAD if reading else NO_TIMED_META,
             "none_pinned": NO_PINS, "pin_box": PIN_BOX,
             # The add row, moved here from the checklist with his own rows (block 40, section 3).

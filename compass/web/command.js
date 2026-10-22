@@ -504,8 +504,17 @@
       var detail = whereCell(row);
       // A boss or a map chest carries the game's own tick beside its time
       // (block 12, section 5b): "world boss · not done today".
-      detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.kind +
-                            (row.tick ? " · " + row.tick : "") + " · pinned by you "));
+      // Done today, its tick in the listed row's green (the checklist's "ok" class; block 58, section 2; his 429).
+      var kindWords = (row.where || row.waypoint ? " · " : "") + row.kind;
+      if (row.tick && row.done) {
+        // Only the game's words green ("done today"), as on the listed row; "read at" stays grey.
+        var cut = row.tick.indexOf(" · ");
+        detail.appendChild(el("span", null, kindWords + " · "));
+        detail.appendChild(el("span", "ok", cut < 0 ? row.tick : row.tick.slice(0, cut)));
+        detail.appendChild(el("span", null, (cut < 0 ? "" : row.tick.slice(cut)) + " · pinned by you "));
+      } else {
+        detail.appendChild(el("span", null, kindWords + (row.tick ? " · " + row.tick : "") + " · pinned by you "));
+      }
       detail.appendChild(clicky("linkish", UNPIN.text, takeOff(line, "/api/command/unpin", row.id), UNPIN.title));
       line.appendChild(detail);
       mount.appendChild(line);
