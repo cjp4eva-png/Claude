@@ -1288,20 +1288,33 @@ class AppState:
 
         if graph is None:
             graph, _ = self.snapshot()
-        with self.lock:
-            found = getattr(self, "_everywhere", None)
-            reference = getattr(graph, "reference", None)
-            if found is not None and (found.graph is graph or (
-                    reference is not None and getattr(found.graph, "reference", None) is reference)):
+
+        def kept() -> Any:
+            with self.lock:
+                found = getattr(self, "_everywhere", None)
+                reference = getattr(graph, "reference", None)
+                if found is not None and (found.graph is graph or (
+                        reference is not None and getattr(found.graph, "reference", None) is reference)):
+                    return found
+            return None
+
+        found = kept()
+        if found is not None:
+            return found
+        # One build at a time (block 58, section 5): the door's warm-up works the parking spots' own items out beside
+        # the plans' build, and both ask for the one lookup - the second waits for the first's, never builds its own.
+        with self.__dict__.setdefault("_everywhere_building", threading.Lock()):
+            found = kept()
+            if found is not None:
                 return found
-        made = Everywhere(reference_dir=self.settings.reference.directory,
-                          state_dir=self.settings.storage.state_directory, graph=graph,
-                          data=self.requirements(), achievements=self.achievements(),
-                          curated=getattr(graph, "curated", None),
-                          recipes=getattr(graph, "yours", None),
-                          account=getattr(graph, "account", None))
-        with self.lock:
-            self._everywhere = made
+            made = Everywhere(reference_dir=self.settings.reference.directory,
+                              state_dir=self.settings.storage.state_directory, graph=graph,
+                              data=self.requirements(), achievements=self.achievements(),
+                              curated=getattr(graph, "curated", None),
+                              recipes=getattr(graph, "yours", None),
+                              account=getattr(graph, "account", None))
+            with self.lock:
+                self._everywhere = made
         return made
 
     def plan_data_mark(self) -> str:

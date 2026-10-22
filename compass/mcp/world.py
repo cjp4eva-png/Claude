@@ -548,6 +548,25 @@ class World:
                 start()
             except Exception as exc:  # noqa: BLE001 - warming is a courtesy
                 self.log.debug("warming failed: %s", exc)
+        # The parking spots' own items (block 57, section 4), worked out here and not by the first question (block 58,
+        # section 5; his 432; the block-57 check's Finding 11): the door never runs the window's warm-up, so its first
+        # whats_next_today after a start paid 0.63 s, and 7.3 s after an adopted dataset.  Behind the answers, at every
+        # start and after every reference reload (this is called again then), in a thread of its own.
+        work = getattr(self.state, "spots_own", None)
+        if callable(work):
+            threading.Thread(target=self._warm_spots, args=(work,), name="compass-door-warms-the-spots",
+                             daemon=True).start()
+
+    def _warm_spots(self, work: Any) -> None:
+        """The parking spots' own items worked out behind the answers, and said in the log with how long they took."""
+        started = time.monotonic()
+        try:
+            made = work()
+        except Exception as exc:  # noqa: BLE001 - warming is a courtesy: the first question works them out
+            self.log.debug("the parking spots' own items could not be warmed: %s", exc)
+            return
+        self.log.info("warmed the parking spots' own items: %d of %d spots answered by the bags, in %.1f s",
+                      sum(1 for ids in (made or {}).values() if ids), len(made or {}), time.monotonic() - started)
 
     def _days_to_warm(self) -> list[str] | None:
         """The days the warming goes through - today first, then every recorded day newest first - with the warming
