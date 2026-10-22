@@ -923,7 +923,10 @@ def _a_drop_too_long_before_a_kill_counts_for_no_creature(ctx: Mapping[str, Any]
         return False, f"the rule gave the kills {kr_of} and left {untied} untied"
     settings = ctx.get("settings")
     state = getattr(getattr(settings, "storage", None), "state_directory", "") if settings is not None else ""
-    counts = measure(state) if state else {}
+    from ..publish import published_root
+
+    # The same measure as the contract karma-record: a line taken twice judged against the PC's copy on the NAS.
+    counts = measure(state, published_root(settings)) if state else {}
     if counts and not (counts.get("every line whole") and counts.get("no line taken twice")):
         return False, "a line of the karma record is not whole, or was taken twice"
     held = f"; the karma record's {counted(counts.get('lines', 0), 'line')} agree" if counts else ""

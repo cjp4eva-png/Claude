@@ -63,10 +63,12 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
 
         return measure_keeper(settings) if settings is not None else {}
     if contract.dataset == "karma-record":
-        # The karma record (block DR1, section 1): counted from its day files, in lines.
+        # The karma record (block DR1, section 1): counted from its day files, in lines; a line taken twice judged
+        # against the PC's copy on the NAS (block 58, section 1).
         from ..karma.record import measure as measure_karma
+        from ..publish import published_root
 
-        return measure_karma(state_dir) if state_dir else {}
+        return measure_karma(state_dir, published_root(settings) if settings is not None else None) if state_dir else {}
     if contract.dataset == "history":
         # The price history store (history 1, section 4): counted off its manifest, never its files.
         from ..history.contract import measure as measure_history

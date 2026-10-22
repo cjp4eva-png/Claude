@@ -2243,6 +2243,11 @@ def cmd_check(args: argparse.Namespace) -> int:
             # Its lines and its days (block DR1, section 1).
             line = (f"{line} · {int(counts.get('lines', 0)):,} lines in {int(counts.get('days', 0)):,} "
                     f"day files, {int(counts.get('add-on lines', 0)):,} of them the add-on's")
+            # A line taken twice is judged against what the PC sent (block 58, section 1); where its copy is gone, the
+            # master alone judges, and the line says so.
+            from .karma.record import judged_words as karma_judged_words
+
+            line = f"{line} · {karma_judged_words(counts)}"
         bad += 0 if mark is OK else 1
         print(f"{mark} {name}: {line}")
     print()

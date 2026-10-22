@@ -267,34 +267,95 @@ FIELDS_OF: dict[str, tuple[str, ...]] = {ADDON: ADDON_FIELDS, SAVED_LOG: SAVED_L
                                          SAVED_KILL: SAVED_KILL_FIELDS}
 
 
-def measure(state_dir: str | os.PathLike[str]) -> dict[str, int]:
+def copy_lines(path: str | os.PathLike[str]) -> collections.Counter | None:
+    """The whole lines of one PC's karma day file on the NAS, as the merge reads them
+    (compass.follow: every line up to the last line end, split at each line end, nothing
+    stripped), counted by their bytes; None when the file is not there (a day the window
+    tidied away a week after the recorder took it whole) or could not be read."""
+    from .. import nas
+
+    def read(p: str) -> bytes:
+        return Path(p).read_bytes()
+
+    try:
+        data = nas.look(path, read, seconds=30)
+    except OSError:
+        return None
+    end = data.rfind(b"\n")
+    return collections.Counter(data[:end].split(b"\n") if end >= 0 else [])
+
+
+def measure(state_dir: str | os.PathLike[str], published_dir: str | os.PathLike[str] | None = None) -> dict[str, int]:
     """What ``python -m compass check`` counts of the karma record (the contract karma-record):
     its lines, the add-on's among them, its day files, and two things that must hold of every
     line, each 1 while it does: every line is of a kind the record knows and carries that
-    kind's fields; and no line of the add-on was taken twice (the same bytes from the same PC
-    in the same day).  An empty record holds both."""
+    kind's fields; and no line of the add-on was taken twice.
+
+    "Taken twice" is judged against what the PC sent (block 58, section 1): a line is taken
+    twice only when the master holds it MORE often than that PC's copy on the NAS holds it
+    (``peers/<MACHINE>/karma/<day>.jsonl`` under ``published_dir``, read as the merge reads
+    it) - the add-on itself may write a line twice, and then the master rightly holds it
+    twice.  Where that copy is gone (tidied away) or there is no mirror, the master alone
+    judges, as before this block: the same bytes from the same PC in the same day twice is
+    taken twice.  How many of the PCs' day files were judged each way is counted too.  An
+    empty record holds both."""
+    from ..publish import PEERS_DIRNAME
+
     lines = addon = 0
-    by_kind: collections.Counter = collections.Counter()
     whole = True
-    seen: collections.Counter = collections.Counter()
+    against = alone = 0
+    twice = False
     files = day_files(master_folder(state_dir))
     for path in files:
+        seen: dict[str, collections.Counter] = {}
         for row in read_master(path):
             lines += 1
             kind = str(row.get("kind") or "")
-            by_kind[kind] += 1
             fields = FIELDS_OF.get(kind)
             whole = whole and fields is not None and all(name in row for name in fields)
             if kind == ADDON:
                 addon += 1
-                seen[(str(row.get("machine") or "").upper(), path.name, raw_of(row))] += 1
-    twice = any(count > 1 for count in seen.values())
+                machine = str(row.get("machine") or "").upper()
+                seen.setdefault(machine, collections.Counter())[raw_of(row)] += 1
+        for machine, held in seen.items():
+            sent = (copy_lines(Path(published_dir) / PEERS_DIRNAME / machine / DIRNAME / path.name)
+                    if published_dir else None)
+            if sent is None:
+                alone += 1
+                twice = twice or any(count > 1 for count in held.values())
+            else:
+                against += 1
+                # A line held once is never taken twice, whatever the copy holds now.
+                twice = twice or any(count > max(1, sent.get(raw, 0)) for raw, count in held.items())
     said = {"lines": lines, "add-on lines": addon, "days": len(files),
-            "every line whole": int(whole), "no line taken twice": int(not twice)}
+            "every line whole": int(whole), "no line taken twice": int(not twice),
+            "day files judged against their copy on the NAS": against,
+            "day files judged by the master alone": alone}
     return said
+
+
+def judged_words(counts: Mapping[str, Any]) -> str:
+    """How check's karma-record line says a line taken twice was judged (block 58, section 1): against the PCs'
+    copies on the NAS, and - where a copy is gone - by the master alone, named."""
+    from ..words import counted
+
+    against = int(counts.get("day files judged against their copy on the NAS") or 0)
+    alone = int(counts.get("day files judged by the master alone") or 0)
+    if not against and not alone:
+        return "no line of the add-on to judge"
+    if not alone:
+        return (f"a line taken twice judged against what the PC sent: {counted(against, 'day file')} against "
+                f"{'its' if against == 1 else 'their'} copy on the NAS")
+    words = (f"{counted(alone, 'day file')} judged by the master alone, {'its' if alone == 1 else 'their'} copy on the "
+             f"NAS gone (there the same line twice counts as taken twice)")
+    if against:
+        words = (f"{counted(against, 'day file')} judged against {'its' if against == 1 else 'their'} copy on the NAS, "
+                 f"{words}")
+    return words
 
 
 __all__ = ["KIND", "DIRNAME", "ADDON", "ADDON_FIELDS", "SAVED_LOG", "SAVED_KILL", "SAVED_LOG_FIELDS",
            "SAVED_KILL_FIELDS", "FIELDS_OF", "UNDER_DOCUMENTS", "DAY_GLOB", "NOT_FOUND",
            "master_folder", "master_path", "lock_of", "day_files", "documents_folder", "addon_folder",
-           "marked", "raw_of", "read_master", "taken_place", "append_to_master", "Taker", "measure"]
+           "marked", "raw_of", "read_master", "taken_place", "append_to_master", "Taker", "copy_lines",
+           "measure", "judged_words"]

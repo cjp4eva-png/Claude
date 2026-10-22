@@ -217,7 +217,8 @@ class TheKarmaRoad(TwoPCs):
 
     def test_check_counts_the_record_and_its_two_truths(self) -> None:
         self.assertEqual({"lines": 0, "add-on lines": 0, "days": 0, "every line whole": 1,
-                          "no line taken twice": 1}, record.measure(self.a_state))
+                          "no line taken twice": 1, "day files judged against their copy on the NAS": 0,
+                          "day files judged by the master alone": 0}, record.measure(self.a_state))
         self.write("2026-09-17", LINES)
         self.refresh_b(minutes=2)
         self.merge_on_a(minutes=2)
