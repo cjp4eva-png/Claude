@@ -1460,6 +1460,26 @@ def own_items(spot: Any, ways_of: Any) -> tuple[int, ...]:
     return tuple(found)
 
 
+#: A bags' spot's row names the items the bags watch first (block 58, section 3; his 430): "watched: Garden Potato
+#: Eye, Purple Potato · also Dandelion Blossom, Potato, Pouch of Green Pigment".
+WATCHED_ITEMS = "watched: {watched}"
+ALSO_ITEMS = "also {also}"
+
+
+def spot_item_words(spot: Any, own: Sequence[int] | None) -> str:
+    """The item words of a parked spot's row: on a spot the bags answer for (``own``, its own items - the 12 bags'
+    spots) the watched items first, in the spot's order, then up to three of its other items; on a spot that is his own
+    tick (no own items) its first three items, as before (block 58, section 3)."""
+    gives = list(getattr(spot, "gives", ()) or ())
+    ids = {int(i) for i in (own or ())}
+    watched = [g["item"] for g in gives if g.get("item_id") is not None and int(g["item_id"]) in ids]
+    if not watched:
+        return ", ".join(g["item"] for g in gives[:3])
+    rest = [g["item"] for g in gives if not (g.get("item_id") is not None and int(g["item_id"]) in ids)][:3]
+    words = WATCHED_ITEMS.format(watched=", ".join(watched))
+    return f"{words} · {ALSO_ITEMS.format(also=', '.join(rest))}" if rest else words
+
+
 def own_items_by_spot(spots: Mapping[str, Any] | None, ways_of: Any) -> dict[str, tuple[int, ...]]:
     """``own_items`` for every parking spot, by its name (``AppState.spots_own``)."""
     return {what: own_items(spot, ways_of) for what, spot in (spots or {}).items()}
@@ -1613,7 +1633,8 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
               spots: Mapping[str, Any] | None = None, graph: Any = None,
               archive: Any = None, reading: bool = False,
               judged: Mapping[str, Any] | None = None,
-              landed: Mapping[str, bool | None] | None = None) -> dict[str, Any]:
+              landed: Mapping[str, bool | None] | None = None,
+              own: Mapping[str, Sequence[int]] | None = None) -> dict[str, Any]:
     """Today, in two halves: what the game keeps a list of, and the spots he parks at - his own rows and their
     add row live in the Appointments box since block 40 (section 3; the picture's P3, "all in one place").
 
@@ -1671,8 +1692,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             row["where"] = spot.where if spot is not None else ""
             row["detail"] = " · ".join(
                 [p for p in (spot.where if spot is not None else "",
-                             ", ".join(g["item"] for g in spot.gives[:3])
-                             if spot is not None else "",
+                             spot_item_words(spot, (own or {}).get(activity.what)) if spot is not None else "",
                              "parked by you") if p])
             # The bags answer for him when they can: more of what the spot gives
             # than there was this morning is the loot having landed.  When they
@@ -1925,7 +1945,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                                      account=account, lists=lists, watched=watched, judged=judged,
                                      reference_dir=reference_dir, names=names),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
-                               archive, reading, judged=judged, landed=landed),
+                               archive, reading, judged=judged, landed=landed, own=own),
     }
 
 
