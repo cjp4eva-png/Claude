@@ -1971,7 +1971,9 @@ def cmd_projects_list(args: argparse.Namespace) -> int:
         if project.pinned:
             print(f"       pinned: " + ", ".join(f"{n} x {c:,}" for n, c in project.pinned.items()))
     for project in store.finished:
-        print(f"  Done: {project.name}  (finished {project.done_at[:10]})")
+        from .screens.projects import his_day
+
+        print(f"  Done: {project.name}  (finished {his_day(project.done_at)})")
     shared = overlaps(plans, reservations, owned=what_he_holds(world.graph))
     if shared:
         print()

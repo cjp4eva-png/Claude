@@ -593,11 +593,13 @@ class Questions:
         rows: list[dict[str, Any]] = []
         active: list[str] = []
         finished: list[str] = []
+        from ..screens.projects import his_day
+
         for tab in list(view.tabs) + list(view.folded):
             plan = built["plans"].get(tab["name"])
             summary = plan.summary if plan is not None else None
             row = {"section": "project", "project": tab["name"], "priority": tab["priority"],
-                   "done": tab["done"], "finished_at": tab["done_at"][:10] if tab["done_at"] else "",
+                   "done": tab["done"], "finished_at": his_day(tab["done_at"]),
                    "progress": summary.progress_text() if summary else "not worked out",
                    "steps_done": summary.steps_done if summary else None,
                    "steps_total": summary.steps_total if summary else None,

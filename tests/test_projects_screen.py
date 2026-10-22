@@ -66,7 +66,7 @@ class TheViewTests(unittest.TestCase):
 
     def test_a_finished_project_folds_away_and_says_when_it_finished(self) -> None:
         self.store.projects.append(Project(name="Twilight", item_id=2,
-                                           done_at="2026-08-30T00:00:00+00:00"))
+                                           done_at="2026-08-30T16:00:00+00:00"))  # midday: his day too (block 58, 4)
         plans, reservations = plan_all(self.store, graph=self.graph)
         view = screen.build(self.store, plans, reservations, [])
         folded = [t for t in view.folded if t["name"] == "Twilight"]

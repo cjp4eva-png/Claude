@@ -148,6 +148,22 @@ def _steps(count: int) -> str:
     return f"{count:,} step" + ("" if count == 1 else "s")
 
 
+def his_day(stamp: str | None, tz: _dt.tzinfo | None = None) -> str:
+    """The day a project's stored moment (UTC, ISO) falls on by his PC's own calendar, "2026-10-14" - as every other
+    clock Compass shows (block 58, section 4; his 431): a project added at 21:30 his clock (01:30 UTC the next day)
+    started today, not tomorrow.  The stored moment is never changed; "" for none; a stamp that does not read keeps its
+    first ten characters, as before.  ``tz``: a test's calendar; his PC's own when None."""
+    if not stamp:
+        return ""
+    try:
+        moment = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return str(stamp)[:10]
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_dt.timezone.utc)
+    return moment.astimezone(tz).date().isoformat()
+
+
 # ------------------------------------------------------------------- pieces --
 
 def _tab(project: Project, plan: Plan | None, *, open_name: str) -> dict[str, Any]:
@@ -157,7 +173,7 @@ def _tab(project: Project, plan: Plan | None, *, open_name: str) -> dict[str, An
         "name": project.name, "priority": project.priority, "open": project.name == open_name,
         "done": project.done, "done_at": project.done_at,
         "label": project.name if not project.done else f"Done: {project.name}",
-        "note": (f"finished {project.done_at[:10]}" if project.done
+        "note": (f"finished {his_day(project.done_at)}" if project.done
                  else f"{project.priority}, {int(100 * (done / total)) if total else 0}%"),
     }
 
@@ -312,8 +328,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
         "plan_for": project.plan_for,
         "chip": project.priority.upper(),
         "what": _what_it_is(project),
-        "started": project.started_at[:10] if project.started_at else "",
-        "done": project.done, "done_at": project.done_at[:10] if project.done_at else "",
+        "started": his_day(project.started_at),
+        "done": project.done, "done_at": his_day(project.done_at),
         "remove_asks": f"Remove {project.name}?",
     }
     view.comparison = {"text": plan.comparison.text(),
