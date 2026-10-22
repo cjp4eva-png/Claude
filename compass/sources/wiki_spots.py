@@ -575,9 +575,15 @@ def load(reference_dir: str | Path) -> dict[str, Spot]:
     return found
 
 
+#: The wiki's facts by which a spot's page gives an item, and the word kept for each.  "Drops item" since block 58
+#: (section 6; his 433; the block-57 check's Finding 7): Legendary Wyvern Matriarch's page names two drops (Noxious Seed
+#: Pouch, Tasty Wyvern Wing) the reader did not take.
+GIVING_FACTS: dict[str, str] = {"Gathered item": "gathered", "Contains item": "contained", "Drops item": "dropped"}
+
+
 def gives_of(page: str, requirements: Any,
              items: Mapping[int, Any] | None = None) -> list[dict[str, Any]]:
-    """What the wiki says this page gives: its gathered and contained items.
+    """What the wiki says this page gives: its gathered, contained and dropped items.
 
     The facts are filed under the item they name, with the source beside them,
     so they are found by walking the facts once rather than by asking the wiki
@@ -590,15 +596,14 @@ def gives_of(page: str, requirements: Any,
     seen: dict[str, dict[str, Any]] = {}
     for facts in getattr(requirements, "by_page", {}).values():
         for fact in facts:
-            if fact.property not in ("Gathered item", "Contains item"):
+            if fact.property not in GIVING_FACTS:
                 continue
             if str(fact.source_page or "").split("#", 1)[0] != page:
                 continue
             name = str(fact.page or "")
             if not name or name in seen:
                 continue
-            seen[name] = {"item": name, "item_id": by_name.get(name),
-                          "how": "gathered" if fact.property == "Gathered item" else "contained"}
+            seen[name] = {"item": name, "item_id": by_name.get(name), "how": GIVING_FACTS[fact.property]}
     return [seen[name] for name in sorted(seen)]
 
 
@@ -795,7 +800,7 @@ class WikiSpotsSource(ReferenceSource):
 
 __all__ = ["WikiSpotsSource", "Spot", "Seed", "SEEDS", "FAST_PROFIT", "FAST_ROW",
            "fast_profit_for", "fast_row_for",
-           "load", "gives_of", "from_the_infobox",
+           "load", "gives_of", "GIVING_FACTS", "from_the_infobox",
            "unmapped", "infobox", "plain", "coordinates", "prose", "how_often_of", "where_of",
            "find_code", "FILENAME", "ONCE_A_DAY", "NOT_ON_RECORD", "NOT_ON_THE_PAGE",
            "NO_ONE_PLACE"]
