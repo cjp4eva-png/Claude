@@ -1,6 +1,6 @@
 {
   "dataset": "karma-record",
-  "what": "The karma record (block DR1, section 1): the karma add-on's lines from the PC he plays on, carried home by the peers road and kept on DEDICATED-PC one file a day under state/karma - every line as the add-on wrote it, marked with the PC and the time the merge took it - and the kills of ArcDPS's saved logs, imported once. It is empty until the add-on's first day reaches the recorder. check counts its lines and its day files and shows them; two things must hold of every line, each counted as 1 while it holds: every line is of a kind the record knows and carries that kind's fields; and no line of the add-on was taken twice - judged against what the PC sent (block 58, section 1): a line is taken twice only when the master holds it more often than that PC's copy on the NAS (peers/<MACHINE>/karma/<day>.jsonl, read as the merge reads it), since the add-on itself may write a line twice; where that copy is gone (the window tidies a day away a week after the recorder took it whole), the master alone judges - the same bytes from the same PC in the same day twice - and check's line says how many day files were judged each way.",
+  "what": "The karma record (block DR1, section 1): the karma add-on's lines from the PC he plays on, carried home by the peers road and kept on DEDICATED-PC one file a day under state/karma - every line as the add-on wrote it, marked with the PC and the time the merge took it - and the kills of ArcDPS's saved logs, imported once. It is empty until the add-on's first day reaches the recorder. check counts its lines and its day files and shows them; two things must hold of every line, each counted as 1 while it holds: every line is of a kind the record knows and carries that kind's fields; and no line of the add-on was taken twice - judged against what the PC sent (block 58, section 1): a line is taken twice only when the master holds it more often than that PC's copy on the NAS (peers/<MACHINE>/karma/<day>.jsonl, read as the merge reads it), since the add-on itself may write a line twice; where that copy is gone (the window tidies a day away a week after the recorder took it whole), the master judges by taken_at (block 59, section 1) - the same bytes from the same PC in the same day held twice count as taken twice only when their taken_at differ, since one merge pass stamps every line it takes with one moment and a real double take comes from two passes - and check's line says how many day files were judged each way (copy / master by taken_at).",
   "unit": "line",
   "measured_at": "2026-09-29",
   "requires": [
@@ -12,7 +12,7 @@
     {
       "name": "no line taken twice",
       "minimum": 1,
-      "note": "1 while no line of the add-on is held by the master more often than the PC's copy on the NAS holds it (by the master alone, twice, where the copy is gone): the merge reads where taking stands off the master itself."
+      "note": "1 while no line of the add-on is held by the master more often than the PC's copy on the NAS holds it (where the copy is gone, by the master: the same line twice with two different taken_at): the merge reads where taking stands off the master itself."
     }
   ]
 }

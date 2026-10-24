@@ -79,14 +79,17 @@ class TakenTwiceAgainstWhatThePCSent(unittest.TestCase):
         self.assertEqual(1, record.measure(self.state, self.published)["no line taken twice"])
 
     def test_where_the_copy_is_gone_the_master_alone_judges_and_says_so(self) -> None:
-        self.master(SELF, SELF, KILL)
+        # Block 59: there the same line twice is taken twice only when taken at two different moments.
+        self.master(SELF, KILL)
+        record.master_path(self.state, DAY).open("ab").write(record.marked(SELF, MACHINE, "2026-10-12T05:10:00+00:00"))
         for published in (self.published, None):
             said = record.measure(self.state, published)
             self.assertEqual(0, said["no line taken twice"])
             self.assertEqual((0, 1), (said["day files judged against their copy on the NAS"],
                                       said["day files judged by the master alone"]))
-        self.assertEqual("1 day file judged by the master alone, its copy on the NAS gone (there the same line twice "
-                         "counts as taken twice)", record.judged_words(record.measure(self.state, self.published)))
+        self.assertEqual("1 day file judged by the master by taken_at, its copy on the NAS gone (there the same line "
+                         "twice counts as taken twice only when taken at two different moments)",
+                         record.judged_words(record.measure(self.state, self.published)))
         self.master(SELF, KILL)
         self.assertEqual(1, record.measure(self.state, self.published)["no line taken twice"])
 
@@ -95,8 +98,9 @@ class TakenTwiceAgainstWhatThePCSent(unittest.TestCase):
         self.master(SELF, SELF, KILL)
         record.master_path(self.state, "2026-10-01.jsonl").write_bytes(record.marked(KILL, MACHINE, TAKEN_AT))
         said = record.measure(self.state, self.published)
-        self.assertEqual("1 day file judged against its copy on the NAS, 1 day file judged by the master alone, its "
-                         "copy on the NAS gone (there the same line twice counts as taken twice)",
+        self.assertEqual("1 day file judged against its copy on the NAS, 1 day file judged by the master by taken_at, "
+                         "its copy on the NAS gone (there the same line twice counts as taken twice only when taken at "
+                         "two different moments)",
                          record.judged_words(said))
         record.master_path(self.state, "2026-10-01.jsonl").unlink()
         self.assertEqual("a line taken twice judged against what the PC sent: 1 day file against its copy on the NAS",

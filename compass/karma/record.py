@@ -296,9 +296,11 @@ def measure(state_dir: str | os.PathLike[str], published_dir: str | os.PathLike[
     (``peers/<MACHINE>/karma/<day>.jsonl`` under ``published_dir``, read as the merge reads
     it) - the add-on itself may write a line twice, and then the master rightly holds it
     twice.  Where that copy is gone (tidied away) or there is no mirror, the master alone
-    judges, as before this block: the same bytes from the same PC in the same day twice is
-    taken twice.  How many of the PCs' day files were judged each way is counted too.  An
-    empty record holds both."""
+    judges by the time each line was taken (block 59, section 1): one merge pass stamps every
+    line it takes with one moment (compass.peers, one ``self.now()`` a pass), so the same bytes
+    from the same PC in the same day held twice with ONE taken_at came from the copy itself;
+    they are taken twice only when their taken_at differ - two passes.  How many of the PCs'
+    day files were judged each way is counted too.  An empty record holds both."""
     from ..publish import PEERS_DIRNAME
 
     lines = addon = 0
@@ -308,6 +310,7 @@ def measure(state_dir: str | os.PathLike[str], published_dir: str | os.PathLike[
     files = day_files(master_folder(state_dir))
     for path in files:
         seen: dict[str, collections.Counter] = {}
+        moments: dict[tuple[str, bytes], set[str]] = {}
         for row in read_master(path):
             lines += 1
             kind = str(row.get("kind") or "")
@@ -316,13 +319,15 @@ def measure(state_dir: str | os.PathLike[str], published_dir: str | os.PathLike[
             if kind == ADDON:
                 addon += 1
                 machine = str(row.get("machine") or "").upper()
-                seen.setdefault(machine, collections.Counter())[raw_of(row)] += 1
+                raw = raw_of(row)
+                seen.setdefault(machine, collections.Counter())[raw] += 1
+                moments.setdefault((machine, raw), set()).add(str(row.get("taken_at") or ""))
         for machine, held in seen.items():
             sent = (copy_lines(Path(published_dir) / PEERS_DIRNAME / machine / DIRNAME / path.name)
                     if published_dir else None)
             if sent is None:
                 alone += 1
-                twice = twice or any(count > 1 for count in held.values())
+                twice = twice or any(count > 1 and len(moments[(machine, raw)]) > 1 for raw, count in held.items())
             else:
                 against += 1
                 # A line held once is never taken twice, whatever the copy holds now.
@@ -336,7 +341,7 @@ def measure(state_dir: str | os.PathLike[str], published_dir: str | os.PathLike[
 
 def judged_words(counts: Mapping[str, Any]) -> str:
     """How check's karma-record line says a line taken twice was judged (block 58, section 1): against the PCs'
-    copies on the NAS, and - where a copy is gone - by the master alone, named."""
+    copies on the NAS, and - where a copy is gone - by the master by taken_at (block 59, section 1), named."""
     from ..words import counted
 
     against = int(counts.get("day files judged against their copy on the NAS") or 0)
@@ -346,8 +351,9 @@ def judged_words(counts: Mapping[str, Any]) -> str:
     if not alone:
         return (f"a line taken twice judged against what the PC sent: {counted(against, 'day file')} against "
                 f"{'its' if against == 1 else 'their'} copy on the NAS")
-    words = (f"{counted(alone, 'day file')} judged by the master alone, {'its' if alone == 1 else 'their'} copy on the "
-             f"NAS gone (there the same line twice counts as taken twice)")
+    words = (f"{counted(alone, 'day file')} judged by the master by taken_at, {'its' if alone == 1 else 'their'} copy "
+             f"on the NAS gone (there the same line twice counts as taken twice only when taken at two different "
+             f"moments)")
     if against:
         words = (f"{counted(against, 'day file')} judged against {'its' if against == 1 else 'their'} copy on the NAS, "
                  f"{words}")

@@ -226,9 +226,9 @@ class TheKarmaRoad(TwoPCs):
         self.assertEqual((5, 5, 1, 1, 1), (said["lines"], said["add-on lines"], said["days"],
                                            said["every line whole"], said["no line taken twice"]))
         master = self.master("2026-09-17")
-        first = master.read_bytes().split(b"\n")[0] + b"\n"
-        with master.open("ab") as out:
-            out.write(first)                        # a line taken twice
+        first = next(record.read_master(master))
+        with master.open("ab") as out:              # a line taken twice: a second pass, its own taken_at (block 59)
+            out.write(record.marked(record.raw_of(first), first["machine"], "2026-09-17T23:59:59.000001+00:00"))
         self.assertEqual(0, record.measure(self.a_state)["no line taken twice"])
         with master.open("ab") as out:
             out.write(b'{"kind": "addon", "machine": "CHINO-DESKTOP"}\n')
