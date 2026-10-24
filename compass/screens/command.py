@@ -1572,7 +1572,8 @@ def parked_spots(mine: Any, spots: Mapping[str, Any] | None = None,
 
 def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: Any = None,
                     now: _dt.datetime | None = None, archive: Any = None,
-                    landed: Mapping[str, bool | None] | None = None) -> Action | None:
+                    landed: Mapping[str, bool | None] | None = None,
+                    own: Mapping[str, Sequence[int]] | None = None) -> Action | None:
     """One line for every parked spot, or none when he has parked at none.
 
     However many spots he parks at, they are one line: a round of daily clicks
@@ -1581,6 +1582,8 @@ def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: An
     behind the fold, each with its waypoint.
 
     ``landed``: the bags' answers the screen worked out once (``landed_by_spot``); asked here when not given.
+    ``own``: the items each parking spot alone gives (``AppState.spots_own``) - each row names its items in the very
+    words of Your list's row (``spot_item_words``: the watched items on the 12 bags' spots; block 59, section 3).
     """
     parked = parked_spots(mine, spots, graph)
     if not parked:
@@ -1611,7 +1614,7 @@ def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: An
                        "time": "a click", "item_id": None,
                        "how": " · ".join(p for p in (
                            spot.where if spot is not None else "",
-                           ", ".join(g["item"] for g in spot.gives[:3])
+                           spot_item_words(spot, (own or {}).get(activity.what))
                            if spot is not None else "")
                            if p),
                        "waypoints": [code] if code else []})
@@ -1896,7 +1899,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     # The bags' answer for every parked spot, once for the screen: the Do next line and Your list both read it
     # (block 56, section 1).
     landed = landed_by_spot(mine, spots, archive, now, own)
-    looting = loot_your_spots(mine, spots, graph, now, archive, landed=landed)
+    looting = loot_your_spots(mine, spots, graph, now, archive, landed=landed, own=own)
     if looting is not None:
         actions = actions + [looting]
         for number, action in enumerate(actions, start=1):
