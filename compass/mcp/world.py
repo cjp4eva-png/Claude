@@ -556,6 +556,36 @@ class World:
         if callable(work):
             threading.Thread(target=self._warm_spots, args=(work,), name="compass-door-warms-the-spots",
                              daemon=True).start()
+        # The Command Center's own cold reads (block 59, section 2; his 436; the block-58 check's Finding 7): the first
+        # whats_next_today after a start took 2.24-2.87 s of its own work, and 2.33 s after every adopted dataset - the
+        # quiet line's gem store view (1.42-2.17 s), the rifts list (0.28 s) and the schedule pairing (0.18-0.29 s).
+        # Worked out here instead, in a thread of their own; NOT by building the whole Command Center, whose quiet line
+        # writes his "since you last looked" mark (AppState._looked_now).
+        if callable(getattr(self.state, "store_view", None)):
+            threading.Thread(target=self._warm_the_command_center, name="compass-door-warms-the-command-center",
+                             daemon=True).start()
+
+    def _warm_the_command_center(self) -> None:
+        """The gem store view, the rifts list and the schedule pairing worked out behind the answers - the very calls
+        the Command Center's build makes (AppState.command_center, quiet_line), each kept where it is read - and said
+        in the log with how long they took."""
+        from .. import gamelists
+
+        started = time.monotonic()
+        reference = Path(self.state.settings.reference.directory)
+        took: list[str] = []
+        for name, work in (("the gem store", self.state.store_view),
+                           ("the rifts", lambda: gamelists.rifts(reference)),
+                           ("the schedule pairing", lambda: self.state._schedule_pairing(reference))):
+            began = time.monotonic()
+            try:
+                work()
+            except Exception as exc:  # noqa: BLE001 - warming is a courtesy: the first question works it out
+                self.log.debug("%s could not be warmed: %s", name, exc)
+                continue
+            took.append(f"{name} {time.monotonic() - began:.2f} s")
+        self.log.info("warmed the Command Center's first reads: %s, in %.1f s", ", ".join(took) or "none",
+                      time.monotonic() - started)
 
     def _warm_spots(self, work: Any) -> None:
         """The parking spots' own items worked out behind the answers, and said in the log with how long they took."""
