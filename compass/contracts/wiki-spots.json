@@ -1,6 +1,6 @@
 {
   "dataset": "wiki-spots",
-  "what": "Parking spots: where a character stands so that tomorrow it can loot. Which spots exist is typed in by hand from Fast Farming's alt parking page, which is bot-protected and never read by a program; what each one gives comes from the wiki's own gathered-and-contained facts, where it is resolves to a chat code against api-continents, and how often comes off the spot's own page or is said to be missing. The gold beside a spot is Fast Farming's own figure for that row of his page, copied out of the owner's seed list: Compass does not price these spots and works nothing out from his number. Without it the Command Center's spot list is a list of names with nothing behind them.",
+  "what": "Parking spots: where a character stands so that tomorrow it can loot. Which spots exist is typed in by hand from Fast Farming's alt parking page, which is bot-protected and never read by a program; what each one gives comes from the wiki's own gathered, contained and dropped facts, where it is resolves to a chat code against api-continents, and how often comes off the spot's own page or is said to be missing. The gold beside a spot is Fast Farming's own figure for that row of his page, copied out of the owner's seed list: Compass does not price these spots and works nothing out from his number. Without it the Command Center's spot list is a list of names with nothing behind them.",
   "unit": "spot",
   "measured_at": "2026-09-15",
   "requires": [
