@@ -475,6 +475,8 @@ class World:
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._thread: threading.Thread | None = None
+        #: The kept gem store view's "until" last worked out again at its turn: tried once per turn, never twice.
+        self._store_turn_tried: Any = None
 
     # -- the life of it ------------------------------------------------------
 
@@ -530,6 +532,8 @@ class World:
                 if self.state.refresh_if_changed():
                     self.error = ""
                     self.warm()
+                else:
+                    self._warm_the_store_at_its_turn()
             except Exception as exc:  # noqa: BLE001 - the last good data keeps answering
                 self.log.warning("the question server's top-up failed: %s", exc)
 
@@ -586,6 +590,33 @@ class World:
             took.append(f"{name} {time.monotonic() - began:.2f} s")
         self.log.info("warmed the Command Center's first reads: %s, in %.1f s", ", ".join(took) or "none",
                       time.monotonic() - started)
+
+    def _warm_the_store_at_its_turn(self) -> None:
+        """The gem store view worked out again behind the answers once the kept one's "until" has passed (block 60,
+        section 2; his 441; the block-59 report's Finding 2): the view is kept only until the store's next turn (16:00
+        UTC) or a new day (``gemstore.next_turn``), so the first question after either paid about 2-3 s again.  Asked
+        by the door's own loop at every top-up (every 30 s), never inside an answer; one thread, once per turn."""
+        lock = getattr(self.state, "lock", None)
+        if lock is None or not callable(getattr(self.state, "store_view", None)):
+            return
+        with lock:
+            kept = getattr(self.state, "_store_view", None)
+        if not kept or _dt.datetime.now(tz=_dt.timezone.utc) < kept["until"] or kept["until"] == self._store_turn_tried:
+            return
+        self._store_turn_tried = kept["until"]
+        threading.Thread(target=self._warm_the_gem_store, args=(kept["until"],),
+                         name="compass-door-warms-the-gem-store-at-its-turn", daemon=True).start()
+
+    def _warm_the_gem_store(self, passed: Any) -> None:
+        """The gem store view worked out again, and said in the log with how long it took."""
+        started = time.monotonic()
+        try:
+            self.state.store_view()
+        except Exception as exc:  # noqa: BLE001 - warming is a courtesy: the first question works it out
+            self.log.debug("the gem store could not be warmed at its turn: %s", exc)
+            return
+        self.log.info("warmed the gem store at its turn (the kept view's until %s passed): %.2f s",
+                      passed.isoformat(timespec="seconds"), time.monotonic() - started)
 
     def _warm_spots(self, work: Any) -> None:
         """The parking spots' own items worked out behind the answers, and said in the log with how long they took."""
