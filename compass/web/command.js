@@ -286,6 +286,9 @@
       line.appendChild(el("span", "need", b.need.toLocaleString() + " needed, " + b.have.toLocaleString() + " held"));
       line.appendChild(el("span", "get", b.get));
       box.appendChild(line);
+      // The parked spots' line only: each spot's words on one line under its name - where it is and what it gives,
+      // the very words of its Your list row - muted, in that row's own "detail" class (block 60, section 1).
+      if (a.behind_words && b.how) box.appendChild(el("div", "detail", b.how));
     });
     wrap.appendChild(box);
     window.compassMoney.coinsIn(box);

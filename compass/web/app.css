@@ -530,6 +530,7 @@ dialog .err{color:var(--down);font-size:12px}
 .ccbehindrow .step{flex:0 0 280px;color:var(--text)}
 .ccbehindrow .need{flex:0 0 220px}
 .ccbehindrow .get{flex:1;text-align:right;font-variant-numeric:tabular-nums}
+.ccbehind .detail{color:var(--muted);padding:0 0 4px}
 .mapbox{min-height:190px;background:var(--surface-2);border:1px dashed var(--t3-line);border-radius:6px;
         display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);
         font-size:13px;padding:16px;margin-bottom:8px}

@@ -203,6 +203,9 @@ class Action:
                 "item_id": self.item_id, "icon": self.icon, "rarity": self.rarity,
                 "currency_id": self.currency_id,
                 "working_out": self.working_out,
+                # Only the "loot your parked spots" line draws its rows' "how" when opened: each spot's own
+                # words, as Your list's row has them (block 60, section 1); every other line's fold is unchanged.
+                "behind_words": self.step == LOOT_YOUR_SPOTS,
                 "show_the": SHOW_THE.format(n=self.count) if self.count > 1 else ""}
 
 
