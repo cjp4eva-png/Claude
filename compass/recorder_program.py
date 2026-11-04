@@ -135,6 +135,12 @@ DOOR_FROZEN = "door switched on but its heartbeat stopped at {heard}; ended pid 
 DOOR_HANG_FILE = " · every thread's stack at the hang: {path}"
 DOOR_OFF_ENDED = "door still running {seconds} s after it was switched off; ended pid {pid}"
 
+#: A job or door judged silent is looked at again before it is ended (block 61, sections 2 and 3; his 443 and 444):
+#: on Windows a read that falls in the moment its writer replaces the file is refused - measured on DEDICATED-PC,
+#: 3,747 of 78,447 reads while the file was replaced 28 times - and one such read was believed.
+SECOND_LOOKS = 4
+SECOND_LOOK_SECONDS = 0.25
+
 #: What the log and the health file say, one line each.
 NOT_RUNNING = "{name} not running; started"
 FROZEN_ENDED = "{name} frozen, nothing heard since {heard}; ended pid {pid} and started again"
@@ -447,6 +453,10 @@ class RecorderProgram:
             # Started by this program and still loading: its first heartbeat comes after
             # the copy of his state.  One that has died is started again at once.
             return
+        if self._door_answers_at_a_second_look():
+            return
+        health = read_door_health(self.state) or health
+        pid = pid or self._beating_pid(health)
         words = DOOR_STARTED
         for frozen in dict.fromkeys(p for p in (pid, self._our_door()) if p):
             heard = _clock(str(health.get("written_at") or "")) if health.get("written_at") else "no heartbeat"
@@ -458,6 +468,21 @@ class RecorderProgram:
         if hang is not None:
             words += DOOR_HANG_FILE.format(path=hang)
         self._start_the_door(words, did)
+
+    def _door_answers_at_a_second_look(self) -> bool:
+        """Before a door is ended, it is looked at again (block 61, section 2; his 443): a read of its heartbeat that
+        falls in the moment the door replaces the file is refused, and one such read ended a beating door on 4, 9, 10
+        and 30 October - "its heartbeat stopped at 23:20", said at 23:20:15.  True when it answers at one of
+        SECOND_LOOKS looks, SECOND_LOOK_SECONDS apart."""
+        import time
+
+        from .cli import door_running
+
+        for _ in range(SECOND_LOOKS):
+            time.sleep(SECOND_LOOK_SECONDS)
+            if door_running(self.settings, self.now()) is not None:
+                return True
+        return False
 
     def _start_the_door(self, words: str, did: list[str]) -> None:
         """Start the door, said in ``words``; the pid and the moment its process began kept,
