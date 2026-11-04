@@ -258,10 +258,27 @@ def is_running(job: Job, state: Path) -> bool:
 
 
 def _health_stamp(job: Job, state: Path) -> _dt.datetime | None:
-    try:
-        said = json.loads(job.health_path(state).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    """The job's "I am alive" time, or None when its health file has none.  Read the way a reader that never holds up
+    the writer reads (``shared``), and read again SECOND_LOOKS times SECOND_LOOK_SECONDS apart when the read is
+    refused (block 61, section 3; his 444): a read in the instant the job replaces the file is refused on Windows."""
+    import time
+
+    from . import shared
+
+    said: Any = None
+    for attempt in range(SECOND_LOOKS + 1):
+        try:
+            said = json.loads(shared.read_text(job.health_path(state)))
+            break
+        except FileNotFoundError:
+            # Gone in the instant of a rename, or not there at all: one more look, a moment later.
+            if attempt:
+                return None
+            time.sleep(0.1)
+        except (OSError, ValueError):
+            if attempt == SECOND_LOOKS:
+                return None
+            time.sleep(SECOND_LOOK_SECONDS)
     raw = str((said or {}).get(job.stamp) or "") if isinstance(said, dict) else ""
     try:
         at = _dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
@@ -312,6 +329,9 @@ class RecorderProgram:
         #: When THIS program started each job - the keeper's starts and "Start
         #: recording"'s - for the grace (block 24, section 3).
         self.started_jobs: dict[str, _dt.datetime] = {}
+        #: The last "I am alive" time this keeper read from each job's health file: what a refused read is judged by
+        #: (block 61, section 3).
+        self.heard: dict[str, _dt.datetime] = {}
         self.events: list[dict[str, Any]] = []
         self._stop = threading.Event()
         self._busy = threading.Lock()
@@ -405,6 +425,14 @@ class RecorderProgram:
                 if began is not None and (self.now() - began).total_seconds() < GRACE_SECONDS:
                     continue
                 heard = _health_stamp(job, self.state)
+                # A stamp that could not be read is the last one this keeper read, never its own start time (block
+                # 61, section 3; his 444): the start time stood in for one refused read and judged the refresh job
+                # "nothing heard since 22:05" - 23 October's 22:05, the moment this program started it - on 1
+                # November at 02:50, and "since 02:50" on 2 November at 12:13, while it beat every minute.
+                if heard is None:
+                    heard = self.heard.get(job.key)
+                else:
+                    self.heard[job.key] = heard
                 if began is not None and (heard is None or heard < began):
                     heard = began
                 if heard is None or (self.now() - heard).total_seconds() < REFRESH_FROZEN_MINUTES * 60:

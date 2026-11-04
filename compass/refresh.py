@@ -484,8 +484,10 @@ class RefreshJob:
             while not stop.wait(self.HEARTBEAT_SECONDS):
                 try:
                     self.write_health()
-                except Exception:  # noqa: BLE001 - health is never what fails the work
-                    pass
+                except Exception as exc:  # noqa: BLE001 - health is never what fails the work: said, and the
+                    # next beat a minute later tries again (block 61, section 3; his 444) - never a silent pass.
+                    self.log.warning("the heartbeat could not write the health file %s",
+                                     fields(error=f"{exc.__class__.__name__}: {exc}"))
 
         thread = threading.Thread(target=beat, name=f"refresh-heartbeat-{name}", daemon=True)
         thread.start()
@@ -756,6 +758,9 @@ class RefreshJob:
         except OSError:
             pass
 
+    #: How long a health write that failed waits before its one more try (block 61, section 3).
+    HEALTH_RETRY_SECONDS = 1.0
+
     def write_health(self) -> Path:
         """Say "still here", and never be the thing that ends a pass.
 
@@ -763,18 +768,28 @@ class RefreshJob:
         so they take a lock rather than racing each other's rename.  And on
         Windows a rename over a file somebody is reading fails outright, which
         the health window does every second: losing that race is worth another
-        try and then nothing at all, because the next beat is a minute away.
+        try, and then a warning, because the next beat is a minute away.
+
+        Any failure - a refused rename, or anything the payload raised - is a
+        warning in the log and one more try a second later (block 61, section 3;
+        his 444): it was a debug line, below his log's level, and anything but
+        an OSError went up into the pass or ended the heartbeat's wait.
         """
         path = self.state_dir / HEALTH_FILENAME
         with self._health_lock:
-            try:
-                self.state_dir.mkdir(parents=True, exist_ok=True)
-                self.write_marker()
-                # Tried again for five seconds when refused, like every save now.
-                return write_json_atomically(path, self.health_payload())
-            except OSError as exc:
-                self.log.debug("could not write the health file: %s", exc)
-                return path
+            for attempt in (1, 2):
+                try:
+                    self.state_dir.mkdir(parents=True, exist_ok=True)
+                    self.write_marker()
+                    # Tried again for five seconds when refused, like every save now.
+                    return write_json_atomically(path, self.health_payload())
+                except Exception as exc:  # noqa: BLE001 - health is never what fails the work
+                    self.log.warning("could not write the health file %s",
+                                     fields(error=f"{exc.__class__.__name__}: {exc}",
+                                            note="tried again in a second" if attempt == 1 else "the next beat tries again"))
+                    if attempt == 1:
+                        time.sleep(self.HEALTH_RETRY_SECONDS)
+            return path
 
     def write_ended(self, reason: str) -> None:
         """The last words in the health file: "ended: <reason>", and when."""
