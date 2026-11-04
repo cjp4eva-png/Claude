@@ -131,6 +131,8 @@ DOOR_GRACE_SECONDS = 180.0
 DOOR_OFF_GRACE_SECONDS = 60.0
 DOOR_STARTED = "door switched on but not answering; started"
 DOOR_FROZEN = "door switched on but its heartbeat stopped at {heard}; ended pid {pid} and started again"
+#: ...and, when its watchdog wrote every thread's stack before it was ended (block 61, section 1; his 443), the file.
+DOOR_HANG_FILE = " · every thread's stack at the hang: {path}"
 DOOR_OFF_ENDED = "door still running {seconds} s after it was switched off; ended pid {pid}"
 
 #: What the log and the health file say, one line each.
@@ -417,7 +419,7 @@ class RecorderProgram:
         outlives "door off" - and, while he has stopped the recording, never started and
         ended at once wherever it is found running (phone 2, section 2)."""
         from .cli import door_running
-        from .mcp.door import is_on, read_door, read_health as read_door_health
+        from .mcp.door import is_on, keep_the_hang, read_door, read_health as read_door_health
 
         now = self.now()
         running = door_running(self.settings, now)
@@ -451,6 +453,10 @@ class RecorderProgram:
             if not self._end_pid(frozen):
                 return
             words = DOOR_FROZEN.format(heard=heard, pid=frozen)
+        # The stack dump its watchdog wrote before it was ended, kept under its time and named (block 61, section 1).
+        hang = keep_the_hang(self.state, patience=3.0)
+        if hang is not None:
+            words += DOOR_HANG_FILE.format(path=hang)
         self._start_the_door(words, did)
 
     def _start_the_door(self, words: str, did: list[str]) -> None:
@@ -692,7 +698,7 @@ def allow_to_the_front(pid: int) -> None:
 
 
 __all__ = ["PROGRAM", "HEADING", "LAUNCHER", "WINDOW_SIZE", "PLACEMENT", "FOOTER", "KEEPER_SECONDS", "GRACE_SECONDS", "JOBS", "Job", "RecorderProgram",
-           "DOOR_KEY", "DOOR_GRACE_SECONDS", "DOOR_OFF_GRACE_SECONDS", "DOOR_STARTED", "DOOR_FROZEN", "DOOR_OFF_ENDED",
+           "DOOR_KEY", "DOOR_GRACE_SECONDS", "DOOR_OFF_GRACE_SECONDS", "DOOR_STARTED", "DOOR_FROZEN", "DOOR_HANG_FILE", "DOOR_OFF_ENDED",
            "AlreadyOpen", "stopped", "stopped_words", "stopped_clock", "menu", "is_running", "job_pid", "STOP", "START",
            "STOPPED_CHIP", "RECORDING_STOPPED", "DRF_STOPPED", "DOOR_STOPPED", "MENU_LABEL", "MENU_TITLE_STOP", "MENU_TITLE_START",
            "STOPPED_BY_YOU", "NOTHING_RECORDED", "NOT_RUNNING", "MENU_BUTTON"]

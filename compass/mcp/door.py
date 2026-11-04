@@ -270,6 +270,110 @@ def read_health(state_directory: str | os.PathLike[str]) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+#: The door's hang watch (block 61, section 1; his 443): the file its watchdog keeps open while it beats, the name a
+#: written one is kept under, and how many of those are kept.
+HANG_ARMED = "hang-armed.txt"
+HANG_PREFIX = "hang-"
+HANGS_KEPT = 10
+
+
+def keep_the_hang(state_directory: str | os.PathLike[str], *, patience: float = 0.0) -> Path | None:
+    """A stack dump the watchdog wrote, kept under its own name - ``hang-<UTC time>.txt``, the time the dump was
+    written - with at most HANGS_KEPT of them, the oldest dropped; None when the armed file is empty or absent.
+
+    Called by the door at its start and when it beats again after a dump, and by the keeper once it has ended a door
+    (a file the door holds open cannot be renamed on Windows, and an ended process lets go of it a moment later:
+    ``patience`` seconds of tries)."""
+    folder = door_folder(state_directory)
+    armed = folder / HANG_ARMED
+    try:
+        stat = armed.stat()
+    except OSError:
+        return None
+    if not stat.st_size:
+        return None
+    at = _dt.datetime.fromtimestamp(stat.st_mtime, tz=_dt.timezone.utc)
+    kept, n = folder / f"{HANG_PREFIX}{at:%Y%m%dT%H%M%SZ}.txt", 1
+    while kept.exists():
+        n += 1
+        kept = folder / f"{HANG_PREFIX}{at:%Y%m%dT%H%M%SZ}-{n}.txt"
+    ends = time.monotonic() + patience
+    while True:
+        try:
+            os.replace(armed, kept)
+            break
+        except OSError:
+            if time.monotonic() >= ends:
+                return None
+            time.sleep(0.1)
+    hangs = sorted(p for p in folder.glob(f"{HANG_PREFIX}*.txt") if p.name != HANG_ARMED)
+    for old in hangs[:-HANGS_KEPT]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return kept
+
+
+class HangWatch:
+    """The door's watchdog (block 61, section 1; his 443): armed again at every heartbeat; when the heartbeat has not
+    moved for ``seconds`` it writes every thread's stack into ``state/door/hang-armed.txt`` - from the interpreter's
+    own watchdog thread (``faulthandler``), which writes even while every Python thread is stuck - before the keeper
+    ends the door.  The keeper keeps the file under its time once the door is ended; a door whose beat comes back
+    after a dump keeps it itself at that beat."""
+
+    def __init__(self, state_directory: str | os.PathLike[str], seconds: float) -> None:
+        self.state_directory = state_directory
+        self.seconds = float(seconds)
+        self.file: Any = None
+        #: Dumps this door wrote and lived on after, and one an earlier door left behind (kept at the first beat).
+        self.kept: list[Path] = []
+        self.left_over: Path | None = None
+        self._armed_once = False
+
+    def _written(self) -> bool:
+        try:
+            return os.fstat(self.file.fileno()).st_size > 0
+        except (OSError, ValueError):
+            return False
+
+    def beat(self) -> None:
+        """The heartbeat moved: the watch is armed again for ``seconds`` from now."""
+        import faulthandler
+
+        faulthandler.cancel_dump_traceback_later()
+        if self.file is not None and self._written():
+            self.file.close()
+            self.file = None
+        if self.file is None:
+            found = keep_the_hang(self.state_directory)
+            if found is not None and self._armed_once:
+                self.kept.append(found)
+            elif found is not None:
+                self.left_over = found
+            self._armed_once = True
+            folder = door_folder(self.state_directory)
+            folder.mkdir(parents=True, exist_ok=True)
+            self.file = open(folder / HANG_ARMED, "w", encoding="utf-8")
+        faulthandler.dump_traceback_later(self.seconds, repeat=False, file=self.file, exit=False)
+
+    def close(self) -> None:
+        """The door closes: the watch is cancelled, and the armed file taken away when nothing was written in it."""
+        import faulthandler
+
+        faulthandler.cancel_dump_traceback_later()
+        if self.file is None:
+            return
+        written = self._written()
+        self.file.close()
+        self.file = None
+        if not written:
+            try:
+                (door_folder(self.state_directory) / HANG_ARMED).unlink()
+            except OSError:
+                pass
+
+
 def write_health(state_directory: str | os.PathLike[str], *, port: int, doing: str,
                  alive: bool = True, questions: "QuestionLog | None" = None) -> Path:
     folder = door_folder(state_directory)
@@ -1066,6 +1170,6 @@ def open_door(protocol: Protocol, state_directory: str | os.PathLike[str], *, po
 __all__ = ["Door", "Login", "QuestionLog", "open_door", "make_handler", "door_folder", "judged_folder",
            "JUDGED_DIRNAME", "copy_folder", "COPY_DIRNAME", "read_door", "setup",
            "switch", "is_on", "port_of", "address_of", "pin_address", "answered_from", "setup_code_matches",
-           "read_health", "write_health", "SCOPE",
+           "read_health", "write_health", "SCOPE", "HangWatch", "keep_the_hang", "HANG_ARMED", "HANG_PREFIX", "HANGS_KEPT",
            "LOGIN_DAYS", "WRONG_TRIES", "LOCK_SECONDS", "SETUP_CODE_WORDS", "DEFAULT_PORT", "ALLOWED_ORIGINS",
            "WORDS"]

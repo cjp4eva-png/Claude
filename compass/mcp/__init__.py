@@ -61,10 +61,14 @@ def run_stdio(settings: Settings) -> int:
 #: How often the door writes its heartbeat and reads door.json to see whether it
 #: has been switched off.
 DOOR_BEAT_SECONDS = 10.0
+#: How long before the keeper's rule (``cli.DOOR_BEAT_BELIEVED_SECONDS``, 120 s) the door's watchdog writes every
+#: thread's stack (block 61, section 1; his 443): the keeper looks every 30 s, so the dump is on disk before it can
+#: end the door.
+DOOR_HANG_MARGIN_SECONDS = 30.0
 
 
 def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
-             beat_seconds: float = DOOR_BEAT_SECONDS) -> int:
+             beat_seconds: float = DOOR_BEAT_SECONDS, hang_seconds: float | None = None) -> int:
     """The door: the questions over HTTP on 127.0.0.1, while state/door/door.json says on.
 
     It stops by itself within ``beat_seconds`` of the door being switched off,
@@ -73,7 +77,8 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     """
     import threading
 
-    from .door import copy_folder, is_on, judged_folder, open_door, port_of, write_health
+    from ..cli import DOOR_BEAT_BELIEVED_SECONDS
+    from .door import HangWatch, copy_folder, is_on, judged_folder, open_door, port_of, write_health
 
     state_dir = settings.storage.state_directory
     if not is_on(state_dir):
@@ -103,6 +108,10 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     serving = threading.Thread(target=server.serve_forever, name="compass-door", daemon=True)
     serving.start()
     stop = stop or threading.Event()
+    # The watchdog (block 61, section 1; his 443): armed again at every beat; a beat that has not come for the
+    # keeper's rule minus a margin writes every thread's stack to state/door/hang-armed.txt, kept under its time.
+    watch = HangWatch(state_dir, hang_seconds if hang_seconds is not None
+                      else DOOR_BEAT_BELIEVED_SECONDS - DOOR_HANG_MARGIN_SECONDS)
     try:
         while not stop.is_set():
             if world.loaded:
@@ -112,11 +121,19 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
             else:
                 doing = f"loading the data: {world.state.stage}"
             write_health(state_dir, port=door.port, doing=doing, questions=door.log)
+            watch.beat()
+            for kept in watch.kept:
+                log.warning("the door's heartbeat stood still and came back; every thread's stack is in %s", kept)
+            watch.kept.clear()
+            if watch.left_over is not None:
+                log.warning("an earlier door left every thread's stack at its hang; kept in %s", watch.left_over)
+                watch.left_over = None
             if not is_on(state_dir):
                 log.info("door switched off; closing 127.0.0.1:%s", door.port)
                 break
             stop.wait(beat_seconds)
     finally:
+        watch.close()
         server.shutdown()
         server.server_close()
         write_health(state_dir, port=door.port, doing="closed", alive=False, questions=door.log)
@@ -124,4 +141,4 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     return 0
 
 
-__all__ = ["run_stdio", "run_door", "World", "Questions", "Protocol"]
+__all__ = ["run_stdio", "run_door", "World", "Questions", "Protocol", "DOOR_BEAT_SECONDS", "DOOR_HANG_MARGIN_SECONDS"]
